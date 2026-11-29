@@ -84,13 +84,32 @@ const PREVIEW_THEME_CLASS: Record<"paper" | "ink" | "newsprint" | "blueprint", s
 
 type PreviewMode = "sample" | "opentype" | "custom";
 
+const WEIGHT_NAMES: Record<number, string> = {
+  100: "Thin",
+  200: "ExtraLight",
+  300: "Light",
+  400: "Regular",
+  500: "Medium",
+  600: "SemiBold",
+  700: "Bold",
+  800: "ExtraBold",
+  900: "Black",
+};
+
+function weightName(w: number): string {
+  const rounded = Math.round(w / 100) * 100;
+  return WEIGHT_NAMES[w] ?? WEIGHT_NAMES[rounded] ?? `W${Math.round(w)}`;
+}
+
 export function FontInspector() {
   const open = useFontStore((s) => s.inspectorOpen);
   const selectedId = useFontStore((s) => s.selectedId);
   const localFonts = useFontStore((s) => s.localFonts);
   const googleFonts = useFontStore((s) => s.googleFonts);
+  const systemFonts = useFontStore((s) => s.systemFonts);
   const diskFamilySet = useFontStore((s) => s.diskFamilySet);
   const setInspectorOpen = useFontStore((s) => s.setInspectorOpen);
+  const selectFont = useFontStore((s) => s.selectFont);
   const collections = useFontStore((s) => s.collections);
   const toggleInCollection = useFontStore((s) => s.toggleInCollection);
   const setLicense = useFontStore((s) => s.setLicense);
@@ -455,13 +474,25 @@ export function FontInspector() {
   if (font.glyphCount) detailsSummaryBits.push(`${font.glyphCount} glyphs`);
   if (font.fileSize) detailsSummaryBits.push(formatBytes(font.fileSize));
 
-  const hasTypographyControls =
-    axes.length > 0 ||
-    font.weights.length > 1 ||
-    showStandaloneItalic ||
-    !otParsed ||
-    otToggleTags.length > 0 ||
-    colorKindOf(font) !== "none";
+  const famLower = font.family.trim().toLowerCase();
+  const siblingCuts =
+    axes.length === 0 && (font.source === "local" || font.source === "system")
+      ? (font.source === "system" ? systemFonts : localFonts)
+          .filter(
+            (f) =>
+              f.family.trim().toLowerCase() === famLower &&
+              axesForFont(f).length === 0,
+          )
+          .slice()
+          .sort(
+            (a, b) =>
+              (a.weights[0] ?? 400) - (b.weights[0] ?? 400) ||
+              Number(a.italic) - Number(b.italic) ||
+              a.id.localeCompare(b.id),
+          )
+      : [];
+  const staticPrimaryWeight = font.weights[0] ?? weight ?? 400;
+  const hasTypographyControls = true;
 
   function handleCopyCss() {
     if (!font) return;
@@ -839,12 +870,16 @@ export function FontInspector() {
                   </section>
                 ) : font.weights.length > 1 ? (
                   <section className="space-y-2">
-                    <Label>Weight</Label>
+                    <div className="flex items-center justify-between gap-2">
+                      <Label>Weight &amp; axes</Label>
+                      <span className="text-[11px] text-muted-foreground">Static · no variable axes</span>
+                    </div>
                     <div className="flex flex-wrap gap-1">
                       {font.weights.map((w) => (
                         <button
                           key={w}
                           type="button"
+                          title={`${weightName(w)} (${w})`}
                           onClick={() => {
                             setPreviewAxis(font.id, "wght", w);
                             void loadFontWeight(font, w, effectiveItalicOn);
@@ -859,7 +894,55 @@ export function FontInspector() {
                       ))}
                     </div>
                   </section>
-                ) : null}
+                ) : siblingCuts.length > 1 ? (
+                  <section className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label>Weight &amp; axes</Label>
+                      <span className="text-[11px] text-muted-foreground">
+                        {siblingCuts.length} static cuts · no variable axes
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {siblingCuts.map((sib) => {
+                        const sw = sib.weights[0] ?? 400;
+                        const active = sib.id === font.id;
+                        return (
+                          <button
+                            key={sib.id}
+                            type="button"
+                            title={fontDisplayName(sib)}
+                            onClick={() => {
+                              if (!active) selectFont(sib.id);
+                            }}
+                            className={cn(
+                              "h-8 min-w-10 rounded-md px-2 font-mono text-xs tabular-nums",
+                              active
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-secondary text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {sw}
+                            {sib.italic ? "i" : ""}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ) : (
+                  <section className="space-y-1.5" data-testid="inspector-static-weight-info">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label>Weight &amp; axes</Label>
+                      <span className="text-[11px] text-muted-foreground">Static · no variable axes</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 rounded-md bg-secondary/70 px-3 py-2 text-xs">
+                      <Badge variant="outline" className="font-mono tabular-nums">
+                        {staticPrimaryWeight} · {weightName(staticPrimaryWeight)}
+                        {font.italic ? " Italic" : ""}
+                      </Badge>
+                      <span className="text-muted-foreground">Single static weight</span>
+                    </div>
+                  </section>
+                )}
 
                 {showStandaloneItalic ? (
                   <label className="flex h-10 items-center justify-between rounded-md bg-secondary px-3 text-sm">

@@ -222,21 +222,36 @@ export async function addWatchedFolder(): Promise<void> {
           ? ` (${totalSkipped.toLocaleString()} duplicate/filtered skipped)`
           : "";
       settledToast = true;
-      toast.success(`Watching ${picked.name}`, {
-        id: "watch-folder-op",
-        description: `${result.added.toLocaleString()} typeface${result.added === 1 ? "" : "s"} linked in place${skippedNote}. Files stay in that folder; auto-activate is ${autoActivate ? "on" : "off"}.`,
-      });
+      if (result.cancelled) {
+        toast.message(`Incomplete import in ${picked.name}`, {
+          id: "watch-folder-op",
+          description: `${result.added.toLocaleString()} of ${originPaths.length.toLocaleString()} linked${skippedNote}. Un-imported files were kept pending — use "Sync / Finish import" anytime to load the rest.`,
+        });
+      } else {
+        toast.success(`Watching ${picked.name}`, {
+          id: "watch-folder-op",
+          description: `${result.added.toLocaleString()} typeface${result.added === 1 ? "" : "s"} linked in place${skippedNote}. Files stay in that folder; auto-activate is ${autoActivate ? "on" : "off"}.`,
+        });
+      }
+      // On incomplete/cancelled imports, only record explicitly skipped/filtered files plus
+      // waves already processed so remaining un-imported files stay eligible on Sync / Finish import.
+      const keepOriginSet = new Set(originPaths.map(norm));
+      const processedSet = new Set((result.processedPaths ?? []).map(norm));
+      for (let i = 0; i < initialPaths.length; i += 1) {
+        const key = norm(initialPaths[i]!);
+        if (!result.cancelled || !keepOriginSet.has(key) || processedSet.has(key)) {
+          handledWatchedSigs.set(key, fileSig(initialSizes[i]));
+        }
+      }
     } else {
       settledToast = true;
       toast.message(`Watching ${picked.name}`, {
         id: "watch-folder-op",
         description: "No matching font files yet. New fonts dropped into that folder will appear automatically.",
       });
-    }
-    // Record every file seen during initial watch setup (including skipped duplicates/filtered files)
-    // BEFORE refreshWatchedFolders runs so unchanged skipped files never re-trigger duplicate toasts.
-    for (let i = 0; i < initialPaths.length; i += 1) {
-      handledWatchedSigs.set(norm(initialPaths[i]!), fileSig(initialSizes[i]));
+      for (let i = 0; i < initialPaths.length; i += 1) {
+        handledWatchedSigs.set(norm(initialPaths[i]!), fileSig(initialSizes[i]));
+      }
     }
     lastSig = "";
     void bindNativeWatch();
@@ -245,6 +260,42 @@ export async function addWatchedFolder(): Promise<void> {
     if (!settledToast) {
       toast.dismiss("watch-folder-op");
     }
+  }
+}
+
+/** Force a clean rescan of a watched folder (picks up any un-imported files left after Cancel/partial import or disk updates). */
+export async function rescanWatchedFolder(collectionId: string): Promise<void> {
+  if (!(await inDesktopShell())) return;
+  const store = useFontStore.getState();
+  const folder = store.collections.find((c) => c.id === collectionId && c.watchPath);
+  if (!folder?.watchPath) return;
+  const root = folder.watchPath;
+  const before = store.localFonts.filter((f) => f.originPath && underWatch(f.originPath, root)).length;
+  clearWatchedFileMemory(root);
+  lastSig = "";
+  toast.loading(`Syncing ${folder.name}…`, {
+    id: "watch-folder-op",
+    description: "Checking watched folder for new or remaining font files…",
+  });
+  try {
+    await refreshWatchedFolders();
+    const after = useFontStore
+      .getState()
+      .localFonts.filter((f) => f.originPath && underWatch(f.originPath, root)).length;
+    const delta = after - before;
+    if (delta > 0) {
+      toast.success(`Synced ${folder.name}`, {
+        id: "watch-folder-op",
+        description: `Linked +${delta.toLocaleString()} additional typeface${delta === 1 ? "" : "s"} (${after.toLocaleString()} total). Files stay in place.`,
+      });
+    } else {
+      toast.message(`${folder.name} is up to date`, {
+        id: "watch-folder-op",
+        description: `All matching font files (${after.toLocaleString()}) are already linked.`,
+      });
+    }
+  } catch {
+    toast.dismiss("watch-folder-op");
   }
 }
 
@@ -274,7 +325,7 @@ export async function editWatchedFolderRules(collectionId: string): Promise<void
 
   const nextRule: SavedImportRule = {
     ...toSavedImportRule(selection),
-    ...(folder.importFilter?.excludeFamilies?.length
+    ...(!selection.clearExcludedFamilies && folder.importFilter?.excludeFamilies?.length
       ? { excludeFamilies: folder.importFilter.excludeFamilies }
       : {}),
   };

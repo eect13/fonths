@@ -1,4 +1,4 @@
-# Fonths 2.9.0
+# Fonths 2.10.0
 
 A high-performance, zero-background-RAM Windows desktop font manager built with **Tauri v2 (Rust 1.100.0, edition 2024)**, **100% pure-Rust Google Fontations (`read-fonts` + `skrifa`) + `harfrust` + `tiny-skia`**, **`rayon`**, a **zero-copy `font://` custom URI protocol**, and **React 19 + Vite 8 Rolldown**. Scan, inspect, preview with 100% OpenType fidelity, organize, and activate Google Fonts and local typefaces in **Adobe Photoshop / Illustrator / InDesign, Microsoft Word, Affinity, CorelDRAW, and Figma**—**without permanently installing them into `C:\Windows\Fonts`**.
 
@@ -6,9 +6,12 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 
 ---
 
-## Core Architecture (v2.9.0)
+## Core Architecture (v2.10.0)
 
-- **Unified Sticky Font Inspector (`font-inspector.tsx`, `axis-sliders.tsx`):** Merges the dual specimen boxes into **one pinned sticky preview** with instant **`Sample | OpenType | Custom`** mode pills (`Reset`, `Copy CSS`, `Glyphs` quick links), cutting Skia preview IPC work in half; organizes controls into 5 logical zones; hides redundant dead `[400]` weight chips, empty OpenType sections, and duplicate `Italic` switches when `ital`/`slnt` axes exist; switches Watched Folders in Inspector to read-only membership links; and replaces destructive deletion on watched-folder fonts with honest **`Hide / Ignore`** (`ignoreWatchedFont`).
+- **Inspector Weights & Axes for All Static Fonts (`font-inspector.tsx`):** Every typeface now clearly displays its Weight & Axes section—multi-cut local/watched/system static families show clickable sibling weight/italic cut chips (`400`, `400i`, `700`, etc.) to jump between cuts, while single-cut static fonts display an honest `Weight & axes` card (`Static · no variable axes`) instead of disappearing.
+- **Smart Import Prefer-Variable Default & Live Google CDN Sync (`import-options.ts`, `google-catalog.json`, `gfsource.rs`):** Always defaults Smart Import to prefer Variable Fonts over duplicate static cuts (`varStaticMode = "variable"`) even when no initial overlap exists so future Variable additions trim static bloat automatically; detects camelCase `*VF` filenames and arbitrary 4-char axis brackets (`[MORF]`, `[FILL,GRAD,opsz,wght]`); refreshes the bundled `1,961`-family Google Fonts CDN snapshot; and updates the Rust HTTP `User-Agent` to dynamically reflect `CARGO_PKG_VERSION`.
+- **Watched Folders Multi-Cut Activation & Partial-to-Full Resume (`store.ts`, `os-activate.ts`, `watch-folder.ts`, `library-grid.tsx`, `folder-tree.tsx`, `import-options-dialog.tsx`):** Fixes `pickExclusiveActivate` and `commitReadyFamilies` so **Activate all** activates ALL distinct static weight/style cuts in a local/watched family together; stops cancelled/incomplete imports from poisoning un-imported files as skipped; adds a **Watched Folder top bar** (`Activate all` / `Activate remaining`, **`Sync / Finish import`**, `Import rules…`), **`Sync / Finish import`** in the folder `...` menu, and an option in Import Rules to restore previously skipped colliding families.
+- **Unified Sticky Font Inspector (`font-inspector.tsx`, `axis-sliders.tsx`):** Merges the dual specimen boxes into **one pinned sticky preview** with instant **`Sample | OpenType | Custom`** mode pills (`Reset`, `Copy CSS`, `Glyphs` quick links), cutting Skia preview IPC work in half; organizes controls into 5 logical zones; deduplicates `Italic` switches when `ital`/`slnt` axes exist; switches Watched Folders in Inspector to read-only membership links; and replaces destructive deletion on watched-folder fonts with honest **`Hide / Ignore`** (`ignoreWatchedFont`).
 - **Uniform Sliders & Accurate Per-Font Card Axes (`slider.tsx`, `styles.css`, `axes.ts`, `font-card.tsx`):** Unifies every range slider across the Preview Toolbar, Library cards, Inspector, and Playground with a filled active track, surface-matched thumb ring, and frosted-backdrop hover pill; removes fabricated `100–900` `wght` sliders and spurious coordinate injection on non-weight variable fonts like `Agu Display` (`MORF`).
 - **Persistence, Hydration & Cleanup Integrity (`persist-local.ts`, `hydrate.ts`, `live-axes.ts`, `store.ts`):** Preserves `otFeatures`, `glyphCount`, `kerningKey`, `version`, `varStorage`, and `addedAt` across restarts; flushes queued IndexedDB saves on `pagehide`/`visibilitychange`; restores cold-boot watched-folder activations cleanly; removes shutdown listeners on unmount; recomputes `Auto-hide duplicates` after IndexedDB and System fonts hydrate; and prunes orphaned `previewAxes`, `featurePrefs`, `customTags`, and `recentIds` on delete, hide, clear, or reset.
 - **Smart Import Presets, Clean Variable Font Naming & Watched Folder Rules Editor (`import-options.ts`, `import-options-dialog.tsx`, `watch-folder.ts`, `axes.ts`, `font-card.tsx`):** Replaces duplicate presets with 3 genuinely distinct highlighted pills (**Smart (Recommended)**, **Static Desktop**, **All Files**); shows clean bare family names + a subtle `VF` badge for Variable Fonts while preserving full cut names for Static files; adds `Import rules…` in Watched Folder `...` menus to re-edit filter rules anytime without touching files on disk; and fixes camelCase `InterVariable` detection, multi-word `excludeFamilies` watch filtering, Local/System upload collision checks, uploaded VF weight stops, saved-rule 0-file deadlocks, and separate Variable Italic previews.
@@ -54,7 +57,7 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 
 ## Font Engine Comparison: FontBase vs. MainType vs. NexusFont vs. Fonths
 
-| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.9.0** |
+| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.10.0** |
 | --- | --- | --- | --- | --- |
 | **Runtime & UI** | Electron (Chromium + Node.js) | Native C++ / Win32 + `FmsService` | Native Delphi / Win32 | **Tauri v2 (Rust 1.100, 2024) + Pure-Rust Fontations/HarfRust + React 19 + Vite 8** |
 | **Watched / Local Folders** | Copies or links into `~/FontBase`; `Providers/Google` | SQLite vault + synced disk folders | In-place folder references | **Strictly in-place Watched Folders + ETag/304 Ask-Before-Sync `Providers\Google` + 1-click VF Optimize** |
@@ -87,8 +90,8 @@ npm run test:desktop
 npx tauri build
 ```
 Installers are written to:
-- `src-tauri/target/release/bundle/nsis/Fonths_2.9.0_x64-setup.exe`
-- `src-tauri/target/release/bundle/msi/Fonths_2.9.0_x64_en-US.msi`
+- `src-tauri/target/release/bundle/nsis/Fonths_2.10.0_x64-setup.exe`
+- `src-tauri/target/release/bundle/msi/Fonths_2.10.0_x64_en-US.msi`
 
 See [docs/ARCHITECTURE-2.0.0.md](docs/ARCHITECTURE-2.0.0.md) for historical architecture notes.
 

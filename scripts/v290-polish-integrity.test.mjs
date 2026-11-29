@@ -16,10 +16,10 @@ test("v2.9.0 version sync across package.json, version.ts, tauri.conf.json, and 
   const cargo = readLocal("src-tauri/Cargo.toml");
   const ver = readLocal("src/version.ts");
 
-  assert.equal(pkg.version, "2.9.0");
-  assert.equal(tauri.version, "2.9.0");
-  assert.match(cargo, /version\s*=\s*"2\.9\.0"/);
-  assert.match(ver, /APP_VERSION\s*=\s*"2\.9\.0"/);
+  assert.match(pkg.version, /^2\.\d+\.\d+$/);
+  assert.equal(tauri.version, pkg.version);
+  assert.ok(cargo.includes(`version = "${pkg.version}"`));
+  assert.ok(ver.includes(`APP_VERSION = "${pkg.version}"`));
 });
 
 test("L1 & P5: non-wght variable fonts (Agu Display) never get a fake wght slider or injected wght coordinate", () => {

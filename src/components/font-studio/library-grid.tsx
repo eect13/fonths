@@ -1,13 +1,23 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { RotateCcw } from "lucide-react";
+import { FolderSearch, Power, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { FontCard } from "./font-card";
 import { ActiveSetGuard } from "./active-set-guard";
+import { activateSet } from "./activate-toggle";
 import { UploadsResetDialog } from "./uploads-reset-dialog";
 import { Button } from "@/components/ui/button";
 import { inDesktopShell, isDesktopShellSync } from "@/lib/desktop/open-fonts";
+import { activateQueueIds } from "@/lib/fonts/activate-queue.mjs";
 import { primeGooglePreview } from "@/lib/fonts/loader";
 import { loadSystemFonts } from "@/lib/fonts/system-fonts";
-import { filterLibrary, poolForScope, sortLibrary, useFontStore } from "@/lib/fonts/store";
+import {
+  collectionIsWatched,
+  filterLibrary,
+  folderStatsWithAutoHide,
+  poolForScope,
+  sortLibrary,
+  useFontStore,
+} from "@/lib/fonts/store";
+import { editWatchedFolderRules, rescanWatchedFolder } from "@/lib/fonts/watch-folder";
 import { computeVirtualWindow } from "@/lib/fonts/virtual-window";
 import type { Collection, FontRecord } from "@/lib/fonts/types";
 import { useUiDensity } from "@/lib/ui-density";
@@ -172,6 +182,85 @@ export function LibraryGrid() {
     if (scope === "system") void loadSystemFonts();
   }, [scope]);
 
+  const watchedId = scope.startsWith("collection:") ? scope.slice("collection:".length) : null;
+  const activeWatched = useMemo(() => {
+    if (!watchedId) return undefined;
+    const col = collections.find((c) => c.id === watchedId);
+    return col && collectionIsWatched(collections, col.id) ? col : undefined;
+  }, [watchedId, collections]);
+
+  const watchedIds = useMemo(() => {
+    if (!activeWatched) return EMPTY_IDS;
+    return folderStatsWithAutoHide(collections, hideDupIds).get(activeWatched.id)?.ids ?? EMPTY_IDS;
+  }, [activeWatched, collections, hideDupIds]);
+
+  const watchedActiveCount = useFontStore((s) => {
+    if (!watchedIds.length) return 0;
+    let n = 0;
+    for (const id of watchedIds) {
+      if (s.activatedSet.has(id) || s.pendingSet.has(id)) n += 1;
+    }
+    return n;
+  });
+
+  const watchedRemaining = useFontStore((s) =>
+    watchedIds.length ? activateQueueIds(watchedIds, s).length : 0,
+  );
+
+  const watchedBar = activeWatched ? (
+    <div
+      data-testid="watched-folder-bar"
+      className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 md:px-4"
+    >
+      <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+        <FolderSearch className="size-4 shrink-0 text-primary" />
+        <span className="truncate font-medium text-foreground">{activeWatched.name}</span>
+        <span className="shrink-0">
+          · {watchedIds.length.toLocaleString()} linked · {watchedActiveCount.toLocaleString()}{" "}
+          active
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          type="button"
+          size="sm"
+          variant={watchedRemaining > 0 ? "default" : "outline"}
+          className="h-7 px-2.5 text-xs"
+          disabled={!watchedIds.length || watchedRemaining === 0}
+          data-testid="watched-activate-all"
+          onClick={() => activateSet(watchedIds, activeWatched.name)}
+        >
+          <Power className="size-3.5" />
+          {watchedRemaining > 0 && watchedRemaining < watchedIds.length
+            ? `Activate remaining (${watchedRemaining.toLocaleString()})`
+            : "Activate all"}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 px-2.5 text-xs"
+          data-testid="watched-sync-btn"
+          onClick={() => void rescanWatchedFolder(activeWatched.id)}
+        >
+          <RefreshCw className="size-3.5" />
+          Sync / Finish import
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-7 px-2.5 text-xs"
+          data-testid="watched-rules-btn"
+          onClick={() => void editWatchedFolderRules(activeWatched.id)}
+        >
+          <SlidersHorizontal className="size-3.5" />
+          Import rules…
+        </Button>
+      </div>
+    </div>
+  ) : null;
+
   const uploadedBar =
     scope === "uploaded" ? (
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 md:px-4">
@@ -211,6 +300,7 @@ export function LibraryGrid() {
     return (
       <div ref={boxRef} className="flex flex-1 flex-col">
         {uploadedBar}
+        {watchedBar}
         {systemBar}
         <div className="fm-empty-pane flex flex-1 flex-col items-center justify-center text-center">
           <p className="font-heading text-3xl">
@@ -247,6 +337,7 @@ export function LibraryGrid() {
     <div ref={boxRef} className="flex flex-col">
       <ActiveSetGuard />
       {uploadedBar}
+      {watchedBar}
       {systemBar}
       <div className="relative w-full" style={{ height: totalH }}>
         <div

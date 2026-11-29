@@ -777,7 +777,7 @@ test("19. Fonths 2.4.0 instant two-wave startup, ETag/304 Ask-Before-Sync Google
   assert.match(gfsourceRs, /CDN_MIN_SPACING/);
   assert.match(gfsourceRs, /is_cdn_binary_url/);
   assert.match(gfsourceRs, /cache_fresh_for_revision/);
-  assert.match(gfsourceRs, /Fonths\/2\.(4|5|6)/);
+  assert.match(gfsourceRs, /CARGO_PKG_VERSION|Fonths\/2\./);
   assert.match(googleApiTs, /checkGoogleCdnUpdates/);
   assert.match(googleApiTs, /label:\s*"Sync now"/);
   assert.match(googleApiTs, /if \(syncFiles\)/);

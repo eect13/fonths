@@ -265,7 +265,14 @@ interface FontState extends PersistedSlice {
   importOriginPaths: (
     paths: string[],
     opts?: { collectionName?: string; collectionId?: string },
-  ) => Promise<{ added: number; duplicates: number; failed: number; collectionId?: string }>;
+  ) => Promise<{
+    added: number;
+    duplicates: number;
+    failed: number;
+    cancelled?: boolean;
+    processedPaths?: string[];
+    collectionId?: string;
+  }>;
   removeLocalFont: (id: string) => Promise<void>;
   removeLocalFontsBatch: (ids: string[], opts?: { deleteFromDisk?: boolean }) => Promise<number>;
   ignoreWatchedFont: (id: string) => Promise<void>;
@@ -491,6 +498,29 @@ function indexByFamily(fonts: FontRecord[]): Map<string, FontRecord[]> {
   return map;
 }
 
+function localCutSlot(font: FontRecord): string {
+  if (font.variable) {
+    const hasDualSlantAxis = Boolean(font.axes?.some((a) => a.tag === "ital" || a.tag === "slnt"));
+    if (hasDualSlantAxis) return "vf:all";
+    return `vf:${font.italic ? "i" : "n"}`;
+  }
+  const w = font.weights?.[0] ?? 400;
+  return `st:${w}:${font.italic ? "i" : "n"}`;
+}
+
+/** Competing card IDs in the same family slot: Google↔Local always compete, while distinct static cuts (e.g. 400 vs 700 vs Italic) of one local family are siblings, not rivals. */
+function areRivalFonts(a: FontRecord, b: FontRecord): boolean {
+  if (a.id === b.id) return false;
+  if (familyKey(a.family) !== familyKey(b.family)) return false;
+  if (a.source !== "local" || b.source !== "local") return true;
+  if (a.variable || b.variable) {
+    const slotA = localCutSlot(a);
+    const slotB = localCutSlot(b);
+    return slotA === "vf:all" || slotB === "vf:all" || slotA === slotB;
+  }
+  return localCutSlot(a) === localCutSlot(b);
+}
+
 function liveRivalFonts(
   font: FontRecord,
   localFonts: FontRecord[],
@@ -500,18 +530,17 @@ function liveRivalFonts(
 ): FontRecord[] {
   const key = familyKey(font.family);
   if (!key) return [];
-  // Any other card id with the same family name (Google ↔ Fontsource ↔ local).
-  // Never allow dual Live badges for one family name.
+  // Any other card id competing for the same family slot (Google ↔ Fontsource ↔ local cut).
+  // Never allow dual Live badges for one family name/slot.
   const out: FontRecord[] = [];
   for (const other of [...localFonts, ...googleFonts]) {
-    if (other.id === font.id) continue;
-    if (familyKey(other.family) !== key) continue;
+    if (!areRivalFonts(font, other)) continue;
     if (activated.has(other.id) || pending.has(other.id)) out.push(other);
   }
   return out;
 }
 
-/** True when this family name is already Live or pending under any card id. */
+/** True when this family slot is already Live or pending under any competing card id. */
 function familyAlreadyLiveOrPending(
   font: FontRecord,
   localFonts: FontRecord[],
@@ -526,7 +555,8 @@ function familyAlreadyLiveOrPending(
 /**
  * Catalog wins in a mixed batch (CSS / badge preference).
  * 1.0.204: never return GDI evict — exclusive Activate must not Remove→Add thrash.
- * If the family name is already Live/pending from any source, skip (Activate = no-op).
+ * If the family slot is already Live/pending from any competing source, skip (Activate = no-op).
+ * Distinct static weight/style cuts of a local/watched family all activate together cleanly.
  */
 function pickExclusiveActivate(
   incoming: FontRecord[],
@@ -539,7 +569,7 @@ function pickExclusiveActivate(
   const catalogFam = new Set<string>();
   const localIn: FontRecord[] = [];
   for (const font of incoming) {
-    // Already Live/pending under this id or a same-name rival → no-op (no Remove+Add).
+    // Already Live/pending under this id or a competing rival → no-op (no Remove+Add).
     if (familyAlreadyLiveOrPending(font, localFonts, googleFonts, live, pending)) continue;
     if (font.source === "google") {
       catalogIn.push(font);
@@ -550,13 +580,17 @@ function pickExclusiveActivate(
   }
   const catalogIdx = indexByFamily(googleFonts);
   const chosenLocal: FontRecord[] = [];
-  const seenLocal = new Set<string>();
+  const seenLocalCuts = new Set<string>();
   for (const font of localIn) {
     const key = familyKey(font.family);
-    if (!key || catalogFam.has(key) || seenLocal.has(key)) continue;
+    if (!key || catalogFam.has(key)) continue;
+    const slot = localCutSlot(font);
+    const cutKey = `${key}::${slot}`;
+    const familyVfAllKey = `${key}::vf:all`;
+    if (seenLocalCuts.has(cutKey) || seenLocalCuts.has(familyVfAllKey)) continue;
     const catalogHit = catalogIdx.get(key);
     if (catalogHit?.some((f) => live.has(f.id) || pending.has(f.id))) continue;
-    seenLocal.add(key);
+    seenLocalCuts.add(cutKey);
     chosenLocal.push(font);
   }
   // Exclusive CSS/badge can stay catalog-preferred; GDI never Remove→Add for rivals.
@@ -1727,6 +1761,8 @@ export const useFontStore = create<FontState>()(
         let added = 0;
         let duplicates = 0;
         let failed = 0;
+        let cancelled = false;
+        const processedPaths: string[] = [];
         const existingHashes = new Set(
           get().localFonts.map((f) => f.checksum).filter(Boolean) as string[],
         );
@@ -1736,12 +1772,19 @@ export const useFontStore = create<FontState>()(
           const { PARSE_WAVE } = await import("./parse-pool");
           let collectionId = opts?.collectionId;
           for (let waveStart = 0; waveStart < fileArr.length; waveStart += PARSE_WAVE) {
-            if (await waitWhileUploadPaused(get)) break;
+            if (await waitWhileUploadPaused(get)) {
+              cancelled = true;
+              break;
+            }
             const wave = fileArr.slice(waveStart, waveStart + PARSE_WAVE);
             const currentLabel = wave[0]?.split(/[\\/]/).pop() ?? "";
             set((s) => ({ uploadJob: { ...s.uploadJob, current: currentLabel } }));
             const indexed = await indexFontPaths(wave);
-            if (await waitWhileUploadPaused(get)) break;
+            if (await waitWhileUploadPaused(get)) {
+              cancelled = true;
+              break;
+            }
+            processedPaths.push(...wave);
             const seenPath = new Set(indexed.map((row) => row.path));
             for (const p of wave) {
               if (!seenPath.has(p)) failed += 1;
@@ -1908,7 +1951,7 @@ export const useFontStore = create<FontState>()(
           if (newIds.length) {
             await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
           }
-          return { added, duplicates, failed, collectionId };
+          return { added, duplicates, failed, cancelled, processedPaths, collectionId };
         } finally {
           set({ uploadBusy: false, uploadJob: { ...DEFAULT_UPLOAD_JOB } });
         }

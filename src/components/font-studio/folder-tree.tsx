@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { ChevronRight, Eye, FileJson, Folder, FolderPlus, FolderSearch, Layers, Package, Pencil, Power, SlidersHorizontal, Trash2, Upload } from "lucide-react";
+import { ChevronRight, Eye, FileJson, Folder, FolderPlus, FolderSearch, Layers, Package, Pencil, Power, RefreshCw, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,7 +25,7 @@ import {
 import { ActivateMenuItem, DeactivateMenuItem } from "./activate-toggle";
 import { HelpTip } from "./help-tip";
 import { runFontImport } from "./import-fonts";
-import { addWatchedFolder, clearWatchedFileMemory, editWatchedFolderRules } from "@/lib/fonts/watch-folder";
+import { addWatchedFolder, clearWatchedFileMemory, editWatchedFolderRules, rescanWatchedFolder } from "@/lib/fonts/watch-folder";
 import { exportCollectionJson, exportCollectionZip, importCollectionJson } from "@/lib/fonts/export-collection";
 import { SidebarCount, SidebarOverflowMenu, sidebarMainClass } from "./sidebar-row";
 import type { Collection } from "@/lib/fonts/types";
@@ -489,6 +489,10 @@ const GroupRow = memo(function GroupRow({
               >
                 <Power className="size-3.5" />
                 {folder.autoActivate ? "Auto-activate on" : "Auto-activate off"}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void rescanWatchedFolder(folder.id)}>
+                <RefreshCw className="size-3.5" />
+                Sync / Finish import
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void editWatchedFolderRules(folder.id)}>
                 <SlidersHorizontal className="size-3.5" />

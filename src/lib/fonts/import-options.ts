@@ -84,6 +84,7 @@ export interface ImportOptionsSelection {
   formats: Record<FontFileFormat, boolean>;
   autoActivate: boolean;
   saveAsDefault?: boolean;
+  clearExcludedFamilies?: boolean;
 }
 
 export interface ImportOptionsRequest {
@@ -164,8 +165,8 @@ function stripTrailingStyleTokens(stem: string): string {
   let clean = stem.replace(/\[[^\]]+\]/g, " ");
   // Remove VariableFont_... suffixes (e.g. Inter-VariableFont_opsz,wght).
   clean = clean.replace(/[-_\s]*variablefont(?:[-_,\s]+[a-z0-9]+)*/gi, " ");
-  // Strip camelCase `Variable` suffix before tokenizing (e.g. InterVariable-Italic -> Inter -Italic).
-  clean = clean.replace(/([a-z0-9])Variable(?=$|[-_\s,]|Italic|Oblique)/g, "$1 ");
+  // Strip camelCase `Variable` or `VF` suffix before tokenizing (e.g. InterVariable-Italic / InterVF-Italic -> Inter).
+  clean = clean.replace(/([a-z0-9])(?:Variable|VF)(?=$|[-_\s,]|Italic|Oblique)/g, "$1 ");
   // Remove optical size suffixes like _18pt, _24pt, -18pt.
   clean = clean.replace(/[-_\s]+\d+pt\b/gi, " ");
   // Split into tokens on separators.
@@ -201,9 +202,9 @@ export function classifyFontFile(file: MinimalFileLike, index: number): Classifi
 
   const inStaticDir = /(?:^|\/)static\//.test(lowerPath);
   const hasVarMarker =
-    /\[[^\]]*(?:wght|opsz|wdth|slnt|ital|grad|soft|wonk|casl|crsv)[^\]]*\]/i.test(stem) ||
+    /\[[A-Za-z0-9]{4}(?:,[A-Za-z0-9]{4})*\]/.test(stem) ||
     /variablefont/i.test(stem) ||
-    /[a-z0-9]Variable(?:$|[-_\s,]|Italic|Oblique)/.test(stem) ||
+    /[a-z0-9](?:Variable|VF)(?:$|[-_\s,]|Italic|Oblique)/.test(stem) ||
     /(?:^|[-_\s])(variable|varfont|vf)(?:$|[-_\s,])/i.test(stem) ||
     /(?:^|[-_])(?:opsz[-_,])?wght(?:$|[-_,])/i.test(stem);
 
@@ -341,15 +342,14 @@ export function analyzeImportBatch(
   };
 }
 
-/** Smart defaults: prefer Variable when Variable+Static overlap exists; skip WOFF/WOFF2 if desktop TTF/OTF exists. */
+/** Smart defaults: always prefer Variable when Variable+Static overlap exists; skip WOFF/WOFF2 if desktop TTF/OTF exists. */
 export function defaultImportSelection(analysis: ImportBatchAnalysis): ImportOptionsSelection {
   const hasConflicts = analysis.varStaticConflicts.length > 0;
   const anyBatchHasVariable = analysis.varStaticConflicts.some((c) => c.batchVariableCount > 0);
-  const defaultVarStaticMode: VarStaticMode = !hasConflicts
-    ? "both"
-    : anyBatchHasVariable
-      ? "variable"
-      : "static";
+  // Default to "variable" even on clean batches so saving rules / watching folders trims redundant
+  // static files automatically whenever a Variable file joins a family later (static-only families stay).
+  const defaultVarStaticMode: VarStaticMode =
+    hasConflicts && !anyBatchHasVariable ? "static" : "variable";
   const hasCrossLibrary = analysis.varStaticConflicts.some(
     (c) => c.existingVariableIds.length > 0 || c.existingStaticIds.length > 0,
   );

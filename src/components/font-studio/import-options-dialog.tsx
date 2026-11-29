@@ -433,6 +433,26 @@ export function ImportOptionsDialog() {
               />
               <span>Remember these smart choices as my default</span>
             </label>
+            {isWatch && (req.initialRule?.excludeFamilies?.length ?? 0) > 0 ? (
+              <label className="flex cursor-pointer items-center gap-2 text-foreground">
+                <input
+                  type="checkbox"
+                  data-testid="import-clear-excluded"
+                  className="size-3.5 accent-primary"
+                  checked={Boolean(selection.clearExcludedFamilies)}
+                  onChange={(e) =>
+                    setSelection((prev) =>
+                      prev ? { ...prev, clearExcludedFamilies: e.target.checked } : prev,
+                    )
+                  }
+                />
+                <span>
+                  Include {req.initialRule!.excludeFamilies!.length.toLocaleString()} previously
+                  skipped colliding{" "}
+                  {req.initialRule!.excludeFamilies!.length === 1 ? "family" : "families"}
+                </span>
+              </label>
+            ) : null}
           </div>
         </div>
 

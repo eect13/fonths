@@ -314,13 +314,18 @@ function commitReadyFamilies(names: string[]): Promise<void> {
     // Lane maps — Google catalog vs Fontsource exclusive vs local must stay separate.
     const googleByFamily = new Map<string, string>();
     const fontsourceByFamily = new Map<string, string>();
-    const localByFamily = new Map<string, string>();
+    const localIdsByFamily = new Map<string, string[]>();
     for (const font of googleFonts) {
       const key = font.family.toLowerCase();
       if (font.catalog === "other") fontsourceByFamily.set(key, font.id);
       else googleByFamily.set(key, font.id);
     }
-    for (const font of localFonts) localByFamily.set(font.family.toLowerCase(), font.id);
+    for (const font of localFonts) {
+      const key = font.family.toLowerCase();
+      const arr = localIdsByFamily.get(key);
+      if (arr) arr.push(font.id);
+      else localIdsByFamily.set(key, [font.id]);
+    }
     const ids: string[] = [];
     const seenFamily = new Set<string>();
     for (const name of names) {
@@ -328,18 +333,30 @@ function commitReadyFamilies(names: string[]): Promise<void> {
       if (!key || seenFamily.has(key)) continue;
       const gId = googleByFamily.get(key);
       const fsId = fontsourceByFamily.get(key);
-      const localId = localByFamily.get(key);
-      // Prefer explicit queued/active/restoring ID (prioritizing local upload when it matches), then Google, Fontsource, local.
-      let pick: string | undefined;
-      if (localId && (pendingSet.has(localId) || activatedSet.has(localId) || isBootRestoringId(localId))) pick = localId;
-      else if (gId && (pendingSet.has(gId) || activatedSet.has(gId) || isBootRestoringId(gId))) pick = gId;
-      else if (fsId && (pendingSet.has(fsId) || activatedSet.has(fsId) || isBootRestoringId(fsId))) pick = fsId;
-      else if (gId) pick = gId;
-      else if (fsId) pick = fsId;
-      else if (localId) pick = localId;
-      if (pick) {
+      const localList = localIdsByFamily.get(key) ?? [];
+      // Prefer explicit queued/active/restoring IDs (including all sibling cuts of a local static
+      // family), then Google, Fontsource, or first local cut.
+      const matchingLocals = localList.filter(
+        (id) => pendingSet.has(id) || activatedSet.has(id) || isBootRestoringId(id),
+      );
+      if (matchingLocals.length > 0) {
         seenFamily.add(key);
-        ids.push(pick);
+        for (const id of matchingLocals) ids.push(id);
+      } else if (gId && (pendingSet.has(gId) || activatedSet.has(gId) || isBootRestoringId(gId))) {
+        seenFamily.add(key);
+        ids.push(gId);
+      } else if (fsId && (pendingSet.has(fsId) || activatedSet.has(fsId) || isBootRestoringId(fsId))) {
+        seenFamily.add(key);
+        ids.push(fsId);
+      } else if (gId) {
+        seenFamily.add(key);
+        ids.push(gId);
+      } else if (fsId) {
+        seenFamily.add(key);
+        ids.push(fsId);
+      } else if (localList.length > 0) {
+        seenFamily.add(key);
+        ids.push(localList[0]!);
       }
     }
     if (ids.length) markLiveActivated(ids);
