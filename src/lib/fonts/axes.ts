@@ -124,16 +124,17 @@ export function axesForFont(font: Pick<FontRecord, "weights" | "variable" | "ita
 export function previewWghtAxis(
   font: Pick<FontRecord, "weights" | "variable" | "italic" | "axes" | "catalogVariable">,
 ): FontAxis | null {
-  const real = axesForFont(font).find((a) => a.tag === "wght");
+  const parsed = axesForFont(font);
+  const real = parsed.find((a) => a.tag === "wght");
   if (real && real.max > real.min) return real;
+  // Real fvar axes are parsed and omit wght (e.g. Agu Display MORF-only): never invent a fake weight slider.
+  if (parsed.length > 0) return null;
   if (!font.catalogVariable && !font.variable) return null;
   const ws = font.weights?.filter((n) => Number.isFinite(n) && n > 0) ?? [];
-  let min = ws.length ? Math.min(...ws) : 100;
-  let max = ws.length ? Math.max(...ws) : 900;
-  if (!(max > min)) {
-    min = 100;
-    max = 900;
-  }
+  const min = ws.length ? Math.min(...ws) : 0;
+  const max = ws.length ? Math.max(...ws) : 0;
+  // Require a genuine weight span; single-weight non-wght VFs (like Agu Display [400]) must return null.
+  if (!(max > min)) return null;
   const def = ws.includes(400) ? 400 : min <= 400 && max >= 400 ? 400 : min;
   return { tag: "wght", name: "Weight", min, max, def };
 }
@@ -320,16 +321,29 @@ export function instanceMatches(instance: NamedInstance, values: Record<string, 
 
 /** Roman (upright) axis tuple — zeros ital/slnt so VF preview is not stuck italic. */
 export function previewAxisValues(
-  font: Pick<FontRecord, "weights" | "variable" | "italic" | "axes" | "instances">,
+  font: Pick<FontRecord, "weights" | "variable" | "italic" | "axes" | "instances"> & {
+    catalogVariable?: boolean;
+  },
   stored: Record<string, number> | undefined,
   weight: number,
   italicOn: boolean,
 ): Record<string, number> {
   const axes = axesForFont(font);
+  const hasWght =
+    axes.some((a) => a.tag === "wght") ||
+    (axes.length === 0 && Boolean(previewWghtAxis(font)));
+  const cleanedStored: Record<string, number> = {};
+  if (stored) {
+    for (const [tag, val] of Object.entries(stored)) {
+      if (tag === "wght" && !hasWght) continue;
+      if (axes.length > 0 && !axes.some((a) => a.tag === tag)) continue;
+      cleanedStored[tag] = val;
+    }
+  }
   const values: Record<string, number> = {
     ...defaultAxisValues(axes, instancesForFont(font)),
-    ...(stored ?? {}),
-    wght: weight,
+    ...cleanedStored,
+    ...(hasWght ? { wght: weight } : {}),
   };
   const ital = axes.find((a) => a.tag === "ital");
   const slnt = axes.find((a) => a.tag === "slnt");

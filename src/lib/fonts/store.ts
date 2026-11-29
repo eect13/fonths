@@ -8,7 +8,7 @@ import { isKnownGdiSessionIncapable, isSoftGdiTryAddFirst, KNOWN_GDI_SESSION_INC
 import { idbDelete, idbPutMany } from "./idb";
 import { evictFamilyPreview, loadFont, setActivatedFamilyProvider, unloadLocalFont } from "./loader";
 import { inferLocalStyle } from "./style-tags";
-import { bindAxesPersist, setLiveAxis } from "./live-axes";
+import { bindAxesPersist, deleteLiveAxes, setLiveAxis } from "./live-axes";
 import {
   cancelDownloadQueue,
   clearSessionGdiRefused,
@@ -280,6 +280,22 @@ interface FontState extends PersistedSlice {
 
 function uid(prefix: string) {
   return `${prefix}-${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`}`;
+}
+
+function omitKeys<T>(rec: Record<string, T>, drop: Set<string>): Record<string, T> {
+  let changed = false;
+  for (const k of drop) {
+    if (k in rec) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return rec;
+  const out: Record<string, T> = {};
+  for (const [k, v] of Object.entries(rec)) {
+    if (!drop.has(k)) out[k] = v;
+  }
+  return out;
 }
 
 /** Delete IDB blobs and unload local FontFaces in small chunks so large wipes never lock the UI. */
@@ -1211,7 +1227,14 @@ export const useFontStore = create<FontState>()(
           if (!names.length) return s;
           return withDisk([...s.diskFamilies, ...names]);
         }),
-      setSystemFonts: (fonts) => set({ systemFonts: fonts, systemBusy: false }),
+      setSystemFonts: (fonts) =>
+        set((s) => ({
+          systemFonts: fonts,
+          systemBusy: false,
+          duplicateHideIds: s.autoHideDuplicates
+            ? familyDuplicateHideIds(s.localFonts, s.googleFonts, fonts)
+            : s.duplicateHideIds,
+        })),
       setSystemBusy: (value) => set({ systemBusy: value }),
       setAutoHideDuplicates: (on) => {
         if (!on) {
@@ -1908,15 +1931,21 @@ export const useFontStore = create<FontState>()(
           await uninstallFontOnSystem(font).catch(() => undefined);
         }
         await idbDelete(id).catch(() => undefined);
+        deleteLiveAxes([id]);
+        const drop = new Set([id]);
         set((s) => ({
           localFonts: s.localFonts.filter((f) => f.id !== id),
           favorites: s.favorites.filter((x) => x !== id),
+          recentIds: s.recentIds.filter((x) => x !== id),
           ...withActivated(s.activated.filter((x) => x !== id)),
           selectedId: s.selectedId === id ? null : s.selectedId,
           collections: s.collections.map((c) => ({
             ...c,
             fontIds: c.fontIds.filter((fid) => fid !== id),
           })),
+          customTags: omitKeys(s.customTags, drop),
+          previewAxes: omitKeys(s.previewAxes, drop),
+          featurePrefs: omitKeys(s.featurePrefs, drop),
         }));
         await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
       },
@@ -1929,9 +1958,12 @@ export const useFontStore = create<FontState>()(
         const remaining = s0.localFonts.filter((f) => !remove.has(f.id));
         const keepFamilies = new Set(remaining.map((f) => f.family.toLowerCase()));
         await cleanupLocalFacesChunked(doomed, keepFamilies);
+        const doomedIds = doomed.map((f) => f.id);
+        deleteLiveAxes(doomedIds);
         set((s) => ({
           localFonts: s.localFonts.filter((f) => !remove.has(f.id)),
           favorites: s.favorites.filter((id) => !remove.has(id)),
+          recentIds: s.recentIds.filter((id) => !remove.has(id)),
           ...withActivated(s.activated.filter((id) => !remove.has(id))),
           selectedId: s.selectedId && remove.has(s.selectedId) ? null : s.selectedId,
           inspectorOpen: s.selectedId && remove.has(s.selectedId) ? false : s.inspectorOpen,
@@ -1939,9 +1971,9 @@ export const useFontStore = create<FontState>()(
             ...c,
             fontIds: c.fontIds.filter((id) => !remove.has(id)),
           })),
-          customTags: Object.fromEntries(
-            Object.entries(s.customTags).filter(([key]) => !remove.has(key)),
-          ),
+          customTags: omitKeys(s.customTags, remove),
+          previewAxes: omitKeys(s.previewAxes, remove),
+          featurePrefs: omitKeys(s.featurePrefs, remove),
         }));
         await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
         if (opts?.deleteFromDisk !== false) {
@@ -1966,10 +1998,13 @@ export const useFontStore = create<FontState>()(
         await unloadLocalFont(id).catch(() => undefined);
         await uninstallFontOnSystem(font).catch(() => undefined);
         await idbDelete(id).catch(() => undefined);
+        deleteLiveAxes([id]);
+        const drop = new Set([id]);
         set((s) => ({
           ignoredWatchedPaths: Array.from(new Set([...s.ignoredWatchedPaths, normPath])),
           localFonts: s.localFonts.filter((f) => f.id !== id),
           favorites: s.favorites.filter((x) => x !== id),
+          recentIds: s.recentIds.filter((x) => x !== id),
           ...withActivated(s.activated.filter((x) => x !== id)),
           ...withPending(s.pendingActivate.filter((x) => x !== id)),
           selectedId: s.selectedId === id ? null : s.selectedId,
@@ -1978,6 +2013,9 @@ export const useFontStore = create<FontState>()(
             ...c,
             fontIds: c.fontIds.filter((fid) => fid !== id),
           })),
+          customTags: omitKeys(s.customTags, drop),
+          previewAxes: omitKeys(s.previewAxes, drop),
+          featurePrefs: omitKeys(s.featurePrefs, drop),
         }));
         await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
       },
@@ -1994,18 +2032,24 @@ export const useFontStore = create<FontState>()(
         const ignored = doomed
           .map((f) => f.originPath!.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase())
           .filter(Boolean);
+        const drop = new Set(doomed.map((f) => f.id));
+        deleteLiveAxes([...drop]);
         set((s) => ({
           ignoredWatchedPaths: Array.from(new Set([...s.ignoredWatchedPaths, ...ignored])),
-          localFonts: s.localFonts.filter((f) => !remove.has(f.id)),
-          favorites: s.favorites.filter((id) => !remove.has(id)),
-          ...withActivated(s.activated.filter((id) => !remove.has(id))),
-          ...withPending(s.pendingActivate.filter((id) => !remove.has(id))),
-          selectedId: s.selectedId && remove.has(s.selectedId) ? null : s.selectedId,
-          inspectorOpen: s.selectedId && remove.has(s.selectedId) ? false : s.inspectorOpen,
+          localFonts: s.localFonts.filter((f) => !drop.has(f.id)),
+          favorites: s.favorites.filter((id) => !drop.has(id)),
+          recentIds: s.recentIds.filter((id) => !drop.has(id)),
+          ...withActivated(s.activated.filter((id) => !drop.has(id))),
+          ...withPending(s.pendingActivate.filter((id) => !drop.has(id))),
+          selectedId: s.selectedId && drop.has(s.selectedId) ? null : s.selectedId,
+          inspectorOpen: s.selectedId && drop.has(s.selectedId) ? false : s.inspectorOpen,
           collections: s.collections.map((c) => ({
             ...c,
-            fontIds: c.fontIds.filter((id) => !remove.has(id)),
+            fontIds: c.fontIds.filter((id) => !drop.has(id)),
           })),
+          customTags: omitKeys(s.customTags, drop),
+          previewAxes: omitKeys(s.previewAxes, drop),
+          featurePrefs: omitKeys(s.featurePrefs, drop),
         }));
         await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
         return doomed.length;
@@ -2028,9 +2072,11 @@ export const useFontStore = create<FontState>()(
         }
         await cleanupLocalFacesChunked(fonts);
         const remove = new Set(ids);
+        deleteLiveAxes(ids);
         set((s) => ({
           localFonts: [],
           favorites: s.favorites.filter((id) => !remove.has(id)),
+          recentIds: s.recentIds.filter((id) => !remove.has(id)),
           ...withActivated(s.activated.filter((id) => !remove.has(id))),
           selectedId: s.selectedId && remove.has(s.selectedId) ? null : s.selectedId,
           inspectorOpen: s.selectedId && remove.has(s.selectedId) ? false : s.inspectorOpen,
@@ -2038,9 +2084,9 @@ export const useFontStore = create<FontState>()(
             ...c,
             fontIds: c.fontIds.filter((id) => !remove.has(id)),
           })),
-          customTags: Object.fromEntries(
-            Object.entries(s.customTags).filter(([key]) => !remove.has(key)),
-          ),
+          customTags: omitKeys(s.customTags, remove),
+          previewAxes: omitKeys(s.previewAxes, remove),
+          featurePrefs: omitKeys(s.featurePrefs, remove),
           scope: s.scope === "uploaded" ? "all" : s.scope,
         }));
         await saveLocalFontsMeta([]).catch(() => undefined);
@@ -2061,9 +2107,11 @@ export const useFontStore = create<FontState>()(
           evictFamilyPreview(font.family);
         }
         const n = await get().clearLocalFonts();
+        deleteLiveAxes(Object.keys(snap.previewAxes));
         set({
           collections: [],
           favorites: [],
+          recentIds: [],
           ...withActivated(DEFAULT_ACTIVATED.slice()),
           preview: DEFAULT_PREVIEW,
           scope: "all",
@@ -2072,6 +2120,8 @@ export const useFontStore = create<FontState>()(
           selectedId: null,
           inspectorOpen: false,
           customTags: {},
+          previewAxes: {},
+          featurePrefs: {},
         });
         const remainingNonLocal = prev.filter(
           (f) => f.source !== "local" && f.source !== "system",

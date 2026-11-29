@@ -1,6 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { FolderOpen, Heart, Power, Trash2, X, Copy, Grid3x3 } from "lucide-react";
+import {
+  ChevronDown,
+  Copy,
+  EyeOff,
+  FolderOpen,
+  Grid3x3,
+  Heart,
+  Power,
+  RotateCcw,
+  Trash2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,7 +36,20 @@ import { useLiveAxes } from "@/lib/fonts/live-axes";
 import { fontLicense } from "@/lib/fonts/license";
 import { contrastLabel, formatXh, metricsFor, queryHasToken, toggleSearchToken, widthClassLabel } from "@/lib/fonts/metrics";
 import { LICENSE_HINT, LICENSE_LABEL, LICENSE_OPTIONS } from "@/lib/fonts/types";
-import { axesForFont, defaultWeightForFont, formatFvar, hasRealItalic, instancesForFont, isItalicOnlyFace, italicPreviewStyle, previewAxisValues, realItalicAxes, variationStyle } from "@/lib/fonts/axes";
+import {
+  axesForFont,
+  defaultAxisValues,
+  defaultWeightForFont,
+  fontDisplayName,
+  formatFvar,
+  hasRealItalic,
+  instancesForFont,
+  isItalicOnlyFace,
+  italicPreviewStyle,
+  previewAxisValues,
+  realItalicAxes,
+  variationStyle,
+} from "@/lib/fonts/axes";
 import { AxisSliders } from "./axis-sliders";
 import { HelpTip } from "./help-tip";
 import { LicenseBadge } from "./license-badge";
@@ -35,7 +59,14 @@ import { scriptDir, scriptLang } from "@/lib/fonts/scripts";
 import { arabicPreviewLines } from "@/lib/fonts/arabic-preview";
 import { ArabicPreviewText } from "./arabic-preview-text";
 import { colorKindLabel, colorKindOf, windowsColorNote } from "@/lib/fonts/color-font";
-import { DEFAULT_ON, FEATURE_DEMO, featureStyle, labelForFeature, togglesFor } from "@/lib/fonts/ot-features";
+import {
+  DEFAULT_ON,
+  FEATURE_DEMO,
+  HIDDEN as HIDDEN_OT_TAGS,
+  featureStyle,
+  labelForFeature,
+  togglesFor,
+} from "@/lib/fonts/ot-features";
 import { openActivatedFolder, deleteFontFiles } from "@/lib/fonts/os-activate";
 import { openSystemFontsFolder } from "@/lib/fonts/system-fonts";
 import { isDesktopShellSync } from "@/lib/desktop/open-fonts";
@@ -50,6 +81,8 @@ const PREVIEW_THEME_CLASS: Record<"paper" | "ink" | "newsprint" | "blueprint", s
   newsprint: "bg-newsprint text-newsprint-fg",
   blueprint: "bg-blueprint text-blueprint-fg",
 };
+
+type PreviewMode = "sample" | "opentype" | "custom";
 
 export function FontInspector() {
   const open = useFontStore((s) => s.inspectorOpen);
@@ -66,6 +99,7 @@ export function FontInspector() {
   const addTag = useFontStore((s) => s.addTag);
   const removeTag = useFontStore((s) => s.removeTag);
   const removeLocalFont = useFontStore((s) => s.removeLocalFont);
+  const ignoreWatchedFont = useFontStore((s) => s.ignoreWatchedFont);
   const customTags = useFontStore((s) => s.customTags);
   const isOn = useFontStore((s) =>
     selectedId ? s.activatedSet.has(selectedId) || s.pendingSet.has(selectedId) : false,
@@ -81,9 +115,12 @@ export function FontInspector() {
   const font = selectedId ? findFont(selectedId, localFonts, googleFonts) : undefined;
   const [tagDraft, setTagDraft] = useState("");
   const [features, setFeatures] = useState<Record<string, boolean>>({});
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("sample");
+  const [customSample, setCustomSample] = useState("");
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   const [italicOn, setItalicOn] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState<"local" | "google" | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<"local" | "watched" | "google" | null>(null);
   const [parsedTags, setParsedTags] = useState<string[] | undefined>();
   const [otParsed, setOtParsed] = useState(false);
   const [skiaPaths, setSkiaPaths] = useState<string[]>([]);
@@ -241,19 +278,28 @@ export function FontInspector() {
   }, [activeFontId, italicOn]);
 
   const layoutTags = parsedTags ?? font?.otFeatures;
+  const userOtTags = useMemo(
+    () => (layoutTags ?? []).filter((t) => !HIDDEN_OT_TAGS.has(t)),
+    [layoutTags],
+  );
+  const otToggleTags = useMemo(() => {
+    if (!otParsed || userOtTags.length === 0) return [];
+    return togglesFor(layoutTags);
+  }, [otParsed, userOtTags.length, layoutTags]);
+
   const featureCss = useMemo(
-    () => featureStyle(features, togglesFor(layoutTags)),
-    [features, layoutTags],
+    () => featureStyle(features, otToggleTags),
+    [features, otToggleTags],
   );
   const skiaFeatures = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const tag of togglesFor(layoutTags)) {
+    for (const tag of otToggleTags) {
       const val = features[tag];
       if (typeof val === "boolean") map[tag] = val ? 1 : 0;
       else if (DEFAULT_ON.has(tag)) map[tag] = 1;
     }
     return map;
-  }, [features, layoutTags]);
+  }, [features, otToggleTags]);
 
   if (!open) return null;
 
@@ -278,8 +324,9 @@ export function FontInspector() {
   }
 
   const stack = cssFamilyStack(font);
-  const specimenLines = arabicPreviewLines(font, preview.sampleText);
+  const specimenLines = previewMode === "sample" ? arabicPreviewLines(font, preview.sampleText) : null;
   const axes = axesForFont(font);
+  const instances = instancesForFont(font);
   const { ital: italAxis, slnt: slntAxis } = realItalicAxes(font);
   const hasSlantOrItalAxis = Boolean(slntAxis || italAxis);
   const effectiveItalicOn =
@@ -292,8 +339,17 @@ export function FontInspector() {
   const liveAxes = previewAxisValues(font, storedAxes, cardWeight, effectiveItalicOn);
   const weight = liveAxes.wght ?? cardWeight;
   const italicCss = italicPreviewStyle(font, effectiveItalicOn);
-  const canItalic = (hasRealItalic(font) || skiaPaths.length > 0) && !isItalicOnlyFace(font);
-  const obliqueFallback = !hasRealItalic(font) && !isItalicOnlyFace(font) && skiaPaths.length > 0;
+  const italicOnly = isItalicOnlyFace(font);
+  // Variable fonts with `ital` or `slnt` already expose their italic/slant axis in AxisSliders;
+  // avoid showing a second duplicate Italic switch. Single-cut Roman fonts without italic keep
+  // clean omission unless Local desktop specimen inspection wants synthetic oblique preview.
+  const showStandaloneItalic =
+    !italAxis &&
+    !slntAxis &&
+    !italicOnly &&
+    (hasRealItalic(font) || (font.source === "local" && skiaPaths.length > 0));
+  const canItalic = (hasRealItalic(font) || skiaPaths.length > 0) && !italicOnly;
+  const obliqueFallback = !hasRealItalic(font) && !italicOnly && skiaPaths.length > 0;
   const axisStyle = variationStyle(
     {
       ...liveAxes,
@@ -353,6 +409,96 @@ export function FontInspector() {
     }
   }
 
+  const defaultAxesMap = defaultAxisValues(axes, instances);
+  const axesDirty = axes.some(
+    (a) => Math.abs((liveAxes[a.tag] ?? a.def) - (defaultAxesMap[a.tag] ?? a.def)) > 0.02,
+  );
+  const weightDirty = axes.length === 0 && font.weights.length > 1 && weight !== defaultWeightForFont(font);
+  const featuresDirty = Object.entries(features).some(([tag, val]) => val !== DEFAULT_ON.has(tag));
+  const previewDirty =
+    axesDirty || weightDirty || featuresDirty || (previewMode === "custom" && customSample.trim().length > 0);
+
+  const displayName = fontDisplayName(font);
+  const isWatched = font.source === "local" && Boolean(font.originPath);
+  const sourceLabel =
+    font.source === "google"
+      ? "Google Fonts"
+      : font.source === "system"
+        ? "System"
+        : isWatched
+          ? "Watched folder"
+          : "Local upload";
+  const weightSummary =
+    axes.length > 0 || font.variable
+      ? `${axes.length || 1} axis`
+      : font.weights.length > 1
+        ? `${font.weights.length} weights`
+        : `${font.weights[0] ?? 400}`;
+
+  const virtualCollections = folderTree(collections).filter(
+    (row) => !collectionIsWatched(collections, row.folder.id),
+  );
+  const watchedMemberships = folderTree(collections).filter(
+    (row) => collectionIsWatched(collections, row.folder.id) && row.folder.fontIds.includes(font.id),
+  );
+
+  const previewText =
+    previewMode === "opentype"
+      ? FEATURE_DEMO
+      : previewMode === "custom"
+        ? customSample.trim() || previewSample(font, preview.sampleText)
+        : previewSample(font, preview.sampleText);
+
+  const previewFontSize = Math.max(16, Math.min(48, Math.round((preview.fontSize || 36) * 0.65)));
+
+  const detailsSummaryBits: string[] = [`UPM ${searchMetrics.upem}`];
+  if (font.glyphCount) detailsSummaryBits.push(`${font.glyphCount} glyphs`);
+  if (font.fileSize) detailsSummaryBits.push(formatBytes(font.fileSize));
+
+  const hasTypographyControls =
+    axes.length > 0 ||
+    font.weights.length > 1 ||
+    showStandaloneItalic ||
+    !otParsed ||
+    otToggleTags.length > 0 ||
+    colorKindOf(font) !== "none";
+
+  function handleCopyCss() {
+    if (!font) return;
+    const css = formatInspectorCss({
+      family: font.family,
+      category: font.category,
+      weight: font.variable ? (axisStyle.fontWeight ?? weight) : weight,
+      fontStyle: resolvedFontStyle,
+      fontStretch: font.variable ? axisStyle.fontStretch : undefined,
+      fontVariationSettings: font.variable
+        ? axisStyle.fontVariationSettings
+        : italicCss.fontVariationSettings,
+      fontOpticalSizing: font.variable ? axisStyle.fontOpticalSizing : undefined,
+      fontFeatureSettings: featureCss.fontFeatureSettings,
+    });
+    void copyText(css).then(
+      () => toast.success("CSS copied", { id: "fm-copy-css" }),
+      () => toast.error("Clipboard blocked — copy from Export CSS", { id: "fm-copy-css" }),
+    );
+  }
+
+  function handleResetPreview() {
+    if (!font) return;
+    for (const axis of axes) {
+      setPreviewAxis(font.id, axis.tag, defaultAxesMap[axis.tag] ?? axis.def);
+    }
+    if (axes.length === 0 && font.weights.length > 1) {
+      setPreviewAxis(font.id, "wght", defaultWeightForFont(font));
+    }
+    for (const tag of Object.keys(features)) {
+      setFeaturePref(font.id, tag, DEFAULT_ON.has(tag));
+    }
+    setFeatures({});
+    setCustomSample("");
+    if (previewMode === "custom") setPreviewMode("sample");
+  }
+
   return (
     <>
       <button
@@ -361,36 +507,139 @@ export function FontInspector() {
         aria-label="Close inspector"
         onClick={() => setInspectorOpen(false)}
       />
-    <aside className="fm-inspector fixed inset-y-0 right-0 z-30 flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden border-l border-border bg-card shadow-border md:static md:inset-auto md:z-auto md:w-inspector md:shrink-0">
-      <div className="fm-inspector-head flex shrink-0 items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="font-heading min-w-0 max-w-full overflow-hidden text-xl leading-snug break-words text-foreground" style={{ fontFamily: stack, overflowWrap: "anywhere" }}>
-            {font.family}
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {font.source === "google"
-              ? "Google Fonts"
-              : font.source === "system"
-                ? "System"
-                : "Local file"}
-            {font.variable ? " · Variable" : ""}
-            {scriptLang(font) ? ` · ${scriptLang(font)}` : ""}
-            {` · ${LICENSE_LABEL[fontLicense(font)]}`}
-          </p>
-        </div>
-        <Button size="icon-sm" variant="ghost" className="shrink-0" aria-label="Close inspector" onClick={() => setInspectorOpen(false)}>
-          <X />
-        </Button>
-      </div>
-      <ScrollArea
-        className="min-h-0 flex-1"
-        viewportClassName="[&>div]:!block [&>div]:min-w-0 [&>div]:max-w-full"
-      >
-          <div className="fm-inspector-body min-w-0 max-w-full space-y-6 overflow-x-hidden pb-12">
+      <aside className="fm-inspector fixed inset-y-0 right-0 z-30 flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden border-l border-border bg-card shadow-border md:static md:inset-auto md:z-auto md:w-inspector md:shrink-0">
+        {/* Zone 1: Sticky Header + Single Unified Live Preview */}
+        <div className="shrink-0 border-b border-border bg-card">
+          <div className="fm-inspector-head flex items-start justify-between gap-2 pb-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <h2
+                  className="font-heading min-w-0 max-w-full overflow-hidden text-lg leading-snug break-words text-foreground"
+                  style={{ fontFamily: stack, overflowWrap: "anywhere" }}
+                >
+                  {displayName}
+                </h2>
+                {font.variable ? (
+                  <Badge variant="outline" className="shrink-0 text-[10px]">
+                    VF
+                  </Badge>
+                ) : null}
+                {italicOnly ? (
+                  <Badge variant="outline" className="shrink-0 text-[10px]">
+                    Italic
+                  </Badge>
+                ) : null}
+              </div>
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+                <span>{sourceLabel}</span>
+                <span>·</span>
+                <span>{weightSummary}</span>
+                {scriptLang(font) ? (
+                  <>
+                    <span>·</span>
+                    <span>{scriptLang(font)}</span>
+                  </>
+                ) : null}
+                <span>·</span>
+                <span>{LICENSE_LABEL[fontLicense(font)]}</span>
+              </p>
+            </div>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              className="shrink-0"
+              aria-label="Close inspector"
+              onClick={() => setInspectorOpen(false)}
+            >
+              <X />
+            </Button>
+          </div>
+
+          <div className="px-[var(--fm-inspector-pad)] pb-3">
+            <div className="flex items-center justify-between gap-1.5">
+              <div
+                className="flex items-center gap-0.5 rounded-md bg-secondary p-0.5"
+                role="tablist"
+                aria-label="Inspector preview specimen"
+              >
+                {(
+                  [
+                    { id: "sample", label: "Sample" },
+                    { id: "opentype", label: "OpenType" },
+                    { id: "custom", label: "Custom" },
+                  ] as const
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={previewMode === mode.id}
+                    data-testid={`inspector-preview-mode-${mode.id}`}
+                    onClick={() => setPreviewMode(mode.id)}
+                    className={cn(
+                      "h-6 rounded px-2 text-[11px] font-medium transition-colors",
+                      previewMode === mode.id
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-0.5">
+                {previewDirty ? (
+                  <HelpTip label="Reset preview overrides">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-7"
+                      aria-label="Reset preview overrides"
+                      onClick={handleResetPreview}
+                    >
+                      <RotateCcw className="size-3.5" />
+                    </Button>
+                  </HelpTip>
+                ) : null}
+                <HelpTip label="Copy CSS rules">
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    className="size-7"
+                    aria-label="Copy CSS"
+                    onClick={handleCopyCss}
+                  >
+                    <Copy className="size-3.5" />
+                  </Button>
+                </HelpTip>
+                <HelpTip label="Open full glyph map">
+                  <Link
+                    to="/glyphs"
+                    aria-label="Full glyph map"
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground no-underline hover:bg-accent hover:text-foreground"
+                  >
+                    <Grid3x3 className="size-3.5" />
+                  </Link>
+                </HelpTip>
+              </div>
+            </div>
+
+            {previewMode === "custom" ? (
+              <Input
+                value={customSample}
+                onChange={(e) => setCustomSample(e.target.value)}
+                placeholder={previewSample(font, preview.sampleText)}
+                aria-label="Custom preview text"
+                className="mt-2 h-8 text-xs"
+              />
+            ) : null}
+
             {skiaPaths.length > 0 && !specimenLines && colorKindOf(font) === "none" && !canvasColorFallback ? (
               <div
                 className={cn(
-                  "fm-spec min-w-0 max-w-full overflow-hidden rounded-lg px-4 py-4",
+                  "fm-spec mt-2 max-h-40 min-w-0 max-w-full overflow-x-hidden overflow-y-auto rounded-lg px-3.5 py-3",
                   PREVIEW_THEME_CLASS[preview.theme],
                 )}
                 data-testid="inspector-skia-preview"
@@ -398,70 +647,76 @@ export function FontInspector() {
                 <SkiaFontCanvas
                   slot="inspector-main"
                   fontPaths={skiaPaths}
-                  text={previewSample(font, preview.sampleText)}
-                  fontSize={Math.max(16, Math.min(48, Math.round((preview.fontSize || 36) * 0.65)))}
-                  minHeight={56}
-                  maxHeight={340}
+                  text={previewText}
+                  fontSize={previewFontSize}
+                  minHeight={52}
+                  maxHeight={148}
                   themeKey={preview.theme}
                   features={skiaFeatures}
                   variations={font.variable ? liveAxes : undefined}
                   weight={font.variable ? (axisStyle.fontWeight ?? weight) : weight}
                   italic={effectiveItalicOn}
-                  align={preview.align}
+                  align={previewMode === "opentype" ? "left" : preview.align}
                   lineHeight={preview.lineHeight}
                   letterSpacing={preview.letterSpacing}
                   onColorFallback={() => setCanvasColorFallback(true)}
                 />
               </div>
             ) : (
-            <p
-              className={cn(
-                "fm-spec min-w-0 max-w-full overflow-x-hidden overflow-hidden break-words rounded-lg px-4 py-4 text-xl leading-snug",
-                PREVIEW_THEME_CLASS[preview.theme],
-                effectiveItalicOn && hasRealItalic(font) ? "fm-spec-italic" : "fm-spec-roman",
-                font.variable ? "fm-spec-variable" : "fm-spec-static",
-                effectiveItalicOn && hasRealItalic(font) ? "fm-spec-real" : null,
-                preview.align === "center" && "text-center",
-                preview.align === "right" && "text-right",
-              )}
-              dir={scriptDir(font)}
-              lang={scriptLang(font)}
-              style={{
-                fontFamily: stack,
-                fontSize: `${Math.max(16, Math.min(48, Math.round((preview.fontSize || 36) * 0.65)))}px`,
-                lineHeight: preview.lineHeight,
-                letterSpacing: `${preview.letterSpacing}em`,
-                ...featureCss,
-                fontWeight: font.variable ? (axisStyle.fontWeight ?? weight) : weight,
-                fontStyle: resolvedFontStyle,
-                fontStretch: font.variable ? axisStyle.fontStretch : undefined,
-                // Variable: always variationStyle FVS (opsz + custom). italicPreviewStyle
-                // must not win — its old full-tuple FVS clobbered opsz and put wght in FVS.
-                fontVariationSettings: font.variable
-                  ? axisStyle.fontVariationSettings
-                  : italicCss.fontVariationSettings,
-                fontOpticalSizing: font.variable ? axisStyle.fontOpticalSizing : undefined,
-                fontSynthesis: italicCss.fontSynthesis ?? synthesisForFont(font, {
-                  italicOn: effectiveItalicOn,
-                  weight: font.variable ? (axisStyle.fontWeight ?? weight) : weight,
-                  smcp: Boolean(features.smcp),
-                }),
-                ...(colorKindOf(font) !== "none" ? { fontPalette: "normal", fontVariantEmoji: "emoji" as const } : {}),
-              }}
-            >
-              {specimenLines ? (
-                <ArabicPreviewText lines={specimenLines} />
-              ) : (
-                previewSample(font, preview.sampleText)
-              )}
-            </p>
+              <p
+                data-testid="inspector-skia-preview"
+                className={cn(
+                  "fm-spec mt-2 max-h-40 min-w-0 max-w-full overflow-x-hidden overflow-y-auto break-words rounded-lg px-3.5 py-3 text-xl leading-snug",
+                  PREVIEW_THEME_CLASS[preview.theme],
+                  effectiveItalicOn && hasRealItalic(font) ? "fm-spec-italic" : "fm-spec-roman",
+                  font.variable ? "fm-spec-variable" : "fm-spec-static",
+                  effectiveItalicOn && hasRealItalic(font) ? "fm-spec-real" : null,
+                  previewMode !== "opentype" && preview.align === "center" && "text-center",
+                  previewMode !== "opentype" && preview.align === "right" && "text-right",
+                )}
+                dir={previewMode === "opentype" ? "ltr" : scriptDir(font)}
+                lang={previewMode === "opentype" ? "en" : scriptLang(font)}
+                style={{
+                  fontFamily: stack,
+                  fontSize: `${previewFontSize}px`,
+                  lineHeight: preview.lineHeight,
+                  letterSpacing: `${preview.letterSpacing}em`,
+                  ...featureCss,
+                  fontWeight: font.variable ? (axisStyle.fontWeight ?? weight) : weight,
+                  fontStyle: resolvedFontStyle,
+                  fontStretch: font.variable ? axisStyle.fontStretch : undefined,
+                  // Variable: always variationStyle FVS (opsz + custom). italicPreviewStyle
+                  // must not win — its old full-tuple FVS clobbered opsz and put wght in FVS.
+                  fontVariationSettings: font.variable
+                    ? axisStyle.fontVariationSettings
+                    : italicCss.fontVariationSettings,
+                  fontOpticalSizing: font.variable ? axisStyle.fontOpticalSizing : undefined,
+                  fontSynthesis: italicCss.fontSynthesis ?? synthesisForFont(font, {
+                    italicOn: effectiveItalicOn,
+                    weight: font.variable ? (axisStyle.fontWeight ?? weight) : weight,
+                    smcp: Boolean(features.smcp),
+                  }),
+                  ...(colorKindOf(font) !== "none" ? { fontPalette: "normal", fontVariantEmoji: "emoji" as const } : {}),
+                }}
+              >
+                {specimenLines ? <ArabicPreviewText lines={specimenLines} /> : previewText}
+              </p>
             )}
+          </div>
+        </div>
 
+        {/* Zones 2-5: Scrollable Inspector Controls */}
+        <ScrollArea
+          className="min-h-0 flex-1"
+          viewportClassName="[&>div]:!block [&>div]:min-w-0 [&>div]:max-w-full"
+        >
+          <div className="fm-inspector-body min-w-0 max-w-full space-y-5 overflow-x-hidden py-4 pb-10">
+            {/* Zone 2: Primary Action Bar */}
             <div className="flex flex-wrap gap-2">
               {font.source === "system" ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm text-muted-foreground">
-                    System font — already available to Word and other apps. Read-only here (no Activate or Delete).
+                  <p className="text-xs text-muted-foreground">
+                    System font — already installed in Windows. Read-only here.
                   </p>
                   <HelpTip label="Open C:\\Windows\\Fonts">
                     <Button size="sm" variant="ghost" onClick={() => void openSystemFontsFolder()}>
@@ -472,527 +727,517 @@ export function FontInspector() {
                 </div>
               ) : (
                 <>
-              <HelpTip
-                label={
-                  isOn
-                    ? "Deactivate: unload from Word/Adobe. Files stay in Documents / Fonths."
-                    : "Activate: register so other apps can use it while Fonths is open. Files are kept on disk."
-                }
-              >
-                <Button
-                  size="sm"
-                  variant={isOn ? "default" : "outline"}
-                  onClick={() => toggleActivated(font.id)}
-                >
-                  <Power />
-                  {isOn ? "Deactivate" : "Activate"}
-                </Button>
-              </HelpTip>
-              <HelpTip
-                label={
-                  font.source === "google"
-                    ? "Open Documents / Fonths / Providers / Google"
-                    : "Open Documents / Fonths"
-                }
-              >
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void openActivatedFolder(font.source === "google" ? "google" : undefined)}
-                >
-                  <FolderOpen />
-                  Folder
-                </Button>
-              </HelpTip>
-              <HelpTip label={isFav ? "Remove from favorites" : "Keep this face in Favorites"}>
-                <Button
-                  size="sm"
-                  variant={isFav ? "secondary" : "ghost"}
-                  onClick={() => toggleFavorite(font.id)}
-                >
-                  <Heart className={isFav ? "fill-current" : undefined} />
-                  Favorite
-                </Button>
-              </HelpTip>
-              {font.source === "local" && (
-                <HelpTip label="Move the file to the Recycle Bin (library + Documents). Deactivate only unloads it from other apps.">
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    onClick={() => setConfirmDelete("local")}
+                  <HelpTip
+                    label={
+                      isOn
+                        ? "Deactivate: unload from Word/Adobe. Files stay on disk."
+                        : "Activate: register so other apps can use it immediately."
+                    }
                   >
-                    <Trash2 />
-                    Delete
-                  </Button>
-                </HelpTip>
-              )}
-              {font.source === "google" && (
-                <HelpTip
-                  label={
-                    "Move downloaded files to the Recycle Bin. The family stays in Google Fonts. Deactivate only unloads them from other apps."
-                  }
-                >
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setConfirmDelete("google")}
-                  >
-                    <Trash2 />
-                    Delete files
-                  </Button>
-                </HelpTip>
-              )}
+                    <Button
+                      size="sm"
+                      variant={isOn ? "default" : "outline"}
+                      onClick={() => toggleActivated(font.id)}
+                    >
+                      <Power />
+                      {isOn ? "Deactivate" : "Activate"}
+                    </Button>
+                  </HelpTip>
+                  <HelpTip label={isFav ? "Remove from favorites" : "Keep this face in Favorites"}>
+                    <Button
+                      size="sm"
+                      variant={isFav ? "secondary" : "ghost"}
+                      onClick={() => toggleFavorite(font.id)}
+                    >
+                      <Heart className={isFav ? "fill-current" : undefined} />
+                      Favorite
+                    </Button>
+                  </HelpTip>
+                  {!isWatched ? (
+                    <HelpTip
+                      label={
+                        font.source === "google"
+                          ? "Open Documents / Fonths / Providers / Google"
+                          : "Open Documents / Fonths / Uploads"
+                      }
+                    >
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void openActivatedFolder(font.source === "google" ? "google" : "uploads")}
+                      >
+                        <FolderOpen />
+                        Folder
+                      </Button>
+                    </HelpTip>
+                  ) : null}
+                  {font.source === "local" && isWatched ? (
+                    <HelpTip label="Hide from Fonths without deleting the original file in your watched folder.">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label="Hide from library"
+                        onClick={() => setConfirmDelete("watched")}
+                      >
+                        <EyeOff />
+                        Hide
+                      </Button>
+                    </HelpTip>
+                  ) : null}
+                  {font.source === "local" && !isWatched ? (
+                    <HelpTip label="Move the uploaded file to the Recycle Bin (library + Documents). Deactivate only unloads it from other apps.">
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        aria-label="Delete font"
+                        onClick={() => setConfirmDelete("local")}
+                      >
+                        <Trash2 />
+                        Delete
+                      </Button>
+                    </HelpTip>
+                  ) : null}
+                  {font.source === "google" && (diskHasFamily || isOn) ? (
+                    <HelpTip label="Remove downloaded files from Documents / Fonths / Providers / Google. The family stays in Google Fonts.">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setConfirmDelete("google")}
+                      >
+                        <Trash2 />
+                        Delete files
+                      </Button>
+                    </HelpTip>
+                  ) : null}
                 </>
               )}
             </div>
 
-            {axes.length ? (
-              <section className="space-y-2">
-                <Label>Variable axes</Label>
-                {font.varStorage ? (
-                  <p className="text-xs text-muted-foreground">{font.varStorage}</p>
+            {/* Zone 3: Adaptive Typography & OpenType */}
+            {hasTypographyControls ? (
+              <div className="space-y-4">
+                {axes.length ? (
+                  <section className="space-y-2">
+                    <Label>Variable axes</Label>
+                    {font.varStorage ? (
+                      <p className="text-xs text-muted-foreground">{font.varStorage}</p>
+                    ) : null}
+                    <AxisSliders
+                      axes={axes}
+                      values={liveAxes}
+                      instances={instances}
+                      italicTestId={italAxis ? "inspector-italic-switch" : undefined}
+                      onChange={(tag, value) => {
+                        setPreviewAxis(font.id, tag, value);
+                        if (tag === "wght") {
+                          void loadFontWeight(font, Math.round(value), effectiveItalicOn);
+                        }
+                        if (tag === "ital") setItalicOn(value >= 0.5);
+                        if (tag === "slnt") setItalicOn(Math.abs(value) >= 0.05);
+                      }}
+                    />
+                  </section>
+                ) : font.weights.length > 1 ? (
+                  <section className="space-y-2">
+                    <Label>Weight</Label>
+                    <div className="flex flex-wrap gap-1">
+                      {font.weights.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => {
+                            setPreviewAxis(font.id, "wght", w);
+                            void loadFontWeight(font, w, effectiveItalicOn);
+                          }}
+                          className={cn(
+                            "h-8 min-w-10 rounded-md px-2 font-mono text-xs tabular-nums",
+                            weight === w ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
                 ) : null}
-                <AxisSliders
-                  axes={axes}
-                  values={liveAxes}
-                  instances={instancesForFont(font)}
-                  onChange={(tag, value) => {
-                    setPreviewAxis(font.id, tag, value);
-                    if (tag === "wght") {
-                      void loadFontWeight(font, Math.round(value), effectiveItalicOn);
-                    }
-                    if (tag === "ital") setItalicOn(value >= 0.5);
-                    if (tag === "slnt") setItalicOn(Math.abs(value) >= 0.05);
-                  }}
-                />
-              </section>
-            ) : (
-            <section className="space-y-2">
-              <Label>Weight</Label>
-              <div className="flex flex-wrap gap-1">
-                {font.weights.map((w) => (
-                  <button
-                    key={w}
-                    type="button"
-                    onClick={() => {
-                      setPreviewAxis(font.id, "wght", w);
-                      void loadFontWeight(font, w, effectiveItalicOn);
-                    }}
-                    className={cn(
-                      "h-8 min-w-10 rounded-md px-2 font-mono text-xs tabular-nums",
-                      weight === w ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground",
-                    )}
-                  >
-                    {w}
-                  </button>
-                ))}
-              </div>
-            </section>
-            )}
-            <label className="flex h-10 items-center justify-between rounded-md bg-secondary px-3 text-sm">
-                <span>{obliqueFallback ? "Italic (oblique preview)" : "Italic"}</span>
-                <Switch
-                  data-testid="inspector-italic-switch"
-                  checked={effectiveItalicOn}
-                  disabled={!canItalic}
-                  title={
-                    canItalic
-                      ? obliqueFallback
-                        ? "Synthetic oblique preview via Fontations + HarfRust (no italic font file)"
-                        : "Toggle italic"
-                      : isItalicOnlyFace(font)
-                        ? "Italic file"
-                        : "No italic face"
-                  }
-                  onCheckedChange={(on) => {
-                    if (!canItalic) return;
-                    setItalicOn(on);
-                    if (italAxis) setPreviewAxis(font.id, "ital", on ? 1 : 0);
-                    if (slntAxis) {
-                      setPreviewAxis(
-                        font.id,
-                        "slnt",
-                        on
-                          ? slntAxis.min < 0
-                            ? slntAxis.min
-                            : slntAxis.max
-                          : slntAxis.min <= 0 && slntAxis.max >= 0
-                            ? 0
-                            : slntAxis.def,
-                      );
-                    }
-                    if (on) void loadItalicFace(font);
-                  }}
-                />
-              </label>
 
-            <section className="space-y-2">
-              <Label>SuperSearch</Label>
-              <p className="text-xs text-muted-foreground">
-                {font.metrics
-                  ? searchMetrics.xh == null && searchMetrics.contrast == null
-                    ? "Parsed by Fontations OS/2 + head (this font omits x-height/PANOSE contrast). Tap a chip to filter."
-                    : "From Fontations OS/2 + head. Tap a chip to filter the library."
-                  : "xh/contrast unknown until OS/2 is read (uploads and on-disk). Catalog-only families still match weight, width, variable, and axis ranges."}
-              </p>
-              <div className="flex flex-wrap gap-1">
-                {searchChips.map((chip) => (
-                  <button
-                    key={chip.label}
-                    type="button"
-                    disabled={!chip.token}
-                    title={chip.title}
-                    onClick={() => {
-                      if (!chip.token) return;
-                      setQuery(toggleSearchToken(query, chip.token));
-                    }}
-                    className="inline-flex h-6 items-center rounded-full bg-secondary px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground disabled:opacity-70"
-                  >
-                    {chip.label}
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            <section className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <Label>OpenType features</Label>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => {
-                    const css = formatInspectorCss({
-                      family: font.family,
-                      category: font.category,
-                      weight: font.variable ? (axisStyle.fontWeight ?? weight) : weight,
-                      fontStyle: resolvedFontStyle,
-                      fontStretch: font.variable ? axisStyle.fontStretch : undefined,
-                      fontVariationSettings: font.variable
-                        ? axisStyle.fontVariationSettings
-                        : italicCss.fontVariationSettings,
-                      fontOpticalSizing: font.variable ? axisStyle.fontOpticalSizing : undefined,
-                      fontFeatureSettings: featureCss.fontFeatureSettings,
-                    });
-                    void copyText(css).then(
-                      () => toast.success("CSS copied", { id: "fm-copy-css" }),
-                      () => toast.error("Clipboard blocked — copy from Export CSS", { id: "fm-copy-css" }),
-                    );
-                  }}
-                >
-                  <Copy className="size-3.5" />
-                  Copy CSS
-                </Button>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {layoutTags?.length
-                  ? `${layoutTags.length} GSUB/GPOS tags in this file (Fontations). liga/calt/kern on by default. Toggle and watch the preview below.`
-                  : otParsed
-                    ? "Parsed by Fontations — this file defines no optional GSUB/GPOS feature tables. Common toggles still apply via HarfRust."
-                    : "Reading GSUB/GPOS via Fontations… common toggles available below."}
-              </p>
-              {skiaPaths.length > 0 && colorKindOf(font) === "none" && !canvasColorFallback ? (
-                <div
-                  className={cn(
-                    "fm-spec min-w-0 max-w-full overflow-hidden rounded-lg px-3 py-2",
-                    PREVIEW_THEME_CLASS[preview.theme],
-                  )}
-                  data-testid="inspector-skia-ot-preview"
-                >
-                  <SkiaFontCanvas
-                    slot="inspector-ot"
-                    fontPaths={skiaPaths}
-                    text={FEATURE_DEMO}
-                    fontSize={20}
-                    minHeight={36}
-                    maxHeight={180}
-                    themeKey={preview.theme}
-                    features={skiaFeatures}
-                    variations={font.variable ? liveAxes : undefined}
-                    weight={font.variable ? (axisStyle.fontWeight ?? weight) : weight}
-                    italic={effectiveItalicOn}
-                    align="left"
-                    lineHeight={1.25}
-                    onColorFallback={() => setCanvasColorFallback(true)}
-                  />
-                </div>
-              ) : (
-              <p
-                className={cn(
-                  "fm-spec min-w-0 max-w-full overflow-hidden break-words rounded-lg px-3 py-2 text-xl",
-                  PREVIEW_THEME_CLASS[preview.theme],
-                )}
-                style={{
-                  fontFamily: stack,
-                  fontWeight: font.variable ? (axisStyle.fontWeight ?? weight) : weight,
-                  fontStyle: resolvedFontStyle,
-                  fontStretch: font.variable ? axisStyle.fontStretch : undefined,
-                  fontVariationSettings: font.variable
-                    ? axisStyle.fontVariationSettings
-                    : italicCss.fontVariationSettings,
-                  fontOpticalSizing: font.variable ? axisStyle.fontOpticalSizing : undefined,
-                  ...featureCss,
-                }}
-              >
-                {FEATURE_DEMO}
-              </p>
-              )}
-              <div className="grid grid-cols-2 gap-2">
-                {togglesFor(layoutTags).map((tag) => (
-                  <label
-                    key={tag}
-                    className="flex h-10 min-w-0 items-center justify-between gap-2 rounded-md bg-secondary px-3 text-sm"
-                  >
-                    <span className="truncate" title={tag}>
-                      {labelForFeature(tag)}
-                    </span>
+                {showStandaloneItalic ? (
+                  <label className="flex h-10 items-center justify-between rounded-md bg-secondary px-3 text-sm">
+                    <span>{obliqueFallback ? "Italic (oblique preview)" : "Italic"}</span>
                     <Switch
-                      checked={features[tag] ?? DEFAULT_ON.has(tag)}
-                      onCheckedChange={(checked) => {
-                        setFeatures((prev) => ({ ...prev, [tag]: checked }));
-                        setFeaturePref(font.id, tag, checked);
+                      data-testid="inspector-italic-switch"
+                      checked={effectiveItalicOn}
+                      disabled={!canItalic}
+                      title={
+                        obliqueFallback
+                          ? "Synthetic oblique preview via Fontations + HarfRust (no italic font file)"
+                          : "Toggle italic"
+                      }
+                      onCheckedChange={(on) => {
+                        if (!canItalic) return;
+                        setItalicOn(on);
+                        if (on) void loadItalicFace(font);
                       }}
                     />
                   </label>
-                ))}
-              </div>
-              <Link
-                to="/glyphs"
-                className="inline-flex h-9 items-center gap-1.5 text-xs text-muted-foreground no-underline hover:text-foreground"
-              >
-                <Grid3x3 className="size-3.5" />
-                Full glyph map
-              </Link>
-            </section>
+                ) : null}
 
-            {colorKindOf(font) !== "none" ? (
-              <section className="space-y-2">
-                <Label>Color tables</Label>
-                <p className="text-sm">{colorKindLabel(colorKindOf(font))}</p>
-                <p className="text-xs text-muted-foreground">{windowsColorNote(colorKindOf(font), font.source)}</p>
-              </section>
+                {!otParsed ? (
+                  <p className="text-xs text-muted-foreground">Reading OpenType features…</p>
+                ) : otToggleTags.length > 0 ? (
+                  <section className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label>OpenType features</Label>
+                      {previewMode !== "opentype" ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMode("opentype")}
+                          className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                        >
+                          Test fi fl 1/2
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-primary">Showing in preview</span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {otToggleTags.map((tag) => (
+                        <label
+                          key={tag}
+                          className="flex h-9 min-w-0 items-center justify-between gap-2 rounded-md bg-secondary px-2.5 text-xs"
+                        >
+                          <span className="truncate" title={tag}>
+                            {labelForFeature(tag)}
+                          </span>
+                          <Switch
+                            checked={features[tag] ?? DEFAULT_ON.has(tag)}
+                            onCheckedChange={(checked) => {
+                              setFeatures((prev) => ({ ...prev, [tag]: checked }));
+                              setFeaturePref(font.id, tag, checked);
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+
+                {colorKindOf(font) !== "none" ? (
+                  <section className="space-y-1.5 rounded-md bg-secondary/60 px-3 py-2.5">
+                    <Label className="text-xs">Color font · {colorKindLabel(colorKindOf(font))}</Label>
+                    <p className="text-xs text-muted-foreground">{windowsColorNote(colorKindOf(font), font.source)}</p>
+                  </section>
+                ) : null}
+              </div>
             ) : null}
 
             <Separator />
 
-            <section className="space-y-2">
-              <Label>License</Label>
-              <div className="flex items-start gap-2">
-                <LicenseBadge license={fontLicense(font)} licenseName={font.licenseName} />
-                <p className="min-w-0 break-words text-sm leading-snug text-muted-foreground">
-                  {font.licenseName || LICENSE_HINT[fontLicense(font)]}
-                </p>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Inferred from the file — not legal advice. Confirm the author’s license before shipping work.
-              </p>
-              {font.source !== "system" && (
-                <div className="grid grid-cols-1 gap-1.5" role="radiogroup" aria-label="Font license">
-                  {LICENSE_OPTIONS.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      role="radio"
-                      aria-checked={fontLicense(font) === id}
-                      onClick={() => setLicense(font.id, id)}
-                      className={cn(
-                        "rounded-md border px-3 py-2 text-left transition-colors duration-150",
-                        fontLicense(font) === id
-                          ? "border-ring bg-accent text-foreground"
-                          : "border-border bg-secondary text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      <span className="block text-sm font-medium">{LICENSE_LABEL[id]}</span>
-                      <span className="block text-xs opacity-80">{LICENSE_HINT[id]}</span>
-                    </button>
-                  ))}
+            {/* Zone 4: Organization & Compact License */}
+            <div className="space-y-4">
+              <section className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label>Collections</Label>
+                  <span className="text-[11px] text-muted-foreground">Virtual groups</span>
                 </div>
-              )}
-            </section>
-
-            <section className="space-y-2">
-              <Label>Collections</Label>
-              <p className="text-xs text-muted-foreground">Virtual groups. Files are not moved.</p>
-              <div className="space-y-1">
-                {folderTree(collections).filter((row) => !collectionIsWatched(collections, row.folder.id)).length === 0 && (
-                  <p className="text-sm text-muted-foreground">Create one from Collections in the sidebar.</p>
+                {virtualCollections.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">Create virtual groups from Collections in the sidebar.</p>
+                ) : (
+                  <div className="space-y-1">
+                    {virtualCollections.map(({ folder, depth }) => (
+                      <label
+                        key={folder.id}
+                        className="flex h-9 min-w-0 items-center justify-between gap-2 rounded-md px-2 text-sm hover:bg-accent"
+                        style={{ paddingLeft: 8 + depth * 12 }}
+                      >
+                        <span className="truncate">{folder.name}</span>
+                        <Switch
+                          checked={folder.fontIds.includes(font.id)}
+                          onCheckedChange={() => toggleInCollection(folder.id, font.id)}
+                        />
+                      </label>
+                    ))}
+                  </div>
                 )}
-                {folderTree(collections)
-                  .filter((row) => !collectionIsWatched(collections, row.folder.id))
-                  .map(({ folder, depth }) => (
-                    <label
-                      key={folder.id}
-                      className="flex h-10 min-w-0 items-center justify-between gap-2 rounded-md px-2 text-sm hover:bg-accent"
-                      style={{ paddingLeft: 8 + depth * 12 }}
-                    >
-                      <span className="truncate">{folder.name}</span>
-                      <Switch
-                        checked={folder.fontIds.includes(font.id)}
-                        onCheckedChange={() => toggleInCollection(folder.id, font.id)}
-                      />
-                    </label>
-                  ))}
-              </div>
-            </section>
+              </section>
 
-            <section className="space-y-2">
-              <Label>Folders</Label>
-              <p className="text-xs text-muted-foreground">Watched disk folders. Files stay put.</p>
-              <div className="space-y-1">
-                {folderTree(collections).filter((row) => collectionIsWatched(collections, row.folder.id)).length === 0 && (
-                  <p className="text-sm text-muted-foreground">Watch a folder from Folders in the sidebar.</p>
-                )}
-                {folderTree(collections)
-                  .filter((row) => collectionIsWatched(collections, row.folder.id))
-                  .map(({ folder, depth }) => (
-                    <label
-                      key={folder.id}
-                      className="flex h-10 min-w-0 items-center justify-between gap-2 rounded-md px-2 text-sm hover:bg-accent"
-                      style={{ paddingLeft: 8 + depth * 12 }}
-                    >
-                      <span className="truncate">{folder.name}</span>
-                      <Switch
-                        checked={folder.fontIds.includes(font.id)}
-                        onCheckedChange={() => toggleInCollection(folder.id, font.id)}
-                      />
-                    </label>
-                  ))}
-              </div>
-            </section>
-
-            <section className="space-y-2">
-              <Label>Tags</Label>
-              <div className="flex flex-wrap gap-1">
-                {tags.map((tag) => {
-                  const tagToken = /\s/.test(tag) ? `tag:"${tag}"` : `tag:${tag}`;
-                  const active = queryHasToken(query, tagToken);
-                  const isCustom = (customTags[font.id] ?? []).some((t) => t.toLowerCase() === tag.toLowerCase());
-                  return (
-                    <Badge key={tag} variant={active ? "on" : "outline"} className="gap-1">
+              {isWatched || watchedMemberships.length > 0 ? (
+                <section className="space-y-1.5 rounded-md border border-border/70 bg-secondary/50 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs">Watched folder (on disk)</Label>
+                    {font.originPath ? (
                       <button
                         type="button"
-                        onClick={() => setQuery(toggleSearchToken(query, tagToken))}
-                        title={`Filter by ${tagToken}`}
-                        className="cursor-pointer hover:underline"
+                        onClick={() => {
+                          void copyText(font.originPath!).then(
+                            () => toast.success("Path copied"),
+                            () => undefined,
+                          );
+                        }}
+                        className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
                       >
-                        {tag}
+                        Copy path
                       </button>
-                      {isCustom && (
+                    ) : null}
+                  </div>
+                  {watchedMemberships.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {watchedMemberships.map(({ folder }) => (
+                        <Badge key={folder.id} variant="outline" className="text-[11px]">
+                          {folder.name}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                  {font.originPath ? (
+                    <p className="truncate font-mono text-[11px] text-muted-foreground" title={font.originPath}>
+                      {font.originPath}
+                    </p>
+                  ) : null}
+                </section>
+              ) : null}
+
+              <section className="space-y-2">
+                <Label>Tags</Label>
+                <div className="flex flex-wrap gap-1">
+                  {tags.map((tag) => {
+                    const tagToken = /\s/.test(tag) ? `tag:"${tag}"` : `tag:${tag}`;
+                    const active = queryHasToken(query, tagToken);
+                    const isCustom = (customTags[font.id] ?? []).some((t) => t.toLowerCase() === tag.toLowerCase());
+                    return (
+                      <Badge key={tag} variant={active ? "on" : "outline"} className="gap-1">
                         <button
                           type="button"
-                          aria-label={`Remove ${tag}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            removeTag(font.id, tag);
-                          }}
+                          onClick={() => setQuery(toggleSearchToken(query, tagToken))}
+                          title={`Filter by ${tagToken}`}
+                          className="cursor-pointer hover:underline"
                         >
-                          <X className="size-3" />
+                          {tag}
                         </button>
-                      )}
-                    </Badge>
-                  );
-                })}
-              </div>
-              <form
-                className="flex gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  addTag(font.id, tagDraft);
-                  setTagDraft("");
-                }}
-              >
-                <Input
-                  value={tagDraft}
-                  onChange={(e) => setTagDraft(e.target.value)}
-                  placeholder="Add tags (comma-separated)"
-                  className="h-9"
-                />
-                <Button type="submit" size="sm" variant="secondary" disabled={!tagDraft.trim()}>
-                  Add
-                </Button>
-              </form>
-            </section>
+                        {isCustom ? (
+                          <button
+                            type="button"
+                            aria-label={`Remove ${tag}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeTag(font.id, tag);
+                            }}
+                          >
+                            <X className="size-3" />
+                          </button>
+                        ) : null}
+                      </Badge>
+                    );
+                  })}
+                </div>
+                <form
+                  className="flex gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    addTag(font.id, tagDraft);
+                    setTagDraft("");
+                  }}
+                >
+                  <Input
+                    value={tagDraft}
+                    onChange={(e) => setTagDraft(e.target.value)}
+                    placeholder="Add tags (comma-separated)"
+                    className="h-8 text-xs"
+                  />
+                  <Button type="submit" size="sm" variant="secondary" disabled={!tagDraft.trim()}>
+                    Add
+                  </Button>
+                </form>
+              </section>
 
-            <section className="space-y-1 text-xs text-muted-foreground">
-              {!font.variable && font.fullName && font.fullName !== font.family && (
-                <p className="break-words">Name · {font.fullName}</p>
-              )}
-              <p className="break-words">Family · {font.family}</p>
-              {font.originPath && <p className="truncate" title={font.originPath}>Path · {font.originPath}</p>}
-              {font.fileName && <p className="break-words">File · {font.fileName}</p>}
-              {font.fileSize ? <p>Size · {formatBytes(font.fileSize)}</p> : null}
-              {font.glyphCount ? <p>Glyphs · {font.glyphCount}</p> : null}
-              {font.version && <p>Version · {font.version}</p>}
-              {font.checksum && (
-                <p className="truncate font-mono">SHA · {font.checksum.slice(0, 16)}</p>
-              )}
+              <section className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label>License</Label>
+                  <LicenseBadge license={fontLicense(font)} licenseName={font.licenseName} />
+                </div>
+                {font.source === "local" ? (
+                  <>
+                    <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Font license">
+                      {LICENSE_OPTIONS.map((id) => (
+                        <button
+                          key={id}
+                          type="button"
+                          role="radio"
+                          aria-checked={fontLicense(font) === id}
+                          onClick={() => setLicense(font.id, id)}
+                          className={cn(
+                            "h-7 rounded-md border px-2.5 text-xs font-medium transition-colors duration-150",
+                            fontLicense(font) === id
+                              ? "border-ring bg-accent text-foreground"
+                              : "border-border bg-secondary text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {LICENSE_LABEL[id]}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-xs leading-snug text-muted-foreground">
+                      {font.licenseName || LICENSE_HINT[fontLicense(font)]}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-xs leading-snug text-muted-foreground">
+                    {font.licenseName || LICENSE_HINT[fontLicense(font)]}
+                  </p>
+                )}
+              </section>
+            </div>
+
+            <Separator />
+
+            {/* Zone 5: Collapsible Details & SuperSearch Metrics */}
+            <section className="space-y-2">
+              <button
+                type="button"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 rounded-md py-1 text-left hover:text-foreground"
+              >
+                <span className="text-sm font-medium text-foreground">Details &amp; Metrics</span>
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <span className="truncate">{detailsSummaryBits.join(" · ")}</span>
+                  <ChevronDown
+                    className={cn(
+                      "size-4 shrink-0 transition-transform duration-150",
+                      detailsOpen && "rotate-180",
+                    )}
+                  />
+                </span>
+              </button>
+
+              {detailsOpen ? (
+                <div className="space-y-3 pt-1">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">SuperSearch</Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      {font.metrics
+                        ? searchMetrics.xh == null && searchMetrics.contrast == null
+                          ? "Parsed by Fontations OS/2 + head. Tap a chip to filter."
+                          : "From Fontations OS/2 + head. Tap a chip to filter."
+                        : "xh/contrast parsed after download or file load. Tap a chip to filter."}
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {searchChips.map((chip) => (
+                        <button
+                          key={chip.label}
+                          type="button"
+                          disabled={!chip.token}
+                          title={chip.title}
+                          onClick={() => {
+                            if (!chip.token) return;
+                            setQuery(toggleSearchToken(query, chip.token));
+                          }}
+                          className="inline-flex h-6 items-center rounded-full bg-secondary px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground disabled:opacity-70"
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 text-xs text-muted-foreground">
+                    {!font.variable && font.fullName && font.fullName !== font.family ? (
+                      <p className="break-words">Name · {font.fullName}</p>
+                    ) : null}
+                    <p className="break-words">Family · {font.family}</p>
+                    {font.originPath ? (
+                      <p className="truncate" title={font.originPath}>
+                        Path · {font.originPath}
+                      </p>
+                    ) : null}
+                    {font.fileName ? <p className="break-words">File · {font.fileName}</p> : null}
+                    {font.fileSize ? <p>Size · {formatBytes(font.fileSize)}</p> : null}
+                    {font.glyphCount ? <p>Glyphs · {font.glyphCount}</p> : null}
+                    {font.version ? <p className="break-words">Version · {font.version}</p> : null}
+                    {font.checksum ? (
+                      <p className="truncate font-mono">SHA · {font.checksum.slice(0, 16)}</p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
             </section>
           </div>
         </ScrollArea>
-    </aside>
-    <Dialog
-      open={confirmDelete !== null}
-      onOpenChange={(next) => {
-        if (!next) setConfirmDelete(null);
-      }}
-    >
-      <DialogContent data-testid="inspector-delete-dialog">
-        {(() => {
-          const permanent = useFontStore.getState().desktopPrefs.deleteMode === "permanent";
-          return (
-            <>
-              <DialogHeader>
-                <DialogTitle>
-                  {permanent
-                    ? `Permanently delete ${font.family}?`
-                    : confirmDelete === "local"
-                      ? `Move ${font.family} to Recycle Bin?`
-                      : `Move ${font.family} files to Recycle Bin?`}
-                </DialogTitle>
-                <DialogDescription>
-                  {permanent
-                    ? confirmDelete === "local"
-                      ? "Permanent Delete mode is active. This immediately removes the font file from your library and Documents / Fonths and cannot be undone."
-                      : "Permanent Delete mode is active. Downloaded files in Documents / Fonths / Providers / Google will be permanently deleted (the Google Fonts catalog entry stays)."
-                    : confirmDelete === "local"
-                      ? "Recycle Bin mode is active. The font file in your library and Documents / Fonths will move to the Recycle Bin so you can restore it later."
-                      : "Recycle Bin mode is active. Downloaded files in Documents / Fonths / Providers / Google will move to the Recycle Bin. The Google Fonts catalog entry stays."}
-                </DialogDescription>
-              </DialogHeader>
-              <div className="mt-5 flex justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-testid="inspector-delete-cancel"
-                  onClick={() => setConfirmDelete(null)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  data-testid="inspector-delete-confirm"
-                  onClick={() => {
-                    const mode = confirmDelete;
-                    setConfirmDelete(null);
-                    evictFamilyPreview(font.family);
-                    if (mode === "local") {
-                      void removeLocalFont(font.id);
-                      setInspectorOpen(false);
-                    } else if (mode === "google") {
-                      void deleteFontFiles(font);
-                    }
-                  }}
-                >
-                  {permanent ? "Permanently Delete" : "Move to Recycle Bin"}
-                </Button>
-              </div>
-            </>
-          );
-        })()}
-      </DialogContent>
-    </Dialog>
+      </aside>
+
+      <Dialog
+        open={confirmDelete !== null}
+        onOpenChange={(next) => {
+          if (!next) setConfirmDelete(null);
+        }}
+      >
+        <DialogContent data-testid="inspector-delete-dialog">
+          {(() => {
+            const permanent = useFontStore.getState().desktopPrefs.deleteMode === "permanent";
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle>
+                    {confirmDelete === "watched"
+                      ? `Hide ${displayName} from library?`
+                      : permanent
+                        ? `Permanently delete ${displayName}?`
+                        : confirmDelete === "local"
+                          ? `Move ${displayName} to Recycle Bin?`
+                          : `Move ${displayName} files to Recycle Bin?`}
+                  </DialogTitle>
+                  <DialogDescription>
+                    {confirmDelete === "watched"
+                      ? `"${displayName}" lives in a watched folder (${font.originPath}). Hiding it removes it from Fonths and skips it on watch scans — your original file on disk stays untouched.`
+                      : permanent
+                        ? confirmDelete === "local"
+                          ? "Permanent Delete mode is active. This immediately removes the font file from your library and Documents / Fonths and cannot be undone."
+                          : "Permanent Delete mode is active. Downloaded files in Documents / Fonths / Providers / Google will be permanently deleted (the Google Fonts catalog entry stays)."
+                        : confirmDelete === "local"
+                          ? "Recycle Bin mode is active. The font file in your library and Documents / Fonths will move to the Recycle Bin so you can restore it later."
+                          : "Recycle Bin mode is active. Downloaded files in Documents / Fonths / Providers / Google will move to the Recycle Bin. The Google Fonts catalog entry stays."}
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="mt-5 flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    data-testid="inspector-delete-cancel"
+                    onClick={() => setConfirmDelete(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    data-testid="inspector-delete-confirm"
+                    onClick={() => {
+                      const mode = confirmDelete;
+                      setConfirmDelete(null);
+                      evictFamilyPreview(font.family);
+                      if (mode === "watched") {
+                        void ignoreWatchedFont(font.id);
+                        setInspectorOpen(false);
+                      } else if (mode === "local") {
+                        void removeLocalFont(font.id);
+                        setInspectorOpen(false);
+                      } else if (mode === "google") {
+                        void deleteFontFiles(font);
+                      }
+                    }}
+                  >
+                    {confirmDelete === "watched"
+                      ? "Hide / Ignore"
+                      : permanent
+                        ? "Permanently Delete"
+                        : "Move to Recycle Bin"}
+                  </Button>
+                </div>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

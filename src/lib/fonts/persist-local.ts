@@ -33,6 +33,12 @@ export function slimLocalFont(font: FontRecord): FontRecord {
   if (font.cssFamily && font.cssFamily !== font.family) out.cssFamily = font.cssFamily;
   if (font.colorKind && font.colorKind !== "none") out.colorKind = font.colorKind;
   if (font.metrics) out.metrics = font.metrics;
+  if (font.otFeatures?.length) out.otFeatures = font.otFeatures;
+  if (typeof font.glyphCount === "number" && font.glyphCount > 0) out.glyphCount = font.glyphCount;
+  if (font.kerningKey) out.kerningKey = font.kerningKey;
+  if (font.version) out.version = font.version;
+  if (font.varStorage) out.varStorage = font.varStorage;
+  if (typeof font.addedAt === "number" && font.addedAt > 0) out.addedAt = font.addedAt;
   return out;
 }
 
@@ -72,16 +78,28 @@ export async function loadLocalFontsMeta(): Promise<FontRecord[] | null> {
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let pending: FontRecord[] | null = null;
 
+export function flushLocalFontsMeta() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+  }
+  const next = pending;
+  pending = null;
+  if (!next) return;
+  void saveLocalFontsMeta(next).catch(() => undefined);
+}
+
 export function scheduleSaveLocalFontsMeta(fonts: FontRecord[]) {
   pending = fonts;
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    saveTimer = undefined;
-    const next = pending;
-    pending = null;
-    if (!next) return;
-    void saveLocalFontsMeta(next).catch(() => undefined);
-  }, 400);
+  saveTimer = setTimeout(flushLocalFontsMeta, 400);
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", flushLocalFontsMeta);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushLocalFontsMeta();
+  });
 }
 
 export function pickLocalFontsPersist(idb: FontRecord[] | null, fromLs: FontRecord[]): FontRecord[] {

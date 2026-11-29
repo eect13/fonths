@@ -40,6 +40,13 @@ const THEME: Record<PreviewSettings["theme"], string> = {
   blueprint: "bg-blueprint text-blueprint-fg",
 };
 
+const SURFACE_BG: Record<PreviewSettings["theme"], string> = {
+  paper: "var(--color-paper)",
+  ink: "var(--color-ink)",
+  newsprint: "var(--color-newsprint)",
+  blueprint: "var(--color-blueprint)",
+};
+
 function isolate(e: MouseEvent | PointerEvent) {
   e.stopPropagation();
 }
@@ -385,11 +392,12 @@ export const FontCard = memo(function FontCard({
   }
 
   const axisPop =
-    wghtAxis || slntAxis ? (
+    wghtAxis || (slntAxis && slntAxis.max > slntAxis.min) ? (
       <div
         data-no-drag
         data-open={axisHeld ? "true" : undefined}
-        className="fm-axis-pop absolute inset-x-3 bottom-2 z-30 flex flex-col gap-1 rounded-md px-2 py-1"
+        className="fm-axis-pop absolute inset-x-3 bottom-2 z-30 flex flex-col gap-1 rounded-lg px-2.5 py-1.5"
+        style={{ "--fm-card-surface": SURFACE_BG[preview.theme] } as CSSProperties}
         onPointerDown={(e) => {
           isolate(e);
           setAxisHeld(true);
@@ -405,8 +413,8 @@ export const FontCard = memo(function FontCard({
       >
         {wghtAxis ? (
           <div className="flex items-center gap-2">
-            <span className="w-8 shrink-0 text-center font-mono text-[10px] tabular-nums opacity-60">
-              {Math.round(cardWeight)}
+            <span className="shrink-0 font-mono text-[9px] uppercase tracking-wider opacity-55">
+              wght
             </span>
             <Slider
               min={wghtAxis.min}
@@ -416,12 +424,15 @@ export const FontCard = memo(function FontCard({
               aria-label={`${font.family} weight`}
               onValueChange={([n]) => applyAxis("wght", n)}
             />
+            <span className="w-8 shrink-0 text-right font-mono text-[10px] tabular-nums opacity-75">
+              {Math.round(cardWeight)}
+            </span>
           </div>
         ) : null}
         {slntAxis && slntAxis.max > slntAxis.min ? (
           <div className="flex items-center gap-2">
-            <span className="w-8 shrink-0 text-center font-mono text-[10px] tabular-nums opacity-60">
-              {formatFvar(cardSlant, 0.1)}°
+            <span className="shrink-0 font-mono text-[9px] uppercase tracking-wider opacity-55">
+              slnt
             </span>
             <Slider
               min={slntAxis.min}
@@ -431,6 +442,9 @@ export const FontCard = memo(function FontCard({
               aria-label={`${font.family} slant`}
               onValueChange={([n]) => applyAxis("slnt", n)}
             />
+            <span className="w-8 shrink-0 text-right font-mono text-[10px] tabular-nums opacity-75">
+              {formatFvar(cardSlant, 0.1)}°
+            </span>
           </div>
         ) : null}
       </div>

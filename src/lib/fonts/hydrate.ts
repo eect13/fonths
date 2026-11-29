@@ -7,6 +7,7 @@ import { refineLicense } from "./license";
 import { isKnownGdiSessionIncapable, KNOWN_GDI_SESSION_INCAPABLE } from "./gdi-incapable";
 import {
   blockPersistWrites,
+  familyDuplicateHideIds,
   findFont,
   filterLibrary,
   poolForScope,
@@ -149,6 +150,7 @@ export function useHydrateFonts() {
   useEffect(() => {
     let cancelled = false;
     let stopCatalog = () => {};
+    let removeCloseListeners = () => {};
     let idleHandle = 0;
     let idleTimeout = 0;
     void bindDownloadEvents();
@@ -192,7 +194,18 @@ export function useHydrateFonts() {
         const fromIdb = await localMetaPromise;
         if (cancelled) return;
         const locals = pickLocalFontsPersist(fromIdb ?? [], fromLs);
-        if (locals !== fromLs) useFontStore.setState({ localFonts: locals });
+        if (locals !== fromLs) {
+          useFontStore.setState((s) => ({
+            localFonts: locals,
+            duplicateHideIds: s.autoHideDuplicates
+              ? familyDuplicateHideIds(locals, s.googleFonts, s.systemFonts)
+              : s.duplicateHideIds,
+          }));
+        } else if (useFontStore.getState().autoHideDuplicates) {
+          useFontStore.setState((s) => ({
+            duplicateHideIds: familyDuplicateHideIds(locals, s.googleFonts, s.systemFonts),
+          }));
+        }
         if (locals.length) void saveLocalFontsMeta(locals);
         hydrateLiveAxes(useFontStore.getState().previewAxes);
         void applyDesktopPrefs(useFontStore.getState().desktopPrefs);
@@ -292,6 +305,10 @@ export function useHydrateFonts() {
         };
         window.addEventListener("beforeunload", flushRememberedSessionOnClose);
         window.addEventListener("pagehide", flushRememberedSessionOnClose);
+        removeCloseListeners = () => {
+          window.removeEventListener("beforeunload", flushRememberedSessionOnClose);
+          window.removeEventListener("pagehide", flushRememberedSessionOnClose);
+        };
         if (persistNames.length) {
           void rememberSessionFamilies(persistNames);
         }
@@ -452,7 +469,7 @@ export function useHydrateFonts() {
             for (const id of wantIds) {
               if (cancelled) return;
               const cur = useFontStore.getState();
-              if (cur.pendingDeactivateSet.has(id) || !cur.activatedSet.has(id)) continue;
+              if (cur.pendingDeactivateSet.has(id) || (!cur.activatedSet.has(id) && !cur.pendingSet.has(id))) continue;
               const localFont = localById.get(id);
               if (localFont && !live.includes(id)) {
                 const ok = await installFontOnSystem(localFont).catch(() => false);
@@ -520,6 +537,7 @@ export function useHydrateFonts() {
     return () => {
       cancelled = true;
       stopCatalog();
+      removeCloseListeners();
       if (idleHandle && typeof cancelIdleCallback === "function") cancelIdleCallback(idleHandle);
       if (idleTimeout) clearTimeout(idleTimeout);
     };

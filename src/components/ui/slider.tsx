@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 
 type SliderProps = Omit<ComponentProps<"input">, "value" | "onChange" | "type"> & {
@@ -9,6 +9,7 @@ type SliderProps = Omit<ComponentProps<"input">, "value" | "onChange" | "type"> 
 
 export function Slider({
   className,
+  style,
   min = 0,
   max = 100,
   step = 1,
@@ -25,6 +26,8 @@ export function Slider({
   if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) {
     return <div className={cn("h-6 w-full rounded-full bg-border", className)} aria-hidden />;
   }
+  const clamped = Math.max(lo, Math.min(hi, Number.isFinite(current) ? current : lo));
+  const pct = ((clamped - lo) / (hi - lo)) * 100;
   return (
     <input
       {...props}
@@ -32,10 +35,11 @@ export function Slider({
       min={lo}
       max={hi}
       step={step}
-      value={current}
+      value={clamped}
       disabled={disabled}
       aria-label={ariaLabel}
       draggable={false}
+      style={{ "--fm-slider-pct": `${pct.toFixed(2)}%`, ...style } as CSSProperties}
       onPointerDown={(e) => {
         e.stopPropagation();
         try {
@@ -58,7 +62,7 @@ export function Slider({
       }}
       suppressHydrationWarning
       className={cn(
-        "fm-weight-slider h-8 w-full cursor-pointer appearance-none bg-transparent accent-primary disabled:opacity-40",
+        "fm-weight-slider h-7 w-full cursor-pointer appearance-none bg-transparent text-primary accent-primary disabled:opacity-40",
         className,
       )}
     />

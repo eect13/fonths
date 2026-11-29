@@ -1,4 +1,4 @@
-# Fonths 2.8.0
+# Fonths 2.9.0
 
 A high-performance, zero-background-RAM Windows desktop font manager built with **Tauri v2 (Rust 1.100.0, edition 2024)**, **100% pure-Rust Google Fontations (`read-fonts` + `skrifa`) + `harfrust` + `tiny-skia`**, **`rayon`**, a **zero-copy `font://` custom URI protocol**, and **React 19 + Vite 8 Rolldown**. Scan, inspect, preview with 100% OpenType fidelity, organize, and activate Google Fonts and local typefaces in **Adobe Photoshop / Illustrator / InDesign, Microsoft Word, Affinity, CorelDRAW, and Figma**—**without permanently installing them into `C:\Windows\Fonts`**.
 
@@ -6,8 +6,11 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 
 ---
 
-## Core Architecture (v2.8.0)
+## Core Architecture (v2.9.0)
 
+- **Unified Sticky Font Inspector (`font-inspector.tsx`, `axis-sliders.tsx`):** Merges the dual specimen boxes into **one pinned sticky preview** with instant **`Sample | OpenType | Custom`** mode pills (`Reset`, `Copy CSS`, `Glyphs` quick links), cutting Skia preview IPC work in half; organizes controls into 5 logical zones; hides redundant dead `[400]` weight chips, empty OpenType sections, and duplicate `Italic` switches when `ital`/`slnt` axes exist; switches Watched Folders in Inspector to read-only membership links; and replaces destructive deletion on watched-folder fonts with honest **`Hide / Ignore`** (`ignoreWatchedFont`).
+- **Uniform Sliders & Accurate Per-Font Card Axes (`slider.tsx`, `styles.css`, `axes.ts`, `font-card.tsx`):** Unifies every range slider across the Preview Toolbar, Library cards, Inspector, and Playground with a filled active track, surface-matched thumb ring, and frosted-backdrop hover pill; removes fabricated `100–900` `wght` sliders and spurious coordinate injection on non-weight variable fonts like `Agu Display` (`MORF`).
+- **Persistence, Hydration & Cleanup Integrity (`persist-local.ts`, `hydrate.ts`, `live-axes.ts`, `store.ts`):** Preserves `otFeatures`, `glyphCount`, `kerningKey`, `version`, `varStorage`, and `addedAt` across restarts; flushes queued IndexedDB saves on `pagehide`/`visibilitychange`; restores cold-boot watched-folder activations cleanly; removes shutdown listeners on unmount; recomputes `Auto-hide duplicates` after IndexedDB and System fonts hydrate; and prunes orphaned `previewAxes`, `featurePrefs`, `customTags`, and `recentIds` on delete, hide, clear, or reset.
 - **Smart Import Presets, Clean Variable Font Naming & Watched Folder Rules Editor (`import-options.ts`, `import-options-dialog.tsx`, `watch-folder.ts`, `axes.ts`, `font-card.tsx`):** Replaces duplicate presets with 3 genuinely distinct highlighted pills (**Smart (Recommended)**, **Static Desktop**, **All Files**); shows clean bare family names + a subtle `VF` badge for Variable Fonts while preserving full cut names for Static files; adds `Import rules…` in Watched Folder `...` menus to re-edit filter rules anytime without touching files on disk; and fixes camelCase `InterVariable` detection, multi-word `excludeFamilies` watch filtering, Local/System upload collision checks, uploaded VF weight stops, saved-rule 0-file deadlocks, and separate Variable Italic previews.
 - **Normal-Weight Library Previews (`downloads.rs`, `meta_index.rs`, `axes.ts`, `loader.ts`):** Ranked Regular (`400`) static face selection (`static_regular_rank`) prevents alphabetical `100` Thin picks; Thin-origin Variable Fonts default library specimen previews to `400` (`defaultWeightForFont`); and Variable Fonts always register an explicit weight-range `font://` `FontFace` even when active in Windows.
 - **Duplicates Tab Overhaul (`duplicate-finder.tsx`, `duplicate-engine.ts`, `store.ts`, `watch-folder.ts`):** Fixes double-scan flicker and multi-weight local Bold/Italic false hiding, guarantees non-destructive **Hide / Ignore** (`ignoredWatchedPaths`) for watched-folder files vs. **Delete** for copied uploads, adds true conflict-swapping **Activate** (`swapActivateFont`), shows folder paths + `Keep` badges + live mini specimens, and provides 1-click **Clean redundant copies** with full breakdown.
@@ -24,6 +27,9 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 
 ### Library & Google Fonts
 ![Fonths Library](docs/screenshots/library.png)
+
+### Unified Sticky Inspector (`Sample | OpenType | Custom`)
+![Fonths Inspector](docs/screenshots/inspector.png)
 
 ### Live Typography Playground
 ![Fonths Playground](docs/screenshots/playground.png)
@@ -42,13 +48,13 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 - **Pure-Rust Fontations + HarfRust + `font://` Protocol (59% Smaller Binary):** Zero C++ bindings, full OpenType GSUB/GPOS shaping, live variable axes, synthetic oblique, letter spacing, and line height.
 - **Atomic Bulk Google Fonts Activation & 1-Click Library Optimization:** Ships `1,961` Google Fonts (`567` variable) out of the box, prioritizes `selected → favorites → visible → first-page → recent`, uses NTFS hardlinks + Variable TTFs, and offers **Settings → Optimize Library** (plus **Prefer static fonts** for compatibility).
 - **In-Place Watched Folders & Smart Duplicate Protection:** Keeps `Documents\Fonths\Providers\Google` and external **Watched Folders** strictly separated with signature-tracked skipping, Rust `rayon` SHA-256 deduplication (`hash_font_paths`), and Variable/Static smart import prompts.
-- **SuperSearch, Playground, Inspector & Glyphs:** Supports `xh:`, `contrast:`, `weight:`, `width:`, `opsz:`, `axis:`, `ot:`, `category:`, `license:`, live background metadata pre-indexing, hang-free Playground with Fontations canvas toggle, and unactivated + row-virtualized Glyphs browsing.
+- **SuperSearch, Unified Inspector, Playground & Glyphs:** Supports `xh:`, `contrast:`, `weight:`, `width:`, `opsz:`, `axis:`, `ot:`, `category:`, `license:`, live background metadata pre-indexing, sticky single-preview Inspector with adaptive per-font controls, hang-free Playground with Fontations canvas toggle, and unactivated + row-virtualized Glyphs browsing.
 
 ---
 
 ## Font Engine Comparison: FontBase vs. MainType vs. NexusFont vs. Fonths
 
-| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.8.0** |
+| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.9.0** |
 | --- | --- | --- | --- | --- |
 | **Runtime & UI** | Electron (Chromium + Node.js) | Native C++ / Win32 + `FmsService` | Native Delphi / Win32 | **Tauri v2 (Rust 1.100, 2024) + Pure-Rust Fontations/HarfRust + React 19 + Vite 8** |
 | **Watched / Local Folders** | Copies or links into `~/FontBase`; `Providers/Google` | SQLite vault + synced disk folders | In-place folder references | **Strictly in-place Watched Folders + ETag/304 Ask-Before-Sync `Providers\Google` + 1-click VF Optimize** |
@@ -81,8 +87,8 @@ npm run test:desktop
 npx tauri build
 ```
 Installers are written to:
-- `src-tauri/target/release/bundle/nsis/Fonths_2.8.0_x64-setup.exe`
-- `src-tauri/target/release/bundle/msi/Fonths_2.8.0_x64_en-US.msi`
+- `src-tauri/target/release/bundle/nsis/Fonths_2.9.0_x64-setup.exe`
+- `src-tauri/target/release/bundle/msi/Fonths_2.9.0_x64_en-US.msi`
 
 See [docs/ARCHITECTURE-2.0.0.md](docs/ARCHITECTURE-2.0.0.md) for historical architecture notes.
 

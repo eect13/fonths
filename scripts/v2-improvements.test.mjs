@@ -1070,9 +1070,9 @@ test("v2.8.0 Smart Import presets, clean VF naming, Variable Italic preview, and
   const pkgJson = JSON.parse(readLocal("package.json"));
   const tauriConf = JSON.parse(readLocal("src-tauri/tauri.conf.json"));
   const cargoToml = readLocal("src-tauri/Cargo.toml");
-  assert.equal(pkgJson.version, "2.8.0");
-  assert.equal(tauriConf.version, "2.8.0");
-  assert.match(cargoToml, /version\s*=\s*"2\.8\.0"/);
+  assert.equal(pkgJson.version, tauriConf.version);
+  assert.match(pkgJson.version, /^2\.\d+\.\d+$/);
+  assert.ok(cargoToml.includes(`version = "${pkgJson.version}"`));
 
   // Clean VF naming vs Static full cut name
   assert.equal(fontDisplayName({ family: "Inter", fullName: "Inter Thin", variable: true }), "Inter");

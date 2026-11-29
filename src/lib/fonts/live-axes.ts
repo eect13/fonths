@@ -46,6 +46,23 @@ export function setLiveAxis(id: string, tag: string, value: number) {
   persistTimer = setTimeout(flushPersist, 400);
 }
 
+export function deleteLiveAxes(ids: string[]) {
+  if (!ids.length) return;
+  let changed = false;
+  const next = { ...live };
+  for (const id of ids) {
+    if (id in next) {
+      delete next[id];
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  live = next;
+  emit();
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(flushPersist, 400);
+}
+
 export function useLiveAxes(id: string | null | undefined) {
   const get = useCallback(() => (id ? live[id] : undefined), [id]);
   return useSyncExternalStore(subscribeLiveAxes, get, get);

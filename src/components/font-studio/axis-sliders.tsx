@@ -17,11 +17,13 @@ export function AxisSliders({
   values,
   onChange,
   instances = [],
+  italicTestId,
 }: {
   axes: FontAxis[];
   values: Record<string, number>;
   onChange: (tag: string, value: number) => void;
   instances?: NamedInstance[];
+  italicTestId?: string;
 }) {
   if (!axes.length) return null;
   const dirty = axes.some((a) => Math.abs((values[a.tag] ?? a.def) - a.def) > 0.02);
@@ -71,6 +73,7 @@ export function AxisSliders({
                 <span className="ml-1 font-mono text-[10px] uppercase text-muted-foreground">{axis.tag}</span>
               </Label>
               <Switch
+                data-testid={axis.tag === "ital" ? italicTestId : undefined}
                 checked={on}
                 aria-label={axisLabel(axis.tag, axis.name)}
                 onCheckedChange={(next) => onChange(axis.tag, next ? axis.max : axis.min)}
