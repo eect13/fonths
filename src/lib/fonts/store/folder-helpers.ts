@@ -36,27 +36,35 @@ export function folderDeleteImpact(
   );
   const inDeleted = new Set<string>();
   const deletedWatchRoots: string[] = [];
+  const remainingWatchRoots: string[] = [];
   for (const c of collections) {
     if (folderIdSet.has(c.id)) {
       c.fontIds.forEach((fontId) => inDeleted.add(fontId));
       if (c.watchPath) {
         deletedWatchRoots.push(c.watchPath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase());
       }
+    } else if (c.watchPath) {
+      remainingWatchRoots.push(c.watchPath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase());
     }
   }
-  const underDeletedWatch = (originPath: string | undefined): boolean => {
-    if (!originPath || !deletedWatchRoots.length) return false;
+  const underAnyRoot = (originPath: string | undefined, roots: string[]): boolean => {
+    if (!originPath || !roots.length) return false;
     const normOrigin = originPath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-    return deletedWatchRoots.some((root) => normOrigin === root || normOrigin.startsWith(`${root}/`));
+    return roots.some((root) => normOrigin === root || normOrigin.startsWith(`${root}/`));
   };
   const localSet = new Set(localFonts.map((f) => f.id));
   const localFontIds = new Set<string>(
     [...inDeleted].filter((fontId) => localSet.has(fontId) && !remainingIds.has(fontId)),
   );
-  // Any font linked from a stopped watched folder must be removed completely from Fonths.
+  // Any font linked from a stopped watched folder must be removed from Fonths UNLESS another
+  // remaining (e.g. nested/parent) watched folder still covers that same file path on disk.
   if (deletedWatchRoots.length) {
     for (const f of localFonts) {
-      if (underDeletedWatch(f.originPath) || (inDeleted.has(f.id) && deletedWatchRoots.length > 0)) {
+      if (underAnyRoot(f.originPath, remainingWatchRoots)) {
+        localFontIds.delete(f.id);
+        continue;
+      }
+      if (underAnyRoot(f.originPath, deletedWatchRoots) || inDeleted.has(f.id)) {
         localFontIds.add(f.id);
       }
     }

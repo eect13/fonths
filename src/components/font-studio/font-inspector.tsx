@@ -82,7 +82,7 @@ const PREVIEW_THEME_CLASS: Record<"paper" | "ink" | "newsprint" | "blueprint", s
   blueprint: "bg-blueprint text-blueprint-fg",
 };
 
-type PreviewMode = "sample" | "opentype" | "custom";
+type PreviewMode = "sample" | "weights" | "opentype" | "custom";
 
 const WEIGHT_NAMES: Record<number, string> = {
   100: "Thin",
@@ -296,6 +296,36 @@ export function FontInspector() {
     void loadItalicFace(cur);
   }, [activeFontId, italicOn]);
 
+  useEffect(() => {
+    const cur = fontRef.current;
+    if (!cur) return;
+    const curAxes = axesForFont(cur);
+    const hasWght = curAxes.some((a) => a.tag === "wght");
+    const st = useFontStore.getState();
+    const fam = cur.family.trim().toLowerCase();
+    const sibs =
+      curAxes.length === 0 && (cur.source === "local" || cur.source === "system")
+        ? (cur.source === "system" ? st.systemFonts : st.localFonts).filter(
+            (f) => f.family.trim().toLowerCase() === fam && axesForFont(f).length === 0,
+          )
+        : [];
+    const canShowWeights = sibs.length > 1 || (curAxes.length === 0 && cur.weights.length > 1) || hasWght;
+    if (!canShowWeights && previewMode === "weights") {
+      setPreviewMode("sample");
+      return;
+    }
+    if (previewMode !== "weights") return;
+    if (sibs.length > 1) {
+      for (const s of sibs.slice(0, 24)) {
+        void loadFont(s, "full");
+      }
+    } else if (curAxes.length === 0 && cur.weights.length > 1) {
+      for (const w of cur.weights) {
+        void loadFontWeight(cur, w, false);
+      }
+    }
+  }, [activeFontId, previewMode]);
+
   const layoutTags = parsedTags ?? font?.otFeatures;
   const userOtTags = useMemo(
     () => (layoutTags ?? []).filter((t) => !HIDDEN_OT_TAGS.has(t)),
@@ -492,6 +522,57 @@ export function FontInspector() {
           )
       : [];
   const staticPrimaryWeight = font.weights[0] ?? weight ?? 400;
+  const wghtAxis = axes.find((a) => a.tag === "wght");
+  const weightPreviewRows = (() => {
+    if (siblingCuts.length > 1) {
+      return siblingCuts.map((sib) => {
+        const w = sib.weights[0] ?? 400;
+        const full = fontDisplayName(sib);
+        const label =
+          full && full.toLowerCase() !== sib.family.trim().toLowerCase()
+            ? `${w} · ${full.slice(sib.family.length).replace(/^[\s\-–]+/, "") || weightName(w)}`
+            : `${w} · ${weightName(w)}${sib.italic ? " Italic" : ""}`;
+        return {
+          key: sib.id,
+          label,
+          weight: w,
+          italic: Boolean(sib.italic),
+          cutFont: sib,
+          active: sib.id === font.id,
+        };
+      });
+    }
+    if (wghtAxis) {
+      const steps = [100, 200, 300, 400, 500, 600, 700, 800, 900].filter(
+        (w) => w >= wghtAxis.min && w <= wghtAxis.max,
+      );
+      const list =
+        steps.length > 0
+          ? steps
+          : Array.from(new Set([wghtAxis.min, wghtAxis.def, wghtAxis.max])).sort((a, b) => a - b);
+      return list.map((w) => ({
+        key: `wght:${w}`,
+        label: `${Math.round(w)} · ${weightName(w)}${effectiveItalicOn ? " Italic" : ""}`,
+        weight: w,
+        italic: effectiveItalicOn,
+        cutFont: undefined,
+        active: Math.abs(weight - w) < 15,
+      }));
+    }
+    if (font.weights.length > 1) {
+      const unique = Array.from(new Set(font.weights)).sort((a, b) => a - b);
+      return unique.map((w) => ({
+        key: `w:${w}`,
+        label: `${w} · ${weightName(w)}${effectiveItalicOn ? " Italic" : ""}`,
+        weight: w,
+        italic: effectiveItalicOn,
+        cutFont: undefined,
+        active: weight === w,
+      }));
+    }
+    return [];
+  })();
+  const hasWeightPreview = weightPreviewRows.length > 1;
   const hasTypographyControls = true;
 
   function handleCopyCss() {
@@ -595,10 +676,11 @@ export function FontInspector() {
               >
                 {(
                   [
-                    { id: "sample", label: "Sample" },
-                    { id: "opentype", label: "OpenType" },
-                    { id: "custom", label: "Custom" },
-                  ] as const
+                    { id: "sample" as const, label: "Sample" },
+                    ...(hasWeightPreview ? [{ id: "weights" as const, label: "Weights" }] : []),
+                    { id: "opentype" as const, label: "OpenType" },
+                    { id: "custom" as const, label: "Custom" },
+                  ]
                 ).map((mode) => (
                   <button
                     key={mode.id}
@@ -657,7 +739,69 @@ export function FontInspector() {
               </div>
             </div>
 
-            {previewMode === "custom" ? (
+            {previewMode === "weights" && hasWeightPreview ? (
+              <div
+                data-testid="inspector-weights-preview"
+                className={cn(
+                  "fm-spec mt-2 max-h-48 min-w-0 max-w-full space-y-2 overflow-x-hidden overflow-y-auto rounded-lg px-3.5 py-2.5",
+                  PREVIEW_THEME_CLASS[preview.theme],
+                )}
+              >
+                {weightPreviewRows.map((row) => {
+                  const rowFont = row.cutFont ?? font;
+                  const rowStack = cssFamilyStack(rowFont);
+                  const rowVarStyle = font.variable
+                    ? variationStyle({ ...liveAxes, wght: row.weight }, axes)
+                    : undefined;
+                  const rowSize = Math.max(15, Math.min(26, Math.round(previewFontSize * 0.78)));
+                  const rowText = previewSample(rowFont, preview.sampleText);
+                  return (
+                    <button
+                      key={row.key}
+                      type="button"
+                      onClick={() => {
+                        if (row.cutFont) {
+                          if (row.cutFont.id !== font.id) selectFont(row.cutFont.id);
+                          return;
+                        }
+                        setPreviewAxis(font.id, "wght", row.weight);
+                        void loadFontWeight(font, row.weight, row.italic);
+                      }}
+                      className={cn(
+                        "block w-full rounded px-2 py-1 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/5",
+                        row.active && "ring-1 ring-primary/50 bg-black/5 dark:bg-white/5",
+                      )}
+                    >
+                      <div className="font-mono text-[10px] leading-none opacity-65">
+                        {row.label}
+                      </div>
+                      <p
+                        className="mt-1 truncate leading-snug"
+                        dir={scriptDir(rowFont)}
+                        lang={scriptLang(rowFont)}
+                        style={{
+                          fontFamily: rowStack,
+                          fontSize: `${rowSize}px`,
+                          letterSpacing: `${preview.letterSpacing}em`,
+                          ...featureCss,
+                          fontWeight: font.variable ? (rowVarStyle?.fontWeight ?? row.weight) : row.weight,
+                          fontStyle: row.italic ? "italic" : "normal",
+                          fontStretch: font.variable ? rowVarStyle?.fontStretch : undefined,
+                          fontVariationSettings: font.variable
+                            ? rowVarStyle?.fontVariationSettings
+                            : undefined,
+                          fontOpticalSizing: font.variable
+                            ? rowVarStyle?.fontOpticalSizing
+                            : undefined,
+                        }}
+                      >
+                        {rowText}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : previewMode === "custom" ? (
               <Input
                 value={customSample}
                 onChange={(e) => setCustomSample(e.target.value)}
@@ -667,7 +811,7 @@ export function FontInspector() {
               />
             ) : null}
 
-            {skiaPaths.length > 0 && !specimenLines && colorKindOf(font) === "none" && !canvasColorFallback ? (
+            {previewMode === "weights" && hasWeightPreview ? null : skiaPaths.length > 0 && !specimenLines && colorKindOf(font) === "none" && !canvasColorFallback ? (
               <div
                 className={cn(
                   "fm-spec mt-2 max-h-40 min-w-0 max-w-full overflow-x-hidden overflow-y-auto rounded-lg px-3.5 py-3",

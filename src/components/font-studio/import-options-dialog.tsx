@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { FolderSearch, Layers, Sparkles, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderSearch, Layers, Search, Sparkles, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -8,14 +8,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import {
   activeImportPreset,
   filterImportFiles,
   loadSavedImportRule,
+  normalizeExcludedFileKey,
+  normalizeImportFamilyKey,
   presetSelection,
   resolveImportOptions,
   selectionFromSavedRule,
   subscribeImportOptions,
+  type ClassifiedFontFile,
   type FontFileFormat,
   type ImportOptionsRequest,
   type ImportOptionsSelection,
@@ -35,12 +39,26 @@ const FORMAT_LABELS: Record<FontFileFormat, { label: string; badge?: string }> =
 export function ImportOptionsDialog() {
   const [req, setReq] = useState<ImportOptionsRequest | null>(null);
   const [selection, setSelection] = useState<ImportOptionsSelection | null>(null);
+  const [fontQuery, setFontQuery] = useState("");
+  const [expandedFamilies, setExpandedFamilies] = useState<Set<string>>(new Set());
+  const [showAllFamilies, setShowAllFamilies] = useState(false);
 
   useEffect(() => {
     return subscribeImportOptions((next) => {
       setReq(next);
+      setFontQuery("");
+      setExpandedFamilies(new Set());
+      setShowAllFamilies(false);
+      const globalRule = loadSavedImportRule();
       setSelection(
-        next ? selectionFromSavedRule(next.analysis, next.initialRule ?? loadSavedImportRule()) : null,
+        next
+          ? selectionFromSavedRule(
+              next.analysis,
+              next.initialRule ?? globalRule,
+              next.mode,
+              !next.initialRule && Boolean(globalRule),
+            )
+          : null,
       );
     });
   }, []);
@@ -62,6 +80,43 @@ export function ImportOptionsDialog() {
       skippedCount: res.skippedCount,
       replaceCount: res.replaceExistingLocalIds.length,
     };
+  }, [analysis, selection]);
+
+  // Group files that pass the current global rule (format/kind/variable) into families
+  // so users can toggle whole families or expand to check/uncheck individual font files.
+  const familyGroups = useMemo(() => {
+    if (!analysis || !selection) return [];
+    const stubFiles = analysis.files.map((f) => ({
+      name: f.name,
+      size: f.size,
+      webkitRelativePath: f.relativePath,
+    }));
+    const globalOnlySel: ImportOptionsSelection = {
+      ...selection,
+      excludeFamilies: [],
+      excludeFiles: [],
+    };
+    const globalKept = new Set(filterImportFiles(stubFiles, analysis, globalOnlySel).files);
+    const byFam = new Map<
+      string,
+      { key: string; label: string; vfCount: number; staticCount: number; files: ClassifiedFontFile[] }
+    >();
+    analysis.files.forEach((item, idx) => {
+      if (!globalKept.has(stubFiles[idx]!)) return;
+      const key = item.conflictFamilyKey || item.familyKey;
+      const slot = byFam.get(key) ?? {
+        key,
+        label: item.familyLabel,
+        vfCount: 0,
+        staticCount: 0,
+        files: [],
+      };
+      if (item.isVariable) slot.vfCount += 1;
+      else slot.staticCount += 1;
+      slot.files.push(item);
+      byFam.set(key, slot);
+    });
+    return Array.from(byFam.values()).sort((a, b) => a.label.localeCompare(b.label));
   }, [analysis, selection]);
 
   const open = Boolean(req && analysis && selection);
@@ -154,10 +209,14 @@ export function ImportOptionsDialog() {
             <section className="space-y-2 rounded-lg border border-border bg-secondary/40 p-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                 <Layers className="size-3.5 text-primary" />
-                Variable &amp; Static files detected for the same family
+                Variable &amp; Static files detected ({analysis.varStaticConflicts.length.toLocaleString()}{" "}
+                {analysis.varStaticConflicts.length === 1 ? "family" : "families"})
               </div>
-              <div className="max-h-24 space-y-1 overflow-y-auto text-[11px] text-muted-foreground">
-                {analysis.varStaticConflicts.slice(0, 8).map((c) => {
+              <div
+                data-testid="import-conflicts-list"
+                className="max-h-44 space-y-1 overflow-y-auto pr-1 text-[11px] text-muted-foreground"
+              >
+                {analysis.varStaticConflicts.map((c) => {
                   const parts: string[] = [];
                   if (c.batchVariableCount) parts.push(`${c.batchVariableCount} variable`);
                   if (c.batchStaticCount) parts.push(`${c.batchStaticCount} static`);
@@ -174,9 +233,6 @@ export function ImportOptionsDialog() {
                     </div>
                   );
                 })}
-                {analysis.varStaticConflicts.length > 8 ? (
-                  <div>+{analysis.varStaticConflicts.length - 8} more families</div>
-                ) : null}
               </div>
 
               <div className="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-3">
@@ -391,14 +447,239 @@ export function ImportOptionsDialog() {
               ) : null}
             </div>
 
-            {preview.skippedCount > 0 ? (
-              <div className="rounded bg-secondary/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                Keeping <strong className="text-foreground">{preview.selectedCount.toLocaleString()}</strong>{" "}
-                · Skipping <strong className="text-foreground">{preview.skippedCount.toLocaleString()}</strong>{" "}
-                file{preview.skippedCount === 1 ? "" : "s"} based on your filters.
-              </div>
-            ) : null}
-          </section>
+              {preview.skippedCount > 0 ? (
+                <div className="rounded bg-secondary/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                  Keeping <strong className="text-foreground">{preview.selectedCount.toLocaleString()}</strong>{" "}
+                  · Skipping <strong className="text-foreground">{preview.skippedCount.toLocaleString()}</strong>{" "}
+                  file{preview.skippedCount === 1 ? "" : "s"} based on your filters.
+                </div>
+              ) : null}
+            </section>
+
+          {familyGroups.length > 0 ? (() => {
+            const excludedFamSet = new Set(
+              (selection.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean),
+            );
+            const excludedFileSet = new Set(
+              (selection.excludeFiles ?? []).map((s) => s.replace(/\\/g, "/").replace(/^\/+/, "").trim().toLowerCase()).filter(Boolean),
+            );
+            const q = fontQuery.trim().toLowerCase();
+            const matchingGroups = q
+              ? familyGroups.filter(
+                  (g) =>
+                    g.label.toLowerCase().includes(q) ||
+                    g.files.some((f) => f.name.toLowerCase().includes(q)),
+                )
+              : familyGroups;
+            const MAX_RENDER = 150;
+            const visibleGroups = showAllFamilies ? matchingGroups : matchingGroups.slice(0, MAX_RENDER);
+
+            const toggleFamilyChecked = (group: (typeof familyGroups)[number], check: boolean) => {
+              const keysToToggle = new Set<string>([
+                group.key,
+                ...group.files.map((f) => f.familyKey),
+              ]);
+              const groupFileKeys = new Set(group.files.map((f) => normalizeExcludedFileKey(f)));
+              setSelection((prev) => {
+                if (!prev) return prev;
+                const nextFam = new Set(
+                  (prev.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean),
+                );
+                const nextFiles = new Set(
+                  (prev.excludeFiles ?? []).map((s) => s.replace(/\\/g, "/").replace(/^\/+/, "").trim().toLowerCase()).filter(Boolean),
+                );
+                if (check) {
+                  for (const k of keysToToggle) nextFam.delete(k);
+                  for (const fk of groupFileKeys) nextFiles.delete(fk);
+                } else {
+                  for (const k of keysToToggle) nextFam.add(k);
+                }
+                return {
+                  ...prev,
+                  excludeFamilies: Array.from(nextFam),
+                  excludeFiles: Array.from(nextFiles),
+                };
+              });
+            };
+
+            const toggleFileChecked = (file: ClassifiedFontFile, groupKey: string, check: boolean) => {
+              const fileKey = normalizeExcludedFileKey(file);
+              setSelection((prev) => {
+                if (!prev) return prev;
+                const nextFam = new Set(
+                  (prev.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean),
+                );
+                const nextFiles = new Set(
+                  (prev.excludeFiles ?? []).map((s) => s.replace(/\\/g, "/").replace(/^\/+/, "").trim().toLowerCase()).filter(Boolean),
+                );
+                if (check) {
+                  nextFam.delete(groupKey);
+                  nextFam.delete(file.familyKey);
+                  nextFiles.delete(fileKey);
+                } else {
+                  nextFiles.add(fileKey);
+                }
+                return {
+                  ...prev,
+                  excludeFamilies: Array.from(nextFam),
+                  excludeFiles: Array.from(nextFiles),
+                };
+              });
+            };
+
+            return (
+              <section
+                data-testid="import-fonts-checklist"
+                className="space-y-2 rounded-lg border border-border p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-foreground">
+                    Fonts to import ({matchingGroups.length.toLocaleString()})
+                  </span>
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      data-testid="import-select-all"
+                      className="rounded bg-secondary px-2 py-0.5 font-medium text-foreground hover:bg-secondary/80"
+                      onClick={() =>
+                        setSelection((prev) =>
+                          prev ? { ...prev, excludeFamilies: [], excludeFiles: [], clearExcludedFamilies: true } : prev,
+                        )
+                      }
+                    >
+                      Select all
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="import-deselect-all"
+                      className="rounded bg-secondary px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground"
+                      onClick={() =>
+                        setSelection((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                excludeFamilies: familyGroups.map((g) => g.key),
+                              }
+                            : prev,
+                        )
+                      }
+                    >
+                      Deselect all
+                    </button>
+                  </div>
+                </div>
+
+                {familyGroups.length > 4 ? (
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
+                    <Input
+                      value={fontQuery}
+                      onChange={(e) => setFontQuery(e.target.value)}
+                      data-testid="import-font-search"
+                      placeholder="Filter families or files…"
+                      className="h-7 pl-8 text-xs"
+                    />
+                  </div>
+                ) : null}
+
+                <div className="max-h-44 space-y-1 overflow-y-auto pr-1 text-xs">
+                  {visibleGroups.map((group) => {
+                    const expanded = expandedFamilies.has(group.key);
+                    const famExcluded =
+                      excludedFamSet.has(group.key) ||
+                      group.files.some((f) => excludedFamSet.has(f.familyKey));
+                    const activeCount = famExcluded
+                      ? 0
+                      : group.files.filter((f) => !excludedFileSet.has(normalizeExcludedFileKey(f))).length;
+                    const allChecked = activeCount === group.files.length;
+                    const partial = activeCount > 0 && activeCount < group.files.length;
+                    return (
+                      <div key={group.key} className="rounded border border-border/60 bg-background/40">
+                        <div className="flex items-center gap-2 px-2 py-1.5">
+                          <input
+                            type="checkbox"
+                            aria-label={`Toggle ${group.label}`}
+                            data-testid={`import-family-toggle-${group.key}`}
+                            className="size-3.5 accent-primary"
+                            checked={allChecked}
+                            ref={(el) => {
+                              if (el) el.indeterminate = partial;
+                            }}
+                            onChange={(e) => toggleFamilyChecked(group, e.target.checked)}
+                          />
+                          <button
+                            type="button"
+                            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                            onClick={() =>
+                              setExpandedFamilies((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(group.key)) next.delete(group.key);
+                                else next.add(group.key);
+                                return next;
+                              })
+                            }
+                          >
+                            {expanded ? (
+                              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                            ) : (
+                              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                            )}
+                            <span className="truncate font-medium text-foreground">{group.label}</span>
+                            {group.vfCount > 0 ? (
+                              <span className="rounded bg-primary/15 px-1 py-0.5 text-[10px] font-medium text-primary">
+                                VF
+                              </span>
+                            ) : null}
+                            <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+                              {activeCount}/{group.files.length}
+                            </span>
+                          </button>
+                        </div>
+                        {expanded ? (
+                          <div className="space-y-1 border-t border-border/50 bg-secondary/20 px-3 py-1.5">
+                            {group.files.map((file) => {
+                              const fKey = normalizeExcludedFileKey(file);
+                              const fileChecked = !famExcluded && !excludedFileSet.has(fKey);
+                              const kb = Math.max(1, Math.round(file.size / 1024));
+                              return (
+                                <label
+                                  key={`${file.index}:${fKey}`}
+                                  className="flex cursor-pointer items-center gap-2 text-[11px] text-muted-foreground hover:text-foreground"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    className="size-3 accent-primary"
+                                    checked={fileChecked}
+                                    onChange={(e) =>
+                                      toggleFileChecked(file, group.key, e.target.checked)
+                                    }
+                                  />
+                                  <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                                  <span className="shrink-0 uppercase opacity-75">{file.ext}</span>
+                                  <span className="shrink-0 font-mono tabular-nums opacity-75">
+                                    {kb.toLocaleString()} KB
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                  {matchingGroups.length > MAX_RENDER && !showAllFamilies ? (
+                    <button
+                      type="button"
+                      className="w-full rounded border border-border py-1 text-center text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                      onClick={() => setShowAllFamilies(true)}
+                    >
+                      Show all {matchingGroups.length.toLocaleString()} families
+                    </button>
+                  ) : null}
+                </div>
+              </section>
+            );
+          })() : null}
 
           <div className="space-y-1.5 px-1 text-xs">
             <label className="flex cursor-pointer items-center gap-2 text-foreground">
@@ -440,15 +721,22 @@ export function ImportOptionsDialog() {
                   data-testid="import-clear-excluded"
                   className="size-3.5 accent-primary"
                   checked={Boolean(selection.clearExcludedFamilies)}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const checked = e.target.checked;
                     setSelection((prev) =>
-                      prev ? { ...prev, clearExcludedFamilies: e.target.checked } : prev,
-                    )
-                  }
+                      prev
+                        ? {
+                            ...prev,
+                            clearExcludedFamilies: checked,
+                            ...(checked ? { excludeFamilies: [], excludeFiles: [] } : {}),
+                          }
+                        : prev,
+                    );
+                  }}
                 />
                 <span>
                   Include {req.initialRule!.excludeFamilies!.length.toLocaleString()} previously
-                  skipped colliding{" "}
+                  skipped{" "}
                   {req.initialRule!.excludeFamilies!.length === 1 ? "family" : "families"}
                 </span>
               </label>

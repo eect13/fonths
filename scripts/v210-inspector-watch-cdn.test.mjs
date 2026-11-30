@@ -13,7 +13,7 @@ import { readTsModule } from "./lib/read-source.mjs";
 const root = process.cwd();
 const readLocal = (rel) => readFileSync(join(root, rel), "utf8");
 
-test("v2.10.0 version sync + dynamic Rust User-Agent + refreshed Google catalog", () => {
+test("version sync + dynamic Rust User-Agent + refreshed Google catalog", () => {
   const pkg = JSON.parse(readLocal("package.json"));
   const pkgLock = JSON.parse(readLocal("package-lock.json"));
   const tauri = JSON.parse(readLocal("src-tauri/tauri.conf.json"));
@@ -22,11 +22,11 @@ test("v2.10.0 version sync + dynamic Rust User-Agent + refreshed Google catalog"
   const gfsource = readLocal("src-tauri/src/gfsource.rs");
   const gcat = JSON.parse(readLocal("src/lib/fonts/google-catalog.json"));
 
-  assert.equal(pkg.version, "2.10.0");
-  assert.equal(pkgLock.version, "2.10.0");
-  assert.equal(tauri.version, "2.10.0");
-  assert.match(cargo, /version\s*=\s*"2\.10\.0"/);
-  assert.match(ver, /APP_VERSION\s*=\s*"2\.10\.0"/);
+  assert.match(pkg.version, /^2\.\d+\.\d+$/);
+  assert.equal(pkgLock.version, pkg.version);
+  assert.equal(tauri.version, pkg.version);
+  assert.ok(cargo.includes(`version = "${pkg.version}"`));
+  assert.ok(ver.includes(`APP_VERSION = "${pkg.version}"`));
   assert.match(gfsource, /concat!\(\s*"Fonths\/",\s*env!\("CARGO_PKG_VERSION"\)/);
   assert.equal(gcat.count, 1961);
 });

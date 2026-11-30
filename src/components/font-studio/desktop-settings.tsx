@@ -186,7 +186,7 @@ export function DesktopSettings() {
     {
       id: "instant-zero-ram",
       label: "Zero-RAM Instant",
-      hint: "Keep active fonts registered via native Windows HKCU per-user Fonts + hardlinks, exit Fonths with 0 MB RAM and 0 background processes, and adopt in <20 ms on reopen.",
+      hint: "Keep active fonts registered via native Windows HKCU per-user Fonts + isolated stage copies, exit Fonths with 0 MB RAM and 0 background processes, and adopt in <20 ms on reopen.",
     },
     {
       id: "daemon-tray",
@@ -436,7 +436,7 @@ export function DesktopSettings() {
                 Fast Win32 Session Table restore
               </p>
               <p className="text-xs text-muted-foreground">
-                Automatic on reopen — Hardlinked session stage stays ready so the next launch restores fast, skipping deep SFNT re-checks on verified folders.
+                Automatic on reopen — Isolated copy session stage stays ready so the next launch restores fast without locking your source files, skipping deep SFNT re-checks on verified folders.
               </p>
             </div>
             <Switch

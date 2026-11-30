@@ -13,6 +13,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { fontDisplayName } from "@/lib/fonts/axes";
 import { formatBytes } from "@/lib/fonts/hash";
+import { widthClassLabel } from "@/lib/fonts/metrics";
 import { cssFamilyStack, evictFamilyPreview, loadFont } from "@/lib/fonts/loader";
 import {
   findDuplicates,
@@ -29,15 +30,11 @@ const PAGE_SIZE = 50;
 
 function reasonLabel(group: DuplicateGroup) {
   if (group.reason === "checksum" || group.diffBytes === 0) return "Identical file";
-  if (group.reason === "binary") {
-    const n = group.diffBytes ?? 0;
-    return `Same size — ${n.toLocaleString()} byte${n === 1 ? "" : "s"} differ`;
-  }
   const cat = group.fonts.find((f) => f.source === "google");
   if (group.fonts.some((f) => f.source === "system")) return "Same family as a system font";
   if (cat?.catalog === "other") return "Same family as an older catalog face";
   if (cat) return "Same family as a Google Font";
-  return "Duplicate local family & style";
+  return "Duplicate family overlap";
 }
 
 function providerLabel(font: FontRecord) {
@@ -63,9 +60,9 @@ function DuplicateHeader({ extra }: { extra?: ReactNode }) {
     <div>
       <h1 className="font-heading text-3xl">Duplicates</h1>
       <p className="mt-1 text-sm text-muted-foreground">
-        Compares watched local typefaces, Google Fonts, and Windows System fonts by file checksum,
-        near-identical binary tables, and family name. Keep order: System fonts → Google Fonts →
-        largest local file.
+        Compares exact byte-identical local copies (SHA-256 / 0-byte diff) and cross-source family
+        overlaps across System Fonts, Google Fonts, and Local files. Keep priority: System → Google
+        Fonts → Local.
       </p>
       <div className="mt-3 rounded-lg border border-border bg-secondary/35 p-3">
         <label className="flex cursor-pointer items-center justify-between gap-3 text-sm font-medium">
@@ -112,13 +109,62 @@ function DuplicateHeader({ extra }: { extra?: ReactNode }) {
   );
 }
 
+function rowDiffIndicators(
+  font: FontRecord,
+  keepFont: FontRecord | undefined,
+  groupReason: DuplicateGroup["reason"],
+): { label: string; tone: "neutral" | "accent" }[] {
+  const pills: { label: string; tone: "neutral" | "accent" }[] = [];
+  const widthLabel = font.metrics?.widthClass && font.metrics.widthClass !== 5
+    ? widthClassLabel(font.metrics.widthClass)
+    : "";
+  if (widthLabel) pills.push({ label: widthLabel, tone: "accent" });
+  if (font.variable) pills.push({ label: "VF", tone: "neutral" });
+  if (font.glyphCount) pills.push({ label: `${font.glyphCount.toLocaleString()} glyphs`, tone: "neutral" });
+
+  if (!keepFont || keepFont.id === font.id) {
+    if (groupReason === "checksum") pills.push({ label: "Identical bytes", tone: "neutral" });
+    return pills;
+  }
+
+  if (groupReason === "checksum" || (font.checksum && keepFont.checksum && font.checksum === keepFont.checksum)) {
+    pills.push({ label: "Identical bytes", tone: "neutral" });
+  } else if (font.fileSize && keepFont.fileSize) {
+    const diff = font.fileSize - keepFont.fileSize;
+    if (diff === 0) {
+      pills.push({ label: "Same size", tone: "neutral" });
+    } else {
+      const sign = diff > 0 ? "+" : "-";
+      pills.push({ label: `${sign}${formatBytes(Math.abs(diff))} vs Keep`, tone: "accent" });
+    }
+  }
+
+  if (font.kerningKey && keepFont.kerningKey && font.kerningKey !== keepFont.kerningKey) {
+    pills.push({ label: "Different kerning", tone: "accent" });
+  }
+  if (font.glyphCount && keepFont.glyphCount && font.glyphCount !== keepFont.glyphCount) {
+    pills.push({
+      label: `Glyphs differ (${font.glyphCount} vs ${keepFont.glyphCount})`,
+      tone: "accent",
+    });
+  }
+  if (Boolean(font.variable) !== Boolean(keepFont.variable)) {
+    pills.push({ label: font.variable ? "Variable vs Static" : "Static vs Variable", tone: "accent" });
+  }
+  return pills;
+}
+
 function DuplicateRow({
   font,
   isKeep,
+  keepFont,
+  groupReason,
   onRequestRemove,
 }: {
   font: FontRecord;
   isKeep: boolean;
+  keepFont: FontRecord | undefined;
+  groupReason: DuplicateGroup["reason"];
   onRequestRemove: (font: FontRecord) => void;
 }) {
   const on = useFontStore((s) => s.activatedSet.has(font.id) || s.pendingSet.has(font.id));
@@ -128,6 +174,8 @@ function DuplicateRow({
   const selectFont = useFontStore((s) => s.selectFont);
   const isWatched = font.source === "local" && Boolean(font.originPath);
   const folder = isWatched ? parentFolderLabel(font.originPath) : "";
+  const title = fontDisplayName(font);
+  const diffPills = rowDiffIndicators(font, keepFont, groupReason);
 
   function handleContextMenu(e: MouseEvent<HTMLLIElement>) {
     e.preventDefault();
@@ -192,13 +240,28 @@ function DuplicateRow({
             onClick={() => selectFont(font.id)}
             className="max-w-full truncate text-left font-medium hover:underline"
           >
-            {font.family}
+            {title}
           </button>
           {isKeep ? (
             <Badge variant="on" className="h-5 px-1.5 text-[10px]">
               Keep
             </Badge>
           ) : null}
+          {diffPills.map((pill) => (
+            <Badge
+              key={pill.label}
+              variant="outline"
+              data-testid="duplicate-diff-badge"
+              className={cn(
+                "h-5 px-1.5 text-[10px]",
+                pill.tone === "accent"
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                  : "text-muted-foreground",
+              )}
+            >
+              {pill.label}
+            </Badge>
+          ))}
           <DuplicateSpecimen font={font} />
         </div>
         <p className="mt-0.5 truncate text-xs text-muted-foreground" title={font.originPath || undefined}>
@@ -288,7 +351,7 @@ export function DuplicateFinder() {
     const localSig = localFonts
       .map(
         (f) =>
-          `${f.id}|${f.family}|${f.fileSize ?? 0}|${f.originPath ?? ""}|${f.weights[0] ?? 400}|${f.italic ? 1 : 0}`,
+          `${f.id}|${f.family}|${f.fullName ?? ""}|${f.fileName ?? ""}|${f.fileSize ?? 0}|${f.originPath ?? ""}|${f.weights[0] ?? 400}|${f.italic ? 1 : 0}|${f.variable ? 1 : 0}|${f.metrics?.widthClass ?? 5}|${f.glyphCount ?? 0}|${f.kerningKey ?? ""}`,
       )
       .join(";");
     return `${localSig}::g=${googleFonts.length}::s=${systemFonts.length}`;
@@ -349,12 +412,12 @@ export function DuplicateFinder() {
   }, [hydrated, systemFonts.length]);
 
   const binaryCount = useMemo(
-    () => groups.filter((g) => g.reason === "checksum" || g.reason === "binary").length,
+    () => groups.filter((g) => g.reason === "checksum").length,
     [groups],
   );
   const familyCount = groups.length - binaryCount;
   const filteredGroups = useMemo(() => {
-    if (filter === "binary") return groups.filter((g) => g.reason === "checksum" || g.reason === "binary");
+    if (filter === "binary") return groups.filter((g) => g.reason === "checksum");
     if (filter === "family") return groups.filter((g) => g.reason === "family-weight");
     return groups;
   }, [groups, filter]);
@@ -444,9 +507,8 @@ export function DuplicateFinder() {
         <DuplicateHeader
           extra={
             <p className="mt-6 max-w-sm text-sm text-muted-foreground">
-              Upload fonts to scan for identical files — even when the names differ. System fonts
-              that share a name with a catalog family also appear here. Two catalog sources
-              will not appear as a pair.
+              Upload or link watched fonts to scan for exact byte-identical copies, or load System
+              and Google Fonts to detect cross-source overlaps (System → Google Fonts → Local).
             </p>
           }
         />
@@ -461,8 +523,8 @@ export function DuplicateFinder() {
           extra={
             <p className="mt-6 max-w-sm text-sm text-muted-foreground">
               {localFonts.length
-                ? `${localFonts.length.toLocaleString()} uploaded file${localFonts.length === 1 ? "" : "s"} look unique (no catalog or system name match).`
-                : "No overlapping family names between system fonts and the catalog."}
+                ? `${localFonts.length.toLocaleString()} local file${localFonts.length === 1 ? "" : "s"} scanned — zero exact byte-identical copies or System/Google overlaps found.`
+                : "No overlapping family names between System fonts and Google Fonts."}
             </p>
           }
         />
@@ -482,6 +544,7 @@ export function DuplicateFinder() {
               size="sm"
               variant={filter === "all" ? "default" : "outline"}
               className="h-7 px-2.5 text-xs"
+              data-testid="dup-filter-all"
               onClick={() => {
                 setFilter("all");
                 setVisibleCount(PAGE_SIZE);
@@ -494,24 +557,26 @@ export function DuplicateFinder() {
               size="sm"
               variant={filter === "binary" ? "default" : "outline"}
               className="h-7 px-2.5 text-xs"
+              data-testid="dup-filter-binary"
               onClick={() => {
                 setFilter("binary");
                 setVisibleCount(PAGE_SIZE);
               }}
             >
-              Identical files ({binaryCount.toLocaleString()})
+              Exact local files ({binaryCount.toLocaleString()})
             </Button>
             <Button
               type="button"
               size="sm"
               variant={filter === "family" ? "default" : "outline"}
               className="h-7 px-2.5 text-xs"
+              data-testid="dup-filter-family"
               onClick={() => {
                 setFilter("family");
                 setVisibleCount(PAGE_SIZE);
               }}
             >
-              Same family ({familyCount.toLocaleString()})
+              System &amp; Google ({familyCount.toLocaleString()})
             </Button>
             <Button
               type="button"
@@ -533,7 +598,8 @@ export function DuplicateFinder() {
         <p className="text-sm text-muted-foreground">No duplicates match this filter.</p>
       ) : (
         visibleGroups.map((group) => {
-          const keepId = pickKeepFont(group)?.id;
+          const keepFont = pickKeepFont(group);
+          const keepId = keepFont?.id;
           return (
             <section key={group.key} className="rounded-xl border border-border bg-card p-4">
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -545,6 +611,8 @@ export function DuplicateFinder() {
                     key={font.id}
                     font={font}
                     isKeep={keepId === font.id}
+                    keepFont={keepFont}
+                    groupReason={group.reason}
                     onRequestRemove={setPendingRemove}
                   />
                 ))}

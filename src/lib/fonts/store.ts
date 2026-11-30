@@ -264,7 +264,7 @@ interface FontState extends PersistedSlice {
   ) => Promise<{ added: number; duplicates: number; failed: number; collectionId?: string }>;
   importOriginPaths: (
     paths: string[],
-    opts?: { collectionName?: string; collectionId?: string },
+    opts?: { collectionName?: string; collectionId?: string; focusCollection?: boolean },
   ) => Promise<{
     added: number;
     duplicates: number;
@@ -1763,9 +1763,12 @@ export const useFontStore = create<FontState>()(
         let failed = 0;
         let cancelled = false;
         const processedPaths: string[] = [];
-        const existingHashes = new Set(
-          get().localFonts.map((f) => f.checksum).filter(Boolean) as string[],
-        );
+        const normOrigin = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+        const existingPathFaces = new Map<string, string>();
+        for (const f of get().localFonts) {
+          if (!f.originPath) continue;
+          existingPathFaces.set(`${normOrigin(f.originPath)}::${f.faceIndex || 0}`, f.id);
+        }
         const newIds: string[] = [];
         try {
           const { indexFontPaths, fontMetricsFromLayout } = await import("./native-parse");
@@ -1791,13 +1794,25 @@ export const useFontStore = create<FontState>()(
             }
             const waveRecords: FontRecord[] = [];
             const waveIds: string[] = [];
+            const existingIdsToLink: string[] = [];
+            const existingFolderIds = collectionId
+              ? new Set(get().collections.find((c) => c.id === collectionId)?.fontIds ?? [])
+              : null;
             for (const row of indexed) {
-              if (existingHashes.has(row.checksum)) {
-                duplicates += 1;
+              const pathFaceKey = `${normOrigin(row.path)}::${row.faceIndex || 0}`;
+              const alreadyId = existingPathFaces.get(pathFaceKey);
+              if (alreadyId) {
+                if (existingFolderIds && !existingFolderIds.has(alreadyId)) {
+                  existingIdsToLink.push(alreadyId);
+                  existingFolderIds.add(alreadyId);
+                  added += 1;
+                } else {
+                  duplicates += 1;
+                }
                 continue;
               }
-              existingHashes.add(row.checksum);
               const id = uid("l");
+              existingPathFaces.set(pathFaceKey, id);
               const layoutMetrics = row.metrics
                 ? fontMetricsFromLayout({
                     axes: row.axes,
@@ -1862,7 +1877,7 @@ export const useFontStore = create<FontState>()(
               newIds.push(id);
               added += 1;
             }
-            if (waveRecords.length) {
+            if (waveRecords.length || existingIdsToLink.length) {
               if (opts?.collectionId) {
                 const target = get().collections.find((c) => c.id === opts.collectionId);
                 // If this watched folder was stopped/deleted while indexing was in flight,
@@ -1882,11 +1897,12 @@ export const useFontStore = create<FontState>()(
                 }
                 let rootId = collectionId ?? null;
                 if (targetFolder?.watchPath) {
-                  // Watched folder: link all wave records directly into the watched folder node
-                  // without creating unwatched sub-collection entries.
+                  // Watched folder: link new wave records AND any already-indexed nested folder records
+                  // directly into the watched folder node without creating unwatched sub-collection entries.
+                  const linkIds = [...waveIds, ...existingIdsToLink];
                   collections = collections.map((c) =>
                     c.id === targetFolder.id
-                      ? { ...c, fontIds: Array.from(new Set([...c.fontIds, ...waveIds])) }
+                      ? { ...c, fontIds: Array.from(new Set([...c.fontIds, ...linkIds])) }
                       : c,
                   );
                   rootId = targetFolder.id;
@@ -1925,9 +1941,12 @@ export const useFontStore = create<FontState>()(
                 }
                 collectionId = rootId ?? collectionId;
                 return {
-                  localFonts: [...waveRecords, ...s.localFonts],
+                  localFonts: waveRecords.length ? [...waveRecords, ...s.localFonts] : s.localFonts,
                   collections,
-                  scope: collectionId ? (`collection:${collectionId}` as const) : s.scope,
+                  scope:
+                    opts?.focusCollection !== false && collectionId
+                      ? (`collection:${collectionId}` as const)
+                      : s.scope,
                 };
               });
             }

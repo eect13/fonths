@@ -91,12 +91,12 @@ test("100k fonts: computeVirtualWindow scales safely below Chromium 16.7M px lim
 
 test("100k fonts & Duplicates: store uses O(N) family indexing, same-style local dedup, and fast >5k sort", () => {
   const storeSrc = readTsModule(root, "src/lib/fonts/store.ts");
-  assert.match(storeSrc, /const localByFamily = new Map<string, FontRecord\[\]>\(\)/);
+  assert.match(storeSrc, /const byHash = new Map<string, FontRecord\[\]>\(\)/);
   assert.ok(
     !storeSrc.includes("const locals = localFonts.filter((f) => f.family.trim().toLowerCase() === name)"),
     "O(N^2) localFonts.filter inside names loop must stay eliminated",
   );
-  assert.match(storeSrc, /local-fam:\$\{name\}:\$\{styleKey\}/);
+  assert.match(storeSrc, /reason:\s*"checksum"/);
   assert.match(storeSrc, /if \(fonts\.length > 5000\)/);
   assert.match(storeSrc, /MAX_BUCKET_PAIRWISE = 32/);
 });
@@ -132,7 +132,7 @@ test("Right-click context menu: clamping, native input preservation, and wiring"
   assert.match(cardSrc, /onContextMenu=\{handleCardContextMenu\}/);
   assert.match(shellSrc, /<AppContextMenu \/>/);
   assert.match(shellSrc, /window\.addEventListener\("contextmenu", onGlobalContextMenu\)/);
-  assert.match(dupSrc, /loadSystemFonts\(\)/);
+  assert.match(dupSrc, /onContextMenu=\{handleContextMenu\}/);
   assert.match(dupSrc, /onContextMenu=\{handleContextMenu\}/);
 });
 

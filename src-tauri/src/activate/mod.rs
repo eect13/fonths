@@ -990,13 +990,9 @@ fn ensure_gdi_session_copy_to(src: &Path, maps_root: &Path) -> Option<PathBuf> {
     if dest_ok {
         return Some(dest);
     }
-    // Zero-copy NTFS hardlink fast path: creates a stage entry in microseconds with 0 bytes
-    // copied when `src` and `maps_root` share the same NTFS volume. Deleting the stage entry
-    // never deletes the user's original in Documents\Fonths.
-    if (!dest.exists() || fs::remove_file(&dest).is_ok())
-        && fs::hard_link(src, &dest).is_ok() && dest.is_file() {
-            return Some(dest);
-        }
+    // Stage via isolated copy (never NTFS hard_link) so Windows GDI and FontCache only ever
+    // hold locks on the disposable gdi-maps copy—keeping original watched folder and Documents
+    // source files unlocked for rename, move, or delete at all times.
     let tmp = dest.with_extension("part");
     let _ = fs::remove_file(&tmp);
     match copy_with_lock_retry(src, &tmp) {

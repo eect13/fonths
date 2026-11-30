@@ -188,11 +188,13 @@ export function DownloadBar() {
                         ? `Registering ${skipped.toLocaleString()} already on disk`
                         : skipped && job.running
                           ? `${skipped.toLocaleString()} on disk · downloading ${Math.max(0, processed - Math.min(skipped, processed)).toLocaleString()} / ${Math.max(0, total - Math.min(skipped, total)).toLocaleString()}`
-                          : job.running
+                          : job.mode === "download" && job.running
                             ? `Downloading ${processed.toLocaleString()} / ${total.toLocaleString()}`
                             : skipped && remaining === 0
                               ? `${skipped.toLocaleString()} already on disk`
-                              : `Downloading ${processed.toLocaleString()} / ${total.toLocaleString()}`;
+                              : job.mode === "download"
+                                ? `Downloading ${processed.toLocaleString()} / ${total.toLocaleString()}`
+                                : `Activating ${processed.toLocaleString()} / ${total.toLocaleString()}`;
 
   return (
     <div className="fm-download-bar flex flex-col border-b border-border bg-card text-xs text-muted-foreground">

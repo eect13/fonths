@@ -3,18 +3,20 @@ import { idbGet } from "../idb";
 import { diffFontPaths, nativeHashFontPaths } from "../native-parse";
 import type { DuplicateGroup, FontRecord } from "../types";
 import {
+  crossSourceFamilyDuplicateGroups,
+  exactHashDuplicateGroups,
   familyDuplicateHideIds,
   hideIdsFromDuplicateGroups,
   pickKeepFont,
 } from "./duplicate-pure";
 
-export { familyDuplicateHideIds, hideIdsFromDuplicateGroups, pickKeepFont };
-
-function sourceRank(source: FontRecord["source"]) {
-  if (source === "system") return 0;
-  if (source === "google") return 1;
-  return 2;
-}
+export {
+  crossSourceFamilyDuplicateGroups,
+  exactHashDuplicateGroups,
+  familyDuplicateHideIds,
+  hideIdsFromDuplicateGroups,
+  pickKeepFont,
+};
 
 export async function findDuplicates(
   localFonts: FontRecord[],
@@ -43,21 +45,7 @@ export async function findDuplicates(
     }
   }
 
-  const groups: DuplicateGroup[] = [];
-  const grouped = new Set<string>();
-
-  const byHash = new Map<string, FontRecord[]>();
-  for (const font of hashedLocalFonts) {
-    if (!font.checksum) continue;
-    const list = byHash.get(font.checksum) ?? [];
-    list.push(font);
-    byHash.set(font.checksum, list);
-  }
-  for (const [hash, fonts] of byHash) {
-    if (fonts.length < 2) continue;
-    groups.push({ key: `hash:${hash}`, reason: "checksum", fonts, diffBytes: 0 });
-    fonts.forEach((f) => grouped.add(f.id));
-  }
+  const { groups, groupedIds: grouped } = exactHashDuplicateGroups(hashedLocalFonts);
 
   const rest = hashedLocalFonts.filter((f) => !grouped.has(f.id));
   const bySize = new Map<number, FontRecord[]>();
@@ -120,10 +108,9 @@ export async function findDuplicates(
         } else if (leftFont.originPath && rightFont.originPath) {
           res = await diffFontPaths(leftFont.originPath, rightFont.originPath).catch(() => null);
         }
-        if (!res?.near) continue;
+        if (!res || res.diffs !== 0) continue;
         unite(i, j);
-        const edge = `${Math.min(i, j)}:${Math.max(i, j)}`;
-        diffs.set(edge, res.diffs);
+        diffs.set(`${Math.min(i, j)}:${Math.max(i, j)}`, 0);
       }
     }
     const clusters = new Map<number, FontRecord[]>();
@@ -133,85 +120,19 @@ export async function findDuplicates(
       list.push(fonts[i]!);
       clusters.set(root, list);
     }
-    for (const [root, list] of clusters) {
+    for (const [, list] of clusters) {
       if (list.length < 2) continue;
-      let worst = 0;
-      for (let i = 0; i < fonts.length; i += 1) {
-        if (find(i) !== root) continue;
-        for (let j = i + 1; j < fonts.length; j += 1) {
-          if (find(j) !== root) continue;
-          worst = Math.max(worst, diffs.get(`${i}:${j}`) ?? 0);
-        }
-      }
       groups.push({
         key: `bin:${size}:${list.map((f) => f.id).join(",")}`,
-        reason: worst === 0 ? "checksum" : "binary",
+        reason: "checksum",
         fonts: list,
-        diffBytes: worst,
+        diffBytes: 0,
       });
       list.forEach((f) => grouped.add(f.id));
     }
   }
 
-  // O(N) family index (replaces prior O(N^2) localFonts.filter inside names loop).
-  const googleByFamily = new Map<string, FontRecord>();
-  for (const font of googleFonts) {
-    const key = font.family.trim().toLowerCase();
-    if (key && !googleByFamily.has(key)) googleByFamily.set(key, font);
-  }
-  const systemByFamily = new Map<string, FontRecord>();
-  for (const font of systemFonts) {
-    const key = font.family.trim().toLowerCase();
-    if (key && !systemByFamily.has(key)) systemByFamily.set(key, font);
-  }
-  const localByFamily = new Map<string, FontRecord[]>();
-  for (const font of hashedLocalFonts) {
-    const key = font.family.trim().toLowerCase();
-    if (!key) continue;
-    let bucket = localByFamily.get(key);
-    if (!bucket) {
-      bucket = [font];
-      localByFamily.set(key, bucket);
-    } else {
-      bucket.push(font);
-    }
-  }
-
-  const names = new Set<string>([
-    ...googleByFamily.keys(),
-    ...systemByFamily.keys(),
-    ...localByFamily.keys(),
-  ]);
-  for (const name of names) {
-    const sys = systemByFamily.get(name);
-    const google = googleByFamily.get(name);
-    const locals = localByFamily.get(name) ?? [];
-    const fonts = [sys, google, ...locals].filter((f): f is FontRecord => Boolean(f));
-    const sources = new Set(fonts.map((f) => f.source));
-    if (fonts.length >= 2 && sources.size >= 2) {
-      fonts.sort((a, b) => sourceRank(a.source) - sourceRank(b.source) || a.id.localeCompare(b.id));
-      groups.push({ key: `fam:${name}`, reason: "family-weight", fonts });
-      continue;
-    }
-    // Also detect same-family + same-weight + same-italic duplicate local uploads
-    // (e.g. two copies/versions of a custom font in different folders) without
-    // falsely grouping distinct weights like Regular (400) + Bold (700).
-    if (locals.length >= 2) {
-      const byStyle = new Map<string, FontRecord[]>();
-      for (const f of locals) {
-        if (grouped.has(f.id)) continue;
-        const styleKey = `${f.weights?.[0] ?? 400}:${f.italic ? "i" : "r"}`;
-        const list = byStyle.get(styleKey) ?? [];
-        list.push(f);
-        byStyle.set(styleKey, list);
-      }
-      for (const [styleKey, sameStyle] of byStyle) {
-        if (sameStyle.length < 2) continue;
-        sameStyle.sort((a, b) => (b.fileSize ?? 0) - (a.fileSize ?? 0) || a.id.localeCompare(b.id));
-        groups.push({ key: `local-fam:${name}:${styleKey}`, reason: "family-weight", fonts: sameStyle });
-      }
-    }
-  }
+  groups.push(...crossSourceFamilyDuplicateGroups(hashedLocalFonts, googleFonts, systemFonts));
 
   return groups;
 }

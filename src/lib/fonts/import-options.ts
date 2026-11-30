@@ -19,6 +19,7 @@ export interface SavedImportRule {
   formats: Record<FontFileFormat, boolean>;
   autoActivate: boolean;
   excludeFamilies?: string[];
+  excludeFiles?: string[];
 }
 
 const SAVED_RULE_KEY = "fonths:import-smart-prefs-v1";
@@ -44,6 +45,8 @@ export interface ClassifiedFontFile {
   relativePath: string;
   ext: FontFileFormat;
   familyKey: string;
+  baseFamilyKey: string;
+  conflictFamilyKey: string;
   familyLabel: string;
   isVariable: boolean;
   isItalic: boolean;
@@ -84,6 +87,8 @@ export interface ImportOptionsSelection {
   formats: Record<FontFileFormat, boolean>;
   autoActivate: boolean;
   saveAsDefault?: boolean;
+  excludeFamilies?: string[];
+  excludeFiles?: string[];
   clearExcludedFamilies?: boolean;
 }
 
@@ -141,6 +146,74 @@ const STYLE_TOKENS = new Set([
   "mono",
 ]);
 
+const VARIANT_FAMILY_TOKENS = new Set([
+  "condensed",
+  "semicondensed",
+  "extracondensed",
+  "ultracondensed",
+  "narrow",
+  "compressed",
+  "compact",
+  "expanded",
+  "semiexpanded",
+  "extraexpanded",
+  "ultraexpanded",
+  "extended",
+  "wide",
+  "display",
+  "text",
+  "subhead",
+  "caption",
+  "headline",
+  "micro",
+  "deck",
+  "poster",
+  "slab",
+  "rounded",
+  "stencil",
+]);
+
+function stripBaseVariantTokens(familyLabel: string): string {
+  const cleaned = familyLabel
+    .replace(/\b\d+pt\b/gi, " ")
+    .replace(/[-_]+/g, " ")
+    .trim();
+  const tokens = cleaned.split(/\s+/).filter(Boolean);
+  while (tokens.length > 1) {
+    const last = tokens[tokens.length - 1]!.toLowerCase();
+    if (VARIANT_FAMILY_TOKENS.has(last) || STYLE_TOKENS.has(last)) {
+      tokens.pop();
+    } else {
+      break;
+    }
+  }
+  return tokens.join(" ").trim() || familyLabel;
+}
+
+/** Parent directory of a variable font or the ancestor above `/static/...` when nested. */
+function varFamilyFolderKey(relativePath: string, stripStaticSubdir: boolean): string {
+  const normPath = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+  const slashIdx = normPath.lastIndexOf("/");
+  if (slashIdx < 0) return "";
+  let dir = normPath.slice(0, slashIdx).toLowerCase();
+  if (stripStaticSubdir) {
+    dir = dir.replace(/(?:^|\/)static(?:\/.*)?$/, "");
+  }
+  return dir;
+}
+
+export function normalizeExcludedFileKey(file: {
+  name?: string;
+  relativePath?: string;
+  webkitRelativePath?: string;
+}): string {
+  return (file.relativePath || file.webkitRelativePath || file.name || "")
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .trim()
+    .toLowerCase();
+}
+
 export function normalizeImportFamilyKey(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
@@ -160,7 +233,74 @@ function extractFormat(fileName: string): FontFileFormat {
   return "ttf";
 }
 
-function stripTrailingStyleTokens(stem: string): string {
+const GENERIC_DIR_SEGMENTS = new Set([
+  "static",
+  "fonts",
+  "font",
+  "desktop",
+  "web",
+  "webfont",
+  "webfonts",
+  "otf",
+  "ttf",
+  "ttc",
+  "woff",
+  "woff2",
+  "variable",
+  "varfont",
+  "vf",
+  "italic",
+  "italics",
+  "upright",
+  "roman",
+]);
+
+function inferParentFolderLabel(relativePath: string): string {
+  const norm = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+  const parts = norm.split("/").filter(Boolean);
+  if (parts.length < 2) return "";
+  for (let i = parts.length - 2; i >= 0; i -= 1) {
+    const seg = parts[i]!.trim();
+    if (!seg) continue;
+    const lower = seg.toLowerCase();
+    if (GENERIC_DIR_SEGMENTS.has(lower) || /^\d+pt$/i.test(lower) || /^v\d+(?:\.\d+)*$/i.test(lower)) {
+      continue;
+    }
+    return seg.replace(/[-_]+/g, " ").trim();
+  }
+  return "";
+}
+
+function isPureStyleStem(stem: string): boolean {
+  let clean = stem.replace(/\[[^\]]+\]/g, " ");
+  clean = clean.replace(/[-_\s]*variablefont(?:[-_,\s]+[a-z0-9]+)*/gi, " ");
+  clean = clean.replace(/[-_\s]*\d+pt\b/gi, " ");
+  const tokens = clean
+    .replace(/[-_]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+  return tokens.every((tok) => {
+    const lower = tok.toLowerCase();
+    const withoutItalic = lower.replace(/(italic|oblique|ital)$/i, "");
+    return (
+      STYLE_TOKENS.has(lower) ||
+      VARIANT_FAMILY_TOKENS.has(lower) ||
+      (withoutItalic !== "" &&
+        withoutItalic !== lower &&
+        (STYLE_TOKENS.has(withoutItalic) || VARIANT_FAMILY_TOKENS.has(withoutItalic)))
+    );
+  });
+}
+
+function stripTrailingStyleTokens(stem: string, relativePath = ""): string {
+  // When filename consists purely of style/weight markers (e.g. `MyFont/Regular.ttf`,
+  // `MyFont/static/BoldItalic.ttf`, `MyFont/Variable.ttf`), infer family from its parent folder.
+  if (relativePath && isPureStyleStem(stem)) {
+    const parentLabel = inferParentFolderLabel(relativePath);
+    if (parentLabel) return parentLabel;
+  }
   // Remove bracketed axis declarations like [wght] or [opsz,wght].
   let clean = stem.replace(/\[[^\]]+\]/g, " ");
   // Remove VariableFont_... suffixes (e.g. Inter-VariableFont_opsz,wght).
@@ -214,9 +354,10 @@ export function classifyFontFile(file: MinimalFileLike, index: number): Classifi
     /(?:^|[-_])(?:it|ital)(?:$|[-_])/i.test(lowerStem);
   const isWebOnly = ext === "woff" || ext === "woff2";
 
-  const rawLabel = stripTrailingStyleTokens(stem);
+  const rawLabel = stripTrailingStyleTokens(stem, relativePath);
   const familyLabel = splitCamel(rawLabel) || rawLabel || stem;
   const familyKey = normalizeImportFamilyKey(familyLabel) || normalizeImportFamilyKey(stem);
+  const baseFamilyKey = normalizeImportFamilyKey(stripBaseVariantTokens(familyLabel)) || familyKey;
 
   return {
     index,
@@ -225,6 +366,8 @@ export function classifyFontFile(file: MinimalFileLike, index: number): Classifi
     relativePath,
     ext,
     familyKey,
+    baseFamilyKey,
+    conflictFamilyKey: familyKey,
     familyLabel,
     isVariable,
     isItalic,
@@ -244,6 +387,31 @@ export function analyzeImportBatch(
     woff2: 0,
     woff: 0,
   };
+
+  // Map variable families by baseFamilyKey AND by direct VF parent folder (for `/static/...` subtrees)
+  // so width/optical statics (e.g. Condensed / 24pt) always fold into their family's Variable Font.
+  const varBaseToKey = new Map<string, { key: string; label: string }>();
+  const dirVarKeys = new Map<string, { keys: Set<string>; label: string }>();
+  for (const font of existingLocalFonts) {
+    if (!font.variable) continue;
+    const key = normalizeImportFamilyKey(font.family);
+    const baseKey = normalizeImportFamilyKey(stripBaseVariantTokens(font.family)) || key;
+    if (key && baseKey && !varBaseToKey.has(baseKey)) {
+      varBaseToKey.set(baseKey, { key, label: font.family });
+    }
+  }
+  for (const item of classified) {
+    if (!item.isVariable) continue;
+    if (item.baseFamilyKey && !varBaseToKey.has(item.baseFamilyKey)) {
+      varBaseToKey.set(item.baseFamilyKey, { key: item.familyKey, label: item.familyLabel });
+    }
+    const dir = varFamilyFolderKey(item.relativePath, false);
+    if (dir) {
+      const slot = dirVarKeys.get(dir) ?? { keys: new Set<string>(), label: item.familyLabel };
+      slot.keys.add(item.baseFamilyKey || item.familyKey);
+      dirVarKeys.set(dir, slot);
+    }
+  }
 
   let totalBytes = 0;
   let variableCount = 0;
@@ -266,14 +434,36 @@ export function analyzeImportBatch(
     }
     if (item.isItalic) italicCount += 1;
 
-    const slot = byFamily.get(item.familyKey) ?? {
-      label: item.familyLabel,
+    let conflictKey = item.familyKey;
+    let conflictLabel = item.familyLabel;
+    if (!item.isVariable) {
+      const byBase = varBaseToKey.get(item.baseFamilyKey);
+      if (byBase) {
+        conflictKey = byBase.key;
+        conflictLabel = byBase.label;
+      } else if (/(?:^|\/)static(?:\/|$)/i.test(item.relativePath)) {
+        const parentDir = varFamilyFolderKey(item.relativePath, true);
+        const dirSlot = parentDir ? dirVarKeys.get(parentDir) : undefined;
+        if (dirSlot && dirSlot.keys.size === 1) {
+          const singleBase = Array.from(dirSlot.keys)[0]!;
+          const byDirBase = varBaseToKey.get(singleBase);
+          if (byDirBase) {
+            conflictKey = byDirBase.key;
+            conflictLabel = byDirBase.label;
+          }
+        }
+      }
+    }
+    item.conflictFamilyKey = conflictKey;
+
+    const slot = byFamily.get(conflictKey) ?? {
+      label: conflictLabel,
       varCount: 0,
       staticCount: 0,
     };
     if (item.isVariable) slot.varCount += 1;
     else slot.staticCount += 1;
-    byFamily.set(item.familyKey, slot);
+    byFamily.set(conflictKey, slot);
   }
 
   // Group existing local fonts by normalized family key.
@@ -343,7 +533,10 @@ export function analyzeImportBatch(
 }
 
 /** Smart defaults: always prefer Variable when Variable+Static overlap exists; skip WOFF/WOFF2 if desktop TTF/OTF exists. */
-export function defaultImportSelection(analysis: ImportBatchAnalysis): ImportOptionsSelection {
+export function defaultImportSelection(
+  analysis: ImportBatchAnalysis,
+  mode?: ImportSourceMode,
+): ImportOptionsSelection {
   const hasConflicts = analysis.varStaticConflicts.length > 0;
   const anyBatchHasVariable = analysis.varStaticConflicts.some((c) => c.batchVariableCount > 0);
   // Default to "variable" even on clean batches so saving rules / watching folders trims redundant
@@ -366,7 +559,7 @@ export function defaultImportSelection(analysis: ImportBatchAnalysis): ImportOpt
       woff2: !analysis.hasDesktop,
       woff: !analysis.hasDesktop,
     },
-    autoActivate: true,
+    autoActivate: mode === "watch" ? false : true,
   };
 }
 
@@ -396,6 +589,13 @@ export function filterImportFiles<T extends MinimalFileLike>(
     analysis.varStaticConflicts.map((c) => [c.familyKey, c]),
   );
 
+  const excludedFamilies = new Set(
+    (selection.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean),
+  );
+  const excludedFiles = new Set(
+    (selection.excludeFiles ?? []).map((s) => s.replace(/\\/g, "/").replace(/^\/+/, "").trim().toLowerCase()).filter(Boolean),
+  );
+
   const selected: T[] = [];
   for (const item of analysis.files) {
     // 1. Format checkbox filter.
@@ -407,11 +607,21 @@ export function filterImportFiles<T extends MinimalFileLike>(
     if (item.isItalic && !selection.includeItalic) continue;
 
     // 3. Variable vs. Static conflict rule for overlapping families.
-    const conflict = conflictMap.get(item.familyKey);
+    const conflict = conflictMap.get(item.conflictFamilyKey || item.familyKey);
     if (conflict) {
       if (selection.varStaticMode === "variable" && !item.isVariable) continue;
       if (selection.varStaticMode === "static" && item.isVariable) continue;
     }
+
+    // 4. Per-family and per-file explicit toggle exclusions.
+    if (
+      excludedFamilies.has(item.familyKey) ||
+      (item.conflictFamilyKey && excludedFamilies.has(item.conflictFamilyKey))
+    ) {
+      continue;
+    }
+    const fileKey = normalizeExcludedFileKey(item);
+    if (fileKey && excludedFiles.has(fileKey)) continue;
 
     const original = files[item.index];
     if (original) selected.push(original);
@@ -423,7 +633,8 @@ export function filterImportFiles<T extends MinimalFileLike>(
     const selectedFamilies = new Set(
       selected.map((f, i) => {
         const idx = files.indexOf(f);
-        return analysis.files[idx >= 0 ? idx : i]?.familyKey ?? "";
+        const item = analysis.files[idx >= 0 ? idx : i];
+        return item?.conflictFamilyKey || item?.familyKey || "";
       }),
     );
     for (const c of analysis.varStaticConflicts) {
@@ -444,6 +655,16 @@ export function filterImportFiles<T extends MinimalFileLike>(
 }
 
 export function toSavedImportRule(selection: ImportOptionsSelection): SavedImportRule {
+  const excludeFamilies = Array.from(
+    new Set((selection.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean)),
+  );
+  const excludeFiles = Array.from(
+    new Set(
+      (selection.excludeFiles ?? [])
+        .map((s) => s.replace(/\\/g, "/").replace(/^\/+/, "").trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  );
   return {
     varStaticMode: selection.varStaticMode,
     includeVariable: selection.includeVariable,
@@ -451,6 +672,8 @@ export function toSavedImportRule(selection: ImportOptionsSelection): SavedImpor
     includeItalic: selection.includeItalic,
     formats: { ...selection.formats },
     autoActivate: selection.autoActivate,
+    ...(excludeFamilies.length ? { excludeFamilies } : {}),
+    ...(excludeFiles.length ? { excludeFiles } : {}),
   };
 }
 
@@ -486,7 +709,16 @@ export function loadSavedImportRule(): SavedImportRule | null {
 export function saveImportRule(rule: SavedImportRule): void {
   try {
     if (typeof window === "undefined") return;
-    window.localStorage.setItem(SAVED_RULE_KEY, JSON.stringify(rule));
+    // Strip folder-specific font/file exclusions so global defaults never inherit another folder's checklist.
+    const globalRule: SavedImportRule = {
+      varStaticMode: rule.varStaticMode,
+      includeVariable: rule.includeVariable,
+      includeStatic: rule.includeStatic,
+      includeItalic: rule.includeItalic,
+      formats: { ...rule.formats },
+      autoActivate: rule.autoActivate,
+    };
+    window.localStorage.setItem(SAVED_RULE_KEY, JSON.stringify(globalRule));
   } catch {
     /* ignore storage quota */
   }
@@ -570,8 +802,10 @@ export function activeImportPreset(
 export function selectionFromSavedRule(
   analysis: ImportBatchAnalysis,
   saved: SavedImportRule | null,
+  mode?: ImportSourceMode,
+  fromGlobalDefault = false,
 ): ImportOptionsSelection {
-  const smart = defaultImportSelection(analysis);
+  const smart = defaultImportSelection(analysis, mode);
   if (!saved) return smart;
   const anyBatchHasVariable = analysis.varStaticConflicts.some((c) => c.batchVariableCount > 0);
   const varStaticMode: VarStaticMode =
@@ -603,6 +837,16 @@ export function selectionFromSavedRule(
     analysis.italicCount === analysis.totalFiles && analysis.totalFiles > 0
       ? true
       : saved.includeItalic;
+  const excludeFamilies = Array.from(
+    new Set((saved.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean)),
+  );
+  const excludeFiles = Array.from(
+    new Set(
+      (saved.excludeFiles ?? [])
+        .map((s) => s.replace(/\\/g, "/").replace(/^\/+/, "").trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  );
   return {
     ...smart,
     varStaticMode,
@@ -611,7 +855,9 @@ export function selectionFromSavedRule(
     includeItalic,
     formats,
     autoActivate: saved.autoActivate,
-    saveAsDefault: true,
+    ...(excludeFamilies.length ? { excludeFamilies } : {}),
+    ...(excludeFiles.length ? { excludeFiles } : {}),
+    saveAsDefault: fromGlobalDefault,
   };
 }
 
@@ -651,10 +897,11 @@ export function dedupeWatchedBatch(files: MinimalFileLike[]): {
 
   files.forEach((file, idx) => {
     const base = (file.name || "").trim().toLowerCase();
+    const rel = (file.webkitRelativePath || "").replace(/\\/g, "/").trim().toLowerCase();
     const size = typeof file.size === "number" ? file.size : 0;
-    // Key by filename + size when size is known; fall back to basename when sizes match across folders
-    // only if size > 0, else distinguish by basename+relativePath only on exact same filename+size.
-    const key = size > 0 ? `${base}::${size}` : base;
+    // Key by filename + non-zero size across subfolders; when size is 0/unknown, never
+    // collapse distinct subfolders (e.g. FontA/Regular.ttf vs FontB/Regular.ttf).
+    const key = size > 0 ? `${base}::${size}` : rel ? `rel:${rel}` : `idx:${idx}`;
     if (seen.has(key)) {
       duplicateIndices.add(idx);
     } else {
@@ -676,22 +923,17 @@ export function filterOriginPathsByRule(
   rootPath: string,
   rule: SavedImportRule,
   existingLocalFonts: MinimalLocalFont[] = [],
+  originSizes?: number[],
 ): string[] {
   if (!originPaths.length) return [];
-  const likes = originPathsToFileLikes(originPaths, rootPath);
+  const likes = originPathsToFileLikes(originPaths, rootPath, originSizes);
   const analysis = analyzeImportBatch(likes, existingLocalFonts);
-  const selection = selectionFromSavedRule(analysis, rule);
+  const selection = selectionFromSavedRule(analysis, rule, "watch");
   const filtered = filterImportFiles(likes, analysis, selection);
-  const excluded = new Set((rule.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean));
   const keptIndices = new Set(
     filtered.files
       .map((item) => likes.indexOf(item))
-      .filter((i) => {
-        if (i < 0) return false;
-        if (!excluded.size) return true;
-        const classified = analysis.files[i];
-        return !classified || !excluded.has(classified.familyKey);
-      }),
+      .filter((i) => i >= 0),
   );
   return originPaths.filter((_, i) => keptIndices.has(i));
 }

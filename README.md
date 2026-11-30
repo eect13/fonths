@@ -1,27 +1,30 @@
-# Fonths 2.10.0
+# Fonths 2.11.0
 
 A high-performance, zero-background-RAM Windows desktop font manager built with **Tauri v2 (Rust 1.100.0, edition 2024)**, **100% pure-Rust Google Fontations (`read-fonts` + `skrifa`) + `harfrust` + `tiny-skia`**, **`rayon`**, a **zero-copy `font://` custom URI protocol**, and **React 19 + Vite 8 Rolldown**. Scan, inspect, preview with 100% OpenType fidelity, organize, and activate Google Fonts and local typefaces in **Adobe Photoshop / Illustrator / InDesign, Microsoft Word, Affinity, CorelDRAW, and Figma**—**without permanently installing them into `C:\Windows\Fonts`**.
 
-By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Windows Native Per-User `HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`** + **zero-copy NTFS hardlinks** under `%LOCALAPPDATA%\Fonths\gdi-maps` (`C:\Windows\Fonts` completely untouched) and **exits cleanly on close (`0 MB RAM`, `0` background processes)** while active fonts stay live across apps and reboots. Reopening adopts the live HKCU session in **< 20 ms**, while explicit **Deactivate All** or uninstaller teardown (`--deactivate-all-and-exit`) cleanly removes every temporary session key and unloads every staged font.
+By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Windows Native Per-User `HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`** + **isolated copy staging** (`copy_with_lock_retry`) under `%LOCALAPPDATA%\Fonths\gdi-maps` (keeping `C:\Windows\Fonts` untouched and preventing Windows GDI / FontCache from auto-locking original watched or Documents font files) and **exits cleanly on close (`0 MB RAM`, `0` background processes)** while active fonts stay live across apps and reboots. Reopening adopts the live HKCU session in **< 20 ms**, while explicit **Deactivate All** or uninstaller teardown (`--deactivate-all-and-exit`) cleanly removes every temporary session key and unloads every staged font.
 
 ---
 
-## Core Architecture (v2.10.0)
+## Core Architecture (v2.11.0)
 
-- **Inspector Weights & Axes for All Static Fonts (`font-inspector.tsx`):** Every typeface now clearly displays its Weight & Axes section—multi-cut local/watched/system static families show clickable sibling weight/italic cut chips (`400`, `400i`, `700`, etc.) to jump between cuts, while single-cut static fonts display an honest `Weight & axes` card (`Static · no variable axes`) instead of disappearing.
-- **Smart Import Prefer-Variable Default & Live Google CDN Sync (`import-options.ts`, `google-catalog.json`, `gfsource.rs`):** Always defaults Smart Import to prefer Variable Fonts over duplicate static cuts (`varStaticMode = "variable"`) even when no initial overlap exists so future Variable additions trim static bloat automatically; detects camelCase `*VF` filenames and arbitrary 4-char axis brackets (`[MORF]`, `[FILL,GRAD,opsz,wght]`); refreshes the bundled `1,961`-family Google Fonts CDN snapshot; and updates the Rust HTTP `User-Agent` to dynamically reflect `CARGO_PKG_VERSION`.
-- **Watched Folders Multi-Cut Activation & Partial-to-Full Resume (`store.ts`, `os-activate.ts`, `watch-folder.ts`, `library-grid.tsx`, `folder-tree.tsx`, `import-options-dialog.tsx`):** Fixes `pickExclusiveActivate` and `commitReadyFamilies` so **Activate all** activates ALL distinct static weight/style cuts in a local/watched family together; stops cancelled/incomplete imports from poisoning un-imported files as skipped; adds a **Watched Folder top bar** (`Activate all` / `Activate remaining`, **`Sync / Finish import`**, `Import rules…`), **`Sync / Finish import`** in the folder `...` menu, and an option in Import Rules to restore previously skipped colliding families.
-- **Unified Sticky Font Inspector (`font-inspector.tsx`, `axis-sliders.tsx`):** Merges the dual specimen boxes into **one pinned sticky preview** with instant **`Sample | OpenType | Custom`** mode pills (`Reset`, `Copy CSS`, `Glyphs` quick links), cutting Skia preview IPC work in half; organizes controls into 5 logical zones; deduplicates `Italic` switches when `ital`/`slnt` axes exist; switches Watched Folders in Inspector to read-only membership links; and replaces destructive deletion on watched-folder fonts with honest **`Hide / Ignore`** (`ignoreWatchedFont`).
+- **Inspector Static `Weights` Tab (`font-inspector.tsx`):** Static font families display a **`Sample | Weights | OpenType | Custom`** switcher showing live specimens for every sibling weight/italic cut (`400`, `400 Italic`, `700`, etc.) so you can inspect and jump across cuts in one view.
+- **Watched Folder Smart Import Checklists, Full Conflict List & Nested Support (`import-options-dialog.tsx`, `import-options.ts`, `import-collision.ts`, `watch-folder.ts`, `folder-helpers.ts`, `store.ts`):** Adds a searchable **`Fonts to import`** checklist (family + expandable per-file checkboxes), removes the 8-row cap on `Variable & Static files detected`, extends static-vs-VF trimming to width/optical Variable Fonts (`[wdth,wght]`, `[opsz,wght]`), infers `Family/static/*.ttf` parent names, limits collision prompts to real on-disk/system fonts (never un-downloaded catalog entries), keeps `autoActivate` off by default in watch rules, isolates per-folder exclusions from global defaults, preserves multi-face TTC / nested folder memberships via `(originPath, faceIndex)` indexing, and keeps background watch scans out of active library view (`focusCollection: false`).
+- **Duplicates Tab: `System > Google Fonts > Local` + Exact Byte Copies (`duplicate-pure.ts`, `duplicate-engine.ts`, `duplicate-finder.tsx`):** Compares Local ↔ Local files strictly by exact byte identity (SHA-256 / `0`-byte diff, preventing false positives on Bold vs. Bold Wide or altered kerning builds) while detecting cross-source overlaps across **System Fonts**, **Google Fonts**, and **Local Files** using strict keep priority (`System > Google Fonts > Local`), quick scope filters (`All | Exact local files | System & Google`), and difference pills.
+- **Isolated Copy Staging, Honest Progress & Clean NSIS Teardown (`activate/mod.rs`, `hooks.nsh`, `os-activate.ts`, `download-bar.tsx`, `desktop-settings.tsx`):** Replaces `fs::hard_link` with isolated copy staging (`copy_with_lock_retry`) so GDI / FontCache never auto-locks original source files; labels local/watched/restore activation runs honestly (`register` mode, never `"Downloading"`); and fixes NSIS PowerShell `Get-Process` quoting in `hooks.nsh` for clean preinstall/preuninstall teardown.
+- **Live Desktop Dev Launcher (`scripts/preview-desktop.mjs`):** Adds `npm run preview:desktop` to run the live Vite HMR frontend inside the desktop Tauri shell for rapid UI debugging.
+- **Inspector Weights & Axes for All Static Fonts (`font-inspector.tsx`):** Every typeface clearly displays its Weight & Axes section—multi-cut local/watched/system static families show clickable sibling weight/italic cut chips (`400`, `400i`, `700`, etc.) alongside the **`Weights`** preview tab, while single-cut static fonts display an honest `Weight & axes` card (`Static · no variable axes`).
+- **Smart Import Prefer-Variable Default & Live Google CDN Sync (`import-options.ts`, `google-catalog.json`, `gfsource.rs`):** Defaults Smart Import to prefer Variable Fonts over duplicate static cuts (`varStaticMode = "variable"`) even when no initial overlap exists so future Variable additions trim static bloat automatically; detects camelCase `*VF` filenames and arbitrary 4-char axis brackets (`[MORF]`, `[FILL,GRAD,opsz,wght]`); ships the `1,961`-family Google Fonts catalog snapshot; and updates the Rust HTTP `User-Agent` to dynamically reflect `CARGO_PKG_VERSION`.
+- **Watched Folders Multi-Cut Activation & Partial-to-Full Resume (`store.ts`, `os-activate.ts`, `watch-folder.ts`, `library-grid.tsx`, `folder-tree.tsx`, `import-options-dialog.tsx`):** Fixes `pickExclusiveActivate` and `commitReadyFamilies` so **Activate all** activates all distinct static weight/style cuts in a local/watched family together; stops cancelled/incomplete imports from poisoning un-imported files as skipped; adds a **Watched Folder top bar** (`Activate all` / `Activate remaining`, **`Sync / Finish import`**, `Import rules…`), **`Sync / Finish import`** in the folder `...` menu, and an option in Import Rules to restore previously skipped colliding families.
+- **Unified Sticky Font Inspector (`font-inspector.tsx`, `axis-sliders.tsx`):** Merges specimen previewing into **one pinned sticky preview** with **`Sample | (Weights) | OpenType | Custom`** mode pills (`Reset`, `Copy CSS`, `Glyphs` quick links), cutting Skia preview IPC work in half; organizes controls into 5 logical zones; deduplicates `Italic` switches when `ital`/`slnt` axes exist; switches Watched Folders in Inspector to read-only membership links; and replaces destructive deletion on watched-folder fonts with honest **`Hide / Ignore`** (`ignoreWatchedFont`).
 - **Uniform Sliders & Accurate Per-Font Card Axes (`slider.tsx`, `styles.css`, `axes.ts`, `font-card.tsx`):** Unifies every range slider across the Preview Toolbar, Library cards, Inspector, and Playground with a filled active track, surface-matched thumb ring, and frosted-backdrop hover pill; removes fabricated `100–900` `wght` sliders and spurious coordinate injection on non-weight variable fonts like `Agu Display` (`MORF`).
 - **Persistence, Hydration & Cleanup Integrity (`persist-local.ts`, `hydrate.ts`, `live-axes.ts`, `store.ts`):** Preserves `otFeatures`, `glyphCount`, `kerningKey`, `version`, `varStorage`, and `addedAt` across restarts; flushes queued IndexedDB saves on `pagehide`/`visibilitychange`; restores cold-boot watched-folder activations cleanly; removes shutdown listeners on unmount; recomputes `Auto-hide duplicates` after IndexedDB and System fonts hydrate; and prunes orphaned `previewAxes`, `featurePrefs`, `customTags`, and `recentIds` on delete, hide, clear, or reset.
-- **Smart Import Presets, Clean Variable Font Naming & Watched Folder Rules Editor (`import-options.ts`, `import-options-dialog.tsx`, `watch-folder.ts`, `axes.ts`, `font-card.tsx`):** Replaces duplicate presets with 3 genuinely distinct highlighted pills (**Smart (Recommended)**, **Static Desktop**, **All Files**); shows clean bare family names + a subtle `VF` badge for Variable Fonts while preserving full cut names for Static files; adds `Import rules…` in Watched Folder `...` menus to re-edit filter rules anytime without touching files on disk; and fixes camelCase `InterVariable` detection, multi-word `excludeFamilies` watch filtering, Local/System upload collision checks, uploaded VF weight stops, saved-rule 0-file deadlocks, and separate Variable Italic previews.
+- **Smart Import Presets, Clean Variable Font Naming & Watched Folder Rules Editor (`import-options.ts`, `import-options-dialog.tsx`, `watch-folder.ts`, `axes.ts`, `font-card.tsx`):** Provides 3 distinct preset pills (**Smart (Recommended)**, **Static Desktop**, **All Files**); shows clean bare family names + a subtle `VF` badge for Variable Fonts while preserving full cut names for Static files; adds `Import rules…` in Watched Folder `...` menus to re-edit filter rules anytime without touching files on disk; and fixes camelCase `InterVariable` detection, multi-word `excludeFamilies` watch filtering, uploaded VF weight stops, and separate Variable Italic previews.
 - **Normal-Weight Library Previews (`downloads.rs`, `meta_index.rs`, `axes.ts`, `loader.ts`):** Ranked Regular (`400`) static face selection (`static_regular_rank`) prevents alphabetical `100` Thin picks; Thin-origin Variable Fonts default library specimen previews to `400` (`defaultWeightForFont`); and Variable Fonts always register an explicit weight-range `font://` `FontFace` even when active in Windows.
-- **Duplicates Tab Overhaul (`duplicate-finder.tsx`, `duplicate-engine.ts`, `store.ts`, `watch-folder.ts`):** Fixes double-scan flicker and multi-weight local Bold/Italic false hiding, guarantees non-destructive **Hide / Ignore** (`ignoredWatchedPaths`) for watched-folder files vs. **Delete** for copied uploads, adds true conflict-swapping **Activate** (`swapActivateFont`), shows folder paths + `Keep` badges + live mini specimens, and provides 1-click **Clean redundant copies** with full breakdown.
-- **Streamlined UI Polish (`folder-tree.tsx`, `preview-toolbar.tsx`, `library-grid.tsx`, `desktop-settings.tsx`, `font-card.tsx`):** Removes redundant inline Watched Folder power buttons (all bulk actions stay in `...`), deduplicates `PreviewToolbar` `More (...)` & `Local Files` header actions, keeps live Win32 stats in Settings `Diagnostics & Health` only, and replaces native browser `window.confirm` with an in-app Radix dialog.
 - **Universal Modular Font Cache Hygiene & Live Diagnostics (`src-tauri/src/font_cache.rs`, `activate/winfont.rs`, `desktop-settings.tsx`):** Software-agnostic 3-tier (**Minimal / Standard / Deep Safe**) cache scanner and cleaner covering Fonths orphaned `gdi-maps` + stale `HKCU` entries, **Adobe CoolType** (`AdobeFnt*.lst`, `CT Font Cache`, `FontFeaturePinUI`, safe CoreSync indexes — clearing stale `*(Font)` artifacts), **Figma**, **Affinity Suite**, **CorelDRAW**, and **Office / LibreOffice** with native Win32 Toolhelp32 running-app guards, dry-run MB/file preview, optional Windows `FontCache` flush, and a real-time **Diagnostics & Health** panel in Settings.
 - **Unified Activation Mode, Enforced Zero-RAM HKCU Sync & Tray Honesty (`src-tauri/src/lib.rs`, `src/lib/desktop/prefs.ts`):** Single 3-way **Activation Mode & Window Close** selector (`Zero-RAM Instant`, `Headless Tray Daemon`, `Temporary Session Only`) with HKCU sync automatically enforced in Zero-RAM mode and explicit tray actions (`Close UI (keep fonts active)` vs. `Quit & unload all fonts`).
 - **Windows File-Lock & Fontations Eviction Hardening (`src-tauri/src/font_protocol.rs`, `renderer.rs`):** Unified shared-read opens (`open_shared_read` with `FILE_SHARE_DELETE`), synchronous Fontations worker `memmap2`/font cache eviction on delete/uninstall/purge alongside `font://` eviction, and `Cache-Control: no-cache` on custom protocol responses.
-- **Zero-RAM Instant Activation & Diff-Only HKCU Sync (`src-tauri/src/session_stage.rs`, `activate/session.rs`, `winfont.rs`, `lib.rs`):** Default `instant-zero-ram` mode keeps active fonts live via `HKCU\...\Fonts` + NTFS hardlinks without keeping any process or tray daemon running (`0 MB RAM`). Reopening verifies `.persistent-active`, `gdi-maps`, and matching HKCU entries (`adopt_persistent_hkcu_session`) to adopt in `< 20 ms` without wiping 2,000+ keys (`diff_reconcile_entries` only deletes stale keys and upserts missing/changed keys).
+- **Zero-RAM Instant Activation & Diff-Only HKCU Sync (`src-tauri/src/session_stage.rs`, `activate/session.rs`, `winfont.rs`, `lib.rs`):** Default `instant-zero-ram` mode keeps active fonts live via `HKCU\...\Fonts` + isolated copy staging without keeping any process or tray daemon running (`0 MB RAM`). Reopening verifies `.persistent-active`, `gdi-maps`, and matching HKCU entries (`adopt_persistent_hkcu_session`) to adopt in `< 20 ms` without wiping 2,000+ keys (`diff_reconcile_entries` only deletes stale keys and upserts missing/changed keys).
 - **Always-Latest Official Google Fonts (`ETag`/`304`) + Ask-Before-Sync (`src-tauri/src/google_cdn.rs` & `gfsource.rs`):** Checks `https://fonts.google.com/metadata/fonts` on launch via HTTP `If-None-Match` / `If-Modified-Since`, diffs local folders in parallel, and prompts with **`Sync now`**—never downloading behind the user's back.
 
 ---
@@ -31,14 +34,17 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 ### Library & Google Fonts
 ![Fonths Library](docs/screenshots/library.png)
 
-### Unified Sticky Inspector (`Sample | OpenType | Custom`)
+### Unified Sticky Inspector (`Sample | Weights | OpenType | Custom`)
 ![Fonths Inspector](docs/screenshots/inspector.png)
 
 ### Live Typography Playground
 ![Fonths Playground](docs/screenshots/playground.png)
 
-### Smart Local Font Import (Variable vs. Static & Format Filtering)
+### Smart Local Font Import (Variable vs. Static & Selective Checklists)
 ![Fonths Smart Import](docs/screenshots/smart-import.png)
+
+### Duplicates (`System > Google Fonts > Local` & Exact Byte Copies)
+![Fonths Duplicates](docs/screenshots/duplicates.png)
 
 ### Settings & Fontations + HarfRust Engine
 ![Fonths Settings](docs/screenshots/settings.png)
@@ -47,22 +53,22 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 
 ## Highlights
 
-- **Zero-RAM Persistence & < 20 ms Reopen:** Choose **Zero-RAM Instant** (default — `0 MB` background RAM, native per-user `HKCU` + NTFS hardlinks), **Headless Tray Daemon** (`~6 MB` pure-Rust tray process), or **Temporary Session Only** (unload on close).
-- **Pure-Rust Fontations + HarfRust + `font://` Protocol (59% Smaller Binary):** Zero C++ bindings, full OpenType GSUB/GPOS shaping, live variable axes, synthetic oblique, letter spacing, and line height.
-- **Atomic Bulk Google Fonts Activation & 1-Click Library Optimization:** Ships `1,961` Google Fonts (`567` variable) out of the box, prioritizes `selected → favorites → visible → first-page → recent`, uses NTFS hardlinks + Variable TTFs, and offers **Settings → Optimize Library** (plus **Prefer static fonts** for compatibility).
-- **In-Place Watched Folders & Smart Duplicate Protection:** Keeps `Documents\Fonths\Providers\Google` and external **Watched Folders** strictly separated with signature-tracked skipping, Rust `rayon` SHA-256 deduplication (`hash_font_paths`), and Variable/Static smart import prompts.
-- **SuperSearch, Unified Inspector, Playground & Glyphs:** Supports `xh:`, `contrast:`, `weight:`, `width:`, `opsz:`, `axis:`, `ot:`, `category:`, `license:`, live background metadata pre-indexing, sticky single-preview Inspector with adaptive per-font controls, hang-free Playground with Fontations canvas toggle, and unactivated + row-virtualized Glyphs browsing.
+- **Zero-RAM Persistence & < 20 ms Reopen:** Choose **Zero-RAM Instant** (default — `0 MB` background RAM, native per-user `HKCU` + isolated copy staging), **Headless Tray Daemon** (`~6 MB` pure-Rust tray process), or **Temporary Session Only** (unload on close).
+- **Pure-Rust Fontations + HarfRust + `font://` Protocol:** Zero C++ bindings, full OpenType GSUB/GPOS shaping, live variable axes, synthetic oblique, letter spacing, and line height.
+- **Atomic Bulk Google Fonts Activation & 1-Click Library Optimization:** Ships `1,961` Google Fonts (`567` variable) out of the box, prioritizes `selected → favorites → visible → first-page → recent`, uses isolated copy staging + Variable TTFs, and offers **Settings → Optimize Library** (plus **Prefer static fonts** for compatibility).
+- **In-Place Watched Folders & Smart Duplicate Protection:** Keeps `Documents\Fonths\Providers\Google` and external **Watched Folders** strictly separated with signature-tracked skipping, Rust `rayon` SHA-256 exact-byte deduplication (`hash_font_paths`), `System > Google Fonts > Local` overlap priority, and Variable/Static smart import checklists.
+- **SuperSearch, Unified Inspector, Playground & Glyphs:** Supports `xh:`, `contrast:`, `weight:`, `width:`, `opsz:`, `axis:`, `ot:`, `category:`, `license:`, live background metadata pre-indexing, sticky single-preview Inspector with static `Weights` tab & adaptive per-font controls, hang-free Playground with Fontations canvas toggle, and unactivated + row-virtualized Glyphs browsing.
 
 ---
 
 ## Font Engine Comparison: FontBase vs. MainType vs. NexusFont vs. Fonths
 
-| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.10.0** |
+| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.11.0** |
 | --- | --- | --- | --- | --- |
 | **Runtime & UI** | Electron (Chromium + Node.js) | Native C++ / Win32 + `FmsService` | Native Delphi / Win32 | **Tauri v2 (Rust 1.100, 2024) + Pure-Rust Fontations/HarfRust + React 19 + Vite 8** |
 | **Watched / Local Folders** | Copies or links into `~/FontBase`; `Providers/Google` | SQLite vault + synced disk folders | In-place folder references | **Strictly in-place Watched Folders + ETag/304 Ask-Before-Sync `Providers\Google` + 1-click VF Optimize** |
 | **Idle Background RAM** | ~150–300+ MB (Electron stays open) | Background Windows service | Tray Win32 app | **0 MB RAM default (Zero-RAM Instant via native HKCU + <20 ms adopt; optional ~6 MB tray daemon)** |
-| **Bulk Activation & Staging** | Direct `AddFontResourceExW` batch | Service-managed transactional batch | Batched `AddFontResourceExW` + `WM_FONTCHANGE` | **Zero-copy NTFS hardlink staging + `rayon` parallel scan + diff-only HKCU sync + Wave 0 batching** |
+| **Bulk Activation & Staging** | Direct `AddFontResourceExW` batch | Service-managed transactional batch | Batched `AddFontResourceExW` + `WM_FONTCHANGE` | **Isolated copy staging (zero source locks) + `rayon` parallel scan + diff-only HKCU sync + Wave 0 batching** |
 | **Metadata & Rendering** | FreeType / JS parser | Native SFNT + SQLite cache | GDI / FreeType | **Zero-copy `read-fonts` + `skrifa` + `harfrust` + `tiny-skia` + `font://` + `meta-index-v1.json`** |
 
 ---
@@ -76,6 +82,7 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 ### Commands
 ```powershell
 npm install
+npm run preview:desktop
 npm run typecheck
 npm run lint
 npm test
@@ -90,8 +97,8 @@ npm run test:desktop
 npx tauri build
 ```
 Installers are written to:
-- `src-tauri/target/release/bundle/nsis/Fonths_2.10.0_x64-setup.exe`
-- `src-tauri/target/release/bundle/msi/Fonths_2.10.0_x64_en-US.msi`
+- `src-tauri/target/release/bundle/nsis/Fonths_2.11.0_x64-setup.exe`
+- `src-tauri/target/release/bundle/msi/Fonths_2.11.0_x64_en-US.msi`
 
 See [docs/ARCHITECTURE-2.0.0.md](docs/ARCHITECTURE-2.0.0.md) for historical architecture notes.
 

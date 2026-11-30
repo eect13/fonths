@@ -18,9 +18,9 @@ import {
   defaultImportSelection,
   filterImportFiles,
   filterOriginPathsByRule,
+  normalizeImportFamilyKey,
   originPathsToFileLikes,
   requestImportOptions,
-  shouldPromptImportOptions,
   toSavedImportRule,
   type SavedImportRule,
 } from "./import-options";
@@ -121,7 +121,7 @@ export async function addWatchedFolder(): Promise<void> {
       originPaths.push(initialPaths[i]!);
       originSizes.push(initialSizes[i] ?? 0);
     }
-    let autoActivate = existing?.autoActivate ?? true;
+    let autoActivate = existing?.autoActivate ?? false;
     let importFilter: SavedImportRule | undefined = existing?.importFilter;
     let skippedByRule = 0;
 
@@ -136,32 +136,33 @@ export async function addWatchedFolder(): Promise<void> {
       }
 
       const likes = originPathsToFileLikes(originPaths, picked.path, originSizes);
-      const analysis = analyzeImportBatch(likes, store.localFonts);
-      if (shouldPromptImportOptions(analysis)) {
-        toast.dismiss("watch-folder-op");
-        const selection = await requestImportOptions(analysis, {
-          mode: "watch",
-          folderLabel: picked.name,
-        });
-        if (!selection) return;
-        const filtered = filterImportFiles(likes, analysis, selection);
-        const keptIdx = filtered.files.map((item) => likes.indexOf(item)).filter((i) => i >= 0);
-        const keptSet = new Set(keptIdx);
-        originPaths = originPaths.filter((_, i) => keptSet.has(i));
-        originSizes = originSizes.filter((_, i) => keptSet.has(i));
-        skippedByRule += filtered.skippedCount;
-        autoActivate = selection.autoActivate;
-        importFilter = toSavedImportRule(selection);
-      }
+      const otherLocals = store.localFonts.filter((f) => !f.originPath || !underWatch(f.originPath, picked.path));
+      const analysis = analyzeImportBatch(likes, otherLocals);
+      toast.dismiss("watch-folder-op");
+      const selection = await requestImportOptions(analysis, {
+        mode: "watch",
+        folderLabel: picked.name,
+        ...(existing?.importFilter ? { initialRule: existing.importFilter } : {}),
+      });
+      if (!selection) return;
+      const filtered = filterImportFiles(likes, analysis, selection);
+      const keptIdx = filtered.files.map((item) => likes.indexOf(item)).filter((i) => i >= 0);
+      const keptSet = new Set(keptIdx);
+      originPaths = originPaths.filter((_, i) => keptSet.has(i));
+      originSizes = originSizes.filter((_, i) => keptSet.has(i));
+      skippedByRule += filtered.skippedCount;
+      autoActivate = selection.autoActivate;
+      importFilter = toSavedImportRule(selection);
       if (originPaths.length) {
         const remainingLikes = originPathsToFileLikes(originPaths, picked.path, originSizes);
         const latest = useFontStore.getState();
+        const latestOtherLocals = latest.localFonts.filter((f) => !f.originPath || !underWatch(f.originPath, picked.path));
         const { collisions, collidingFileIndices } = findImportGoogleCollisions(
           remainingLikes,
           latest.googleFonts,
           latest.activatedSet,
           latest.diskFamilySet,
-          latest.localFonts,
+          latestOtherLocals,
           latest.systemFonts,
         );
         if (collisions.length > 0) {
@@ -172,8 +173,8 @@ export async function addWatchedFolder(): Promise<void> {
             originPaths = originPaths.filter((_, idx) => !collidingFileIndices.has(idx));
             originSizes = originSizes.filter((_, idx) => !collidingFileIndices.has(idx));
             skippedByRule += collidingFileIndices.size;
-            const excludedKeys = collisions.map((c) => c.familyKey);
-            const baseRule = importFilter ?? toSavedImportRule(defaultImportSelection(analysis));
+            const excludedKeys = collisions.map((c) => normalizeImportFamilyKey(c.familyKey)).filter(Boolean);
+            const baseRule = importFilter ?? toSavedImportRule(defaultImportSelection(analysis, "watch"));
             importFilter = {
               ...baseRule,
               excludeFamilies: Array.from(new Set([...(baseRule.excludeFamilies ?? []), ...excludedKeys])),
@@ -187,9 +188,14 @@ export async function addWatchedFolder(): Promise<void> {
               return;
             }
           } else if (choice === "prefer-local") {
-            const activeCollidingIds = collisions
-              .filter((c) => c.isGoogleActive)
-              .map((c) => c.googleFont.id);
+            const collidingKeys = new Set(collisions.map((c) => c.familyKey.trim().toLowerCase()));
+            const activeCollidingIds = [...latest.googleFonts, ...latestOtherLocals]
+              .filter(
+                (f) =>
+                  collidingKeys.has(f.family.trim().toLowerCase()) &&
+                  (latest.activatedSet.has(f.id) || latest.pendingSet.has(f.id)),
+              )
+              .map((f) => f.id);
             if (activeCollidingIds.length > 0) {
               useFontStore.getState().setActivatedMany(activeCollidingIds, false);
             }
@@ -203,6 +209,7 @@ export async function addWatchedFolder(): Promise<void> {
     if (importFilter) {
       store.setCollectionImportFilter(id, importFilter);
     }
+    let importCancelled = false;
     store.setScope(`collection:${id}`);
     if (originPaths.length) {
       toast.loading(
@@ -216,6 +223,7 @@ export async function addWatchedFolder(): Promise<void> {
         collectionId: id,
         collectionName: picked.name,
       });
+      importCancelled = Boolean(result.cancelled);
       const totalSkipped = skippedByRule + result.duplicates;
       const skippedNote =
         totalSkipped > 0
@@ -255,7 +263,9 @@ export async function addWatchedFolder(): Promise<void> {
     }
     lastSig = "";
     void bindNativeWatch();
-    void refreshWatchedFolders();
+    if (!importCancelled) {
+      void refreshWatchedFolders();
+    }
   } finally {
     if (!settledToast) {
       toast.dismiss("watch-folder-op");
@@ -325,19 +335,37 @@ export async function editWatchedFolderRules(collectionId: string): Promise<void
 
   const nextRule: SavedImportRule = {
     ...toSavedImportRule(selection),
-    ...(!selection.clearExcludedFamilies && folder.importFilter?.excludeFamilies?.length
-      ? { excludeFamilies: folder.importFilter.excludeFamilies }
-      : {}),
   };
   store.setCollectionImportFilter(folder.id, nextRule);
   store.setCollectionAutoActivate(folder.id, selection.autoActivate);
 
-  const keptPaths = filterOriginPathsByRule(listed.paths, root, nextRule, otherLocals);
+  const keptPaths = filterOriginPathsByRule(listed.paths, root, nextRule, otherLocals, listed.sizes);
   const keptSet = new Set(keptPaths.map(norm));
-  const dropIds = useFontStore
-    .getState()
-    .localFonts.filter((f) => f.originPath && underWatch(f.originPath, root) && !keptSet.has(norm(f.originPath)))
-    .map((f) => f.id);
+  const curState = useFontStore.getState();
+  const otherWatchRoots = curState.collections
+    .filter((c) => c.id !== folder.id && c.watchPath)
+    .map((c) => c.watchPath!);
+  const toDrop = curState.localFonts.filter(
+    (f) => f.originPath && underWatch(f.originPath, root) && !keptSet.has(norm(f.originPath)),
+  );
+  const unlinkOnlyIds = new Set<string>();
+  const dropIds: string[] = [];
+  for (const f of toDrop) {
+    if (f.originPath && otherWatchRoots.some((r) => underWatch(f.originPath!, r))) {
+      unlinkOnlyIds.add(f.id);
+    } else {
+      dropIds.push(f.id);
+    }
+  }
+  if (unlinkOnlyIds.size) {
+    useFontStore.setState((s) => ({
+      collections: s.collections.map((c) =>
+        c.id === folder.id
+          ? { ...c, fontIds: c.fontIds.filter((fid) => !unlinkOnlyIds.has(fid)) }
+          : c,
+      ),
+    }));
+  }
 
   let removed = 0;
   if (dropIds.length) {
@@ -345,12 +373,13 @@ export async function editWatchedFolderRules(collectionId: string): Promise<void
       .getState()
       .removeLocalFontsBatch(dropIds, { deleteFromDisk: false });
   }
+  const totalUnlinked = removed + unlinkOnlyIds.size;
   clearWatchedFileMemory(root);
   lastSig = "";
   await refreshWatchedFolders();
   toast.success(`Updated import rules for ${folder.name}`, {
-    description: removed > 0
-      ? `Removed ${removed.toLocaleString()} filtered face${removed === 1 ? "" : "s"} from library (files stay untouched on disk).`
+    description: totalUnlinked > 0
+      ? `Removed ${totalUnlinked.toLocaleString()} filtered face${totalUnlinked === 1 ? "" : "s"} from this watched folder (files stay untouched on disk).`
       : "Re-synced watched folder with updated rules.",
   });
 }
@@ -363,7 +392,7 @@ export async function refreshWatchedFolders(): Promise<void> {
   if (!(await inDesktopShell())) return;
   inflight = true;
   try {
-    const { collections, localFonts, ignoredWatchedPaths, importOriginPaths, removeLocalFont } = useFontStore.getState();
+    const { collections, localFonts, ignoredWatchedPaths, importOriginPaths, removeLocalFontsBatch } = useFontStore.getState();
     const ignoredSet = new Set((ignoredWatchedPaths ?? []).map(norm));
     const watched = collections.filter((c) => c.watchPath);
     if (!watched.length) return;
@@ -400,6 +429,9 @@ export async function refreshWatchedFolders(): Promise<void> {
       const freshPaths: string[] = [];
       const freshSizes: number[] = [];
       const freshMtimes: number[] = [];
+      const replaceIds: string[] = [];
+      const linkExistingIds: string[] = [];
+      const currentFolderIds = new Set(folder.fontIds);
       for (let i = 0; i < listed.paths.length; i += 1) {
         const origin = listed.paths[i]!;
         const key = norm(origin);
@@ -409,54 +441,107 @@ export async function refreshWatchedFolders(): Promise<void> {
           continue;
         }
         const prev = knownByPath.get(key) ?? [];
-        if (prev.length && (prev[0]!.fileSize ?? 0) === listed.sizes[i]) {
+        const prevHandledSig = handledWatchedSigs.get(key);
+        const mtimeChanged =
+          Boolean(prevHandledSig) &&
+          !prevHandledSig!.endsWith(":*") &&
+          Boolean(listed.mtimes[i]) &&
+          prevHandledSig !== curSig;
+        if (prev.length && (prev[0]!.fileSize ?? 0) === listed.sizes[i] && !mtimeChanged) {
           handledWatchedSigs.set(key, curSig);
+          for (const face of prev) {
+            if (!currentFolderIds.has(face.id)) linkExistingIds.push(face.id);
+          }
           continue;
         }
         // Skip unchanged files that were already inspected/skipped as duplicates or filtered out.
-        if (!prev.length && sigMatches(handledWatchedSigs.get(key), listed.sizes[i], listed.mtimes[i])) {
+        if (!prev.length && sigMatches(prevHandledSig, listed.sizes[i], listed.mtimes[i])) {
           handledWatchedSigs.set(key, curSig);
           continue;
         }
-        for (const face of prev) await removeLocalFont(face.id);
+        for (const face of prev) replaceIds.push(face.id);
         freshPaths.push(origin);
         freshSizes.push(listed.sizes[i] ?? 0);
         freshMtimes.push(listed.mtimes[i] ?? 0);
       }
-      // Mark all newly seen paths as handled immediately so skipped duplicates never loop on next poll.
-      for (let i = 0; i < freshPaths.length; i += 1) {
-        handledWatchedSigs.set(norm(freshPaths[i]!), fileSig(freshSizes[i], freshMtimes[i]));
+      if (linkExistingIds.length) {
+        const allowedSet = folder.importFilter
+          ? new Set(
+              filterOriginPathsByRule(
+                listed.paths,
+                root,
+                folder.importFilter,
+                localFonts.filter((f) => !f.originPath || !underWatch(f.originPath, root)),
+                listed.sizes,
+              ).map(norm),
+            )
+          : null;
+        const filteredLinkIds = allowedSet
+          ? linkExistingIds.filter((fid) => {
+              const rec = known.find((f) => f.id === fid);
+              return Boolean(rec?.originPath && allowedSet.has(norm(rec.originPath)));
+            })
+          : linkExistingIds;
+        if (filteredLinkIds.length) {
+          useFontStore.setState((s) => ({
+            collections: s.collections.map((c) =>
+              c.id === folder.id
+                ? { ...c, fontIds: Array.from(new Set([...c.fontIds, ...filteredLinkIds])) }
+                : c,
+            ),
+          }));
+        }
+      }
+      if (replaceIds.length) {
+        await removeLocalFontsBatch(replaceIds, { deleteFromDisk: false });
       }
       let dedupedFresh = freshPaths;
+      let dedupedSizes = freshSizes;
       if (freshPaths.length > 1) {
         const waveLikes = originPathsToFileLikes(freshPaths, root, freshSizes);
         const deduped = dedupeWatchedBatch(waveLikes);
         if (deduped.duplicateCount > 0) {
           dedupedFresh = deduped.keptIndices.map((idx) => freshPaths[idx]!);
+          dedupedSizes = deduped.keptIndices.map((idx) => freshSizes[idx] ?? 0);
         }
       }
+      const otherLocals = useFontStore
+        .getState()
+        .localFonts.filter((f) => !f.originPath || !underWatch(f.originPath, root));
       const filteredFresh =
         dedupedFresh.length && folder.importFilter
-          ? filterOriginPathsByRule(dedupedFresh, root, folder.importFilter, useFontStore.getState().localFonts)
+          ? filterOriginPathsByRule(dedupedFresh, root, folder.importFilter, otherLocals, dedupedSizes)
           : dedupedFresh;
+      const filteredSet = new Set(filteredFresh.map(norm));
       if (
         filteredFresh.length &&
         useFontStore.getState().collections.some((c) => c.id === folder.id && c.watchPath)
       ) {
         const latest = useFontStore.getState();
+        const latestOtherLocals = latest.localFonts.filter(
+          (f) => !f.originPath || !underWatch(f.originPath, root),
+        );
         const dropLikes = originPathsToFileLikes(filteredFresh, root);
         const { collisions } = findImportGoogleCollisions(
           dropLikes,
           latest.googleFonts,
           latest.activatedSet,
           latest.diskFamilySet,
-          latest.localFonts,
+          latestOtherLocals,
           latest.systemFonts,
         );
         const result = await importOriginPaths(filteredFresh, {
           collectionId: folder.id,
           collectionName: folder.name,
+          focusCollection: false,
         });
+        const processedSet = new Set((result.processedPaths ?? []).map(norm));
+        for (let i = 0; i < freshPaths.length; i += 1) {
+          const key = norm(freshPaths[i]!);
+          if (!filteredSet.has(key) || !result.cancelled || processedSet.has(key)) {
+            handledWatchedSigs.set(key, fileSig(freshSizes[i], freshMtimes[i]));
+          }
+        }
         if (result.added > 0) {
           const addedSet = new Set(filteredFresh.map(norm));
           const extras: [string, string][] = [];
@@ -491,22 +576,27 @@ export async function refreshWatchedFolders(): Promise<void> {
             },
           );
         }
+      } else {
+        for (let i = 0; i < freshPaths.length; i += 1) {
+          handledWatchedSigs.set(norm(freshPaths[i]!), fileSig(freshSizes[i], freshMtimes[i]));
+        }
       }
     }
     const sig = signature(allOrigins, allSizes, allMtimes);
     if (sig === lastSig) return;
     lastSig = sig;
     const live = new Set(allOrigins.map(norm));
-    const stale = useFontStore
+    const staleIds = useFontStore
       .getState()
       .localFonts.filter(
         (f) =>
           f.originPath &&
           watched.some((w) => underWatch(f.originPath!, w.watchPath!)) &&
           !live.has(norm(f.originPath)),
-      );
-    for (const font of stale) {
-      await removeLocalFont(font.id);
+      )
+      .map((f) => f.id);
+    if (staleIds.length) {
+      await removeLocalFontsBatch(staleIds, { deleteFromDisk: false });
     }
   } finally {
     inflight = false;

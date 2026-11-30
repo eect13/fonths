@@ -109,7 +109,7 @@ test("session performance & Card 292 fixes (batched HKCU, clean-exit boot, B1/B2
 
   // B9 removal of false Always-Admin text while preserving kept session stage copy
   assert.doesNotMatch(desktopSettingsTsx, /Always-Admin/);
-  assert.match(desktopSettingsTsx, /Hardlinked session stage stays ready/);
+  assert.match(desktopSettingsTsx, /Isolated copy session stage stays ready/);
 });
 
 test("root remnant files remain removed in 2.0.0 copy", () => {

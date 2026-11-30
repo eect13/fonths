@@ -576,7 +576,7 @@ test("16. Fonths 2.2.2 pure-Rust Fontations/HarfRust/font:// stack, NTFS hardlin
   assert.match(loaderTs, /convertFileSrc\(path, "font"\)/);
 
   // Fast cached activation: NTFS hardlink staging, daemon session adoption, diff-based HKCU sync, O(1) progress sets
-  assert.match(activateRs, /fs::hard_link\(src, &dest\)/);
+  assert.match(activateRs, /copy_with_lock_retry\(src, &tmp\)/);
   assert.match(activateRs, /pub fn adopt_daemon_live_session/);
   assert.match(activateRs, /winfont::adopt_daemon_live_session/);
   assert.match(sessionStageRs, /RegEnumValueW/);
@@ -873,7 +873,7 @@ test("20. Fonths 2.5.0 Rust 1.100, Zero-RAM persistent HKCU activation, WebView2
   assert.match(perms, /"hash_font_paths"/);
   assert.match(dupEngineTs, /nativeHashFontPaths/);
   assert.match(cssExportTsx, /if \(!open\) return \{ fonts: \[\], systemSkipped: 0 \}/);
-  assert.match(watchTs, /filterOriginPathsByRule\(dedupedFresh,\s*root,\s*folder\.importFilter,\s*useFontStore\.getState\(\)\.localFonts\)/);
+  assert.match(watchTs, /filterOriginPathsByRule\(dedupedFresh,\s*root,\s*folder\.importFilter,\s*(?:otherLocals|useFontStore\.getState\(\)\.localFonts)(?:,\s*dedupedSizes)?\)/);
 });
 
 test("21. Fonths 2.6.0 audit hardening, universal modular font cache cleanup, diagnostics & folder toggle", () => {
@@ -987,7 +987,7 @@ test("v2.7.0 thin-preview defaults, multi-weight duplicates, and UI polish contr
     300,
   );
 
-  // Multi-weight local families must NEVER have Bold/Italic cuts hidden by familyDuplicateHideIds.
+  // Multi-weight local families must NEVER have Bold/Italic cuts hidden; only exact byte-identical checksums hide.
   const localRegular = {
     id: "l:reg",
     family: "MyBrand",
@@ -1021,8 +1021,8 @@ test("v2.7.0 thin-preview defaults, multi-weight duplicates, and UI polish contr
     source: "local",
     weights: [400],
     italic: false,
-    checksum: "ddd",
-    fileSize: 48000,
+    checksum: "aaa",
+    fileSize: 50000,
   };
   const hidden = familyDuplicateHideIds([localRegular, localBold, localItalic, localDupReg], [], []);
   assert.deepEqual(hidden, ["l:reg-dup"]);

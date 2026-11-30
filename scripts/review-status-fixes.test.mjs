@@ -73,7 +73,7 @@ test("tab panes do not read sessionStorage during the first render", () => {
 
 test("settings copy matches kept session stage", () => {
   const settings = read("src/components/font-studio/desktop-settings.tsx");
-  assert.match(settings, /Hardlinked session stage stays ready/);
+  assert.match(settings, /Isolated copy session stage stays ready/);
   assert.doesNotMatch(settings, /does not leave GDI maps/);
   assert.match(read("src-tauri/src/activate.rs"), /Keep gdi-maps files/);
 });

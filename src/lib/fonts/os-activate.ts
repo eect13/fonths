@@ -1716,7 +1716,14 @@ async function pumpInstall(myBatch: number) {
     if (myBatch !== batchId) break;
     const next = installQueue.shift();
     if (!next) break;
-    job = { ...job, current: next.font.family, running: true, mode: "download", owner: job.owner === "idle" ? "download" : job.owner };
+    const nextMode = next.font.source === "local" ? "register" : "download";
+    job = {
+      ...job,
+      current: next.font.family,
+      running: true,
+      mode: nextMode,
+      owner: job.owner === "idle" ? nextMode : job.owner,
+    };
     paint();
     try {
       await installOne(next.font, next.lean);
@@ -2583,12 +2590,14 @@ export async function syncFontsOnSystem(fonts: FontRecord[], on: boolean): Promi
   if (myBatch !== batchId) return;
   if (local.length) {
     if (!(job.running && (job.mode === "download" || job.owner === "download") && google.length)) {
-      const merge = job.running && (job.mode === "download" || job.owner === "download");
-      beginOwnedJob("download", {
-        total: (merge ? job.total : 0) + local.length,
+      const mergeDownload = job.running && (job.mode === "download" || job.owner === "download");
+      const mergeRegister = job.running && (job.mode === "register" || job.owner === "register");
+      const jobMode = mergeDownload ? "download" : "register";
+      beginOwnedJob(jobMode, {
+        total: (mergeDownload || mergeRegister ? job.total : 0) + local.length,
         current: local[0]?.family ?? "",
       });
-      if (merge) {
+      if (mergeDownload || mergeRegister) {
         job = {
           ...job,
           done: job.done,
@@ -2606,4 +2615,4 @@ export async function syncFontsOnSystem(fonts: FontRecord[], on: boolean): Promi
   }
 }
 
-setSessionBootPollStarter(() => startGooglePoll("download"));
+setSessionBootPollStarter(() => startGooglePoll("register"));
