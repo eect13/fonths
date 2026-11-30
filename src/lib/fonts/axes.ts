@@ -256,9 +256,12 @@ export function variationStyle(
   };
 }
 
-/** Primary display name: Variable fonts use bare `family` (ignoring Thin/Regular master names); static fonts preserve full cut name. */
+/** Primary display name: Variable fonts use bare family name (stripping redundant trailing `Variable`/`VF`); static fonts preserve full cut name. */
 export function fontDisplayName(font: Pick<FontRecord, "family" | "fullName" | "variable">): string {
-  if (font.variable) return font.family;
+  if (font.variable) {
+    const stripped = font.family.replace(/\s+(?:Variable|VF)$/i, "").trim();
+    return stripped || font.family;
+  }
   return font.fullName?.trim() || font.family;
 }
 

@@ -163,15 +163,24 @@ impl<'a> SfntSlice<'a> {
     }
 }
 
-fn sfnt_view<'a>(data: &'a [u8]) -> Result<SfntSlice<'a>, String> {
+/// Decompress WOFF1/WOFF2 payloads to raw SFNT bytes for GDI session staging.
+/// Returns `Ok(None)` when the input is already raw TTF/OTF/TTC.
+pub fn decode_woff_to_sfnt(data: &[u8]) -> Result<Option<Vec<u8>>, String> {
     if data.len() < 4 {
         return Err("file too small".into());
     }
     if data.starts_with(b"wOFF") {
-        return Ok(SfntSlice::Owned(decode_woff1(data)?));
+        return decode_woff1(data).map(Some);
     }
     if data.starts_with(b"wOF2") {
         let decoded = wuff::decompress_woff2(data).map_err(|e| format!("woff2: {e:?}"))?;
+        return Ok(Some(decoded));
+    }
+    Ok(None)
+}
+
+fn sfnt_view<'a>(data: &'a [u8]) -> Result<SfntSlice<'a>, String> {
+    if let Some(decoded) = decode_woff_to_sfnt(data)? {
         return Ok(SfntSlice::Owned(decoded));
     }
     Ok(SfntSlice::Borrowed(data))
@@ -1581,5 +1590,13 @@ pub(crate) mod tests {
         assert!(listed.paths.iter().any(|p| p.ends_with("Nested.woff2")));
         assert!(listed.sizes.iter().all(|&s| s > 0));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decode_woff_to_sfnt_passes_raw_and_rejects_corrupt() {
+        let fig = include_bytes!("../../tests/fixtures/Figtree-wght.ttf");
+        assert_eq!(decode_woff_to_sfnt(fig).expect("raw ttf"), None);
+        assert!(decode_woff_to_sfnt(b"wOFF_corrupt_header_bytes").is_err());
+        assert!(decode_woff_to_sfnt(b"wOF2_corrupt_header_bytes").is_err());
     }
 }

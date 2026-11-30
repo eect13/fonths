@@ -4651,6 +4651,71 @@ mod c263_tests {
         assert!(body.contains("persist_activation_sidecars(&app)"), "register_font_path must persist session sidecars");
         assert!(body.contains("notify_fonts_changed_maybe()"));
 
+        // Verify install_compat_pack requests NotoEmoji-Regular.ttf / "emoji" subset (never "latin").
+        let compat_at = src.find("fn install_compat_pack(").unwrap();
+        let compat_body = &src[compat_at..(compat_at + 1800).min(src.len())];
+        assert!(compat_body.contains("NotoEmoji-Regular.ttf"), "emoji compat outline should fetch static NotoEmoji-Regular.ttf");
+        assert!(compat_body.contains("\"emoji\""), "emoji compat outline must use \"emoji\" subset");
+        assert!(!compat_body.contains("fetch_ttf(client, \"noto-emoji\", \"\", 400, false, \"latin\")"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn watched_folder_snapshot_preserves_family_and_adopts_nested_dirs() {
+        let root = temp_v2_dir("watched-adopt");
+        let watched_src = root
+            .join("Downloaded Fonts")
+            .join("Amulya_Complete")
+            .join("Fonts")
+            .join("VARIABLE")
+            .join("Amulya-Variable.ttf");
+        let stage_file = root.join("gdi-maps").join("amulya-var.ttf");
+        fs::create_dir_all(watched_src.parent().unwrap()).unwrap();
+        fs::create_dir_all(stage_file.parent().unwrap()).unwrap();
+
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("tests")
+            .join("fixtures")
+            .join("Figtree-wght.ttf");
+        fs::copy(&fixture, &stage_file).unwrap();
+        fs::copy(&fixture, &watched_src).unwrap();
+
+        winfont::remember_face_map(crate::session_stage::FaceMap {
+            source: watched_src.to_string_lossy().into_owned(),
+            stage: stage_file.to_string_lossy().into_owned(),
+            registry_name: String::new(),
+            family: "Amulya Variable".into(),
+        });
+        let snapped = winfont::snapshot_face_maps();
+        let row = snapped
+            .iter()
+            .find(|m| m.source == watched_src.to_string_lossy().as_ref())
+            .expect("watched face map must be present");
+        assert_eq!(row.family.to_ascii_lowercase(), "amulya variable");
+
+        // Even when legacy .session-maps.json has family == "", adopt reads SFNT from gdi stage
+        // instead of mis-guessing "VARIABLE" parent directory.
+        let legacy_row = crate::session_stage::FaceMap {
+            source: watched_src.to_string_lossy().into_owned(),
+            stage: stage_file.to_string_lossy().into_owned(),
+            registry_name: crate::session_stage::session_hkcu_value_name(&stage_file),
+            family: String::new(),
+        };
+        let mut hkcu = HashMap::new();
+        hkcu.insert(
+            legacy_row.registry_name.clone(),
+            crate::session_stage::normalize_registry_font_path(&stage_file),
+        );
+        let adopted = winfont::adopt_persistent_hkcu_session(
+            &[legacy_row],
+            &["Figtree".to_string()],
+            &hkcu,
+        );
+        assert_eq!(adopted, vec!["Figtree".to_string()]);
         let _ = fs::remove_dir_all(&root);
     }
 

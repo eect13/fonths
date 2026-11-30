@@ -143,7 +143,12 @@ export function Sidebar({
   const recentCount = useFontStore((s) => s.recentIds.length);
   const recentIds = useFontStore((s) => s.recentIds);
   const activated = useFontStore((s) => s.activated);
-  const settledCount = useFontStore((s) => s.settledFamilies.length);
+  const settledFamilies = useFontStore((s) => s.settledFamilies);
+  const diskFamilySet = useFontStore((s) => s.diskFamilySet);
+  const settledCount = useMemo(
+    () => settledFamilies.filter((name) => diskFamilySet.has(name.trim().toLowerCase())).length,
+    [settledFamilies, diskFamilySet],
+  );
   const diskCount = useFontStore((s) => s.diskFamilies.length);
   const favorites = useFontStore((s) => s.favorites);
   const collections = useFontStore((s) => s.collections);

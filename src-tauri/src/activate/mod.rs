@@ -228,15 +228,13 @@ fn read_family_name_marker(dir: &Path) -> Option<String> {
 /// family choice): name ID 16, then 21, then 1; per ID the best record wins by score
 /// (Windows 0x0409 = 5, other Windows = 4, Unicode = 3, Mac Roman = 1; first wins on
 /// ties). Reads only the table directory and `name` (first face of a TTC/OTC).
-fn sfnt_upload_family(path: &Path) -> Option<String> {
-    use std::io::{Seek, SeekFrom};
-    let mut f = fs::File::open(path).ok()?;
+fn sfnt_upload_family_from_reader<R: std::io::Read + std::io::Seek>(mut f: R) -> Option<String> {
+    use std::io::SeekFrom;
     let mut head = [0u8; 16];
     f.read_exact(&mut head[..12]).ok()?;
-    let mut face_off: u64 = 0;
     if &head[0..4] == b"ttcf" {
         f.read_exact(&mut head[12..16]).ok()?;
-        face_off = u64::from(u32::from_be_bytes([head[12], head[13], head[14], head[15]]));
+        let face_off = u64::from(u32::from_be_bytes([head[12], head[13], head[14], head[15]]));
         f.seek(SeekFrom::Start(face_off)).ok()?;
         f.read_exact(&mut head[..12]).ok()?;
     }
@@ -262,8 +260,21 @@ fn sfnt_upload_family(path: &Path) -> Option<String> {
     f.seek(SeekFrom::Start(name_off)).ok()?;
     let mut name = vec![0u8; name_len];
     f.read_exact(&mut name).ok()?;
-    let _ = face_off;
     sfnt_family_from_name_table(&name)
+}
+
+fn sfnt_upload_family(path: &Path) -> Option<String> {
+    let mut f = fs::File::open(path).ok()?;
+    let mut magic = [0u8; 4];
+    f.read_exact(&mut magic).ok()?;
+    if is_woff_magic(&magic) {
+        let raw = fs::read(path).ok()?;
+        let decoded = crate::parse::decode_woff_to_sfnt(&raw).ok().flatten()?;
+        return sfnt_upload_family_from_reader(std::io::Cursor::new(decoded));
+    }
+    drop(f);
+    let f = fs::File::open(path).ok()?;
+    sfnt_upload_family_from_reader(f)
 }
 
 fn sfnt_family_from_name_table(name: &[u8]) -> Option<String> {
@@ -749,6 +760,24 @@ fn ttf_magic(bytes: &[u8]) -> bool {
     )
 }
 
+fn is_woff_magic(bytes: &[u8]) -> bool {
+    bytes.len() >= 4 && matches!(&bytes[0..4], b"wOFF" | b"wOF2")
+}
+
+fn is_woff_file_intact(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if meta.len() < 44 {
+        return false;
+    }
+    let Ok(mut f) = fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    f.read_exact(&mut magic).is_ok() && is_woff_magic(&magic)
+}
+
 fn ttf_intact(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
@@ -981,6 +1010,27 @@ fn ensure_gdi_session_copy_to(src: &Path, maps_root: &Path) -> Option<PathBuf> {
     let dest = maps_root.join(gdi_map_file_name(src));
     if let Some(parent) = dest.parent() {
         let _ = fs::create_dir_all(parent);
+    }
+    if is_woff_file_intact(src) {
+        if dest.is_file() && ttf_intact(&dest) {
+            return Some(dest);
+        }
+        let Ok(raw) = fs::read(src) else {
+            return None;
+        };
+        let Ok(Some(decoded)) = crate::parse::decode_woff_to_sfnt(&raw) else {
+            return None;
+        };
+        if !ttf_magic(&decoded) {
+            return None;
+        }
+        let tmp = dest.with_extension("part");
+        let _ = fs::remove_file(&tmp);
+        if fs::write(&tmp, &decoded).is_ok() {
+            return commit_stage_tmp(&tmp, &dest);
+        }
+        let _ = fs::remove_file(&tmp);
+        return None;
     }
     let src_len = fs::metadata(src).map(|m| m.len()).unwrap_or(0);
     let dest_ok = dest.is_file()
@@ -6435,12 +6485,24 @@ fn install_compat_pack(client: &reqwest::blocking::Client, root: &Path, family: 
     if ttf_intact(&dest) {
         return;
     }
-    // For emoji families, prefer a static outline Regular TTF from Google CSS2 first
-    // (no fvar, pure glyf/loca tables — always accepted by Windows GDI AddFontResourceExW),
-    // falling back to upstream fetch_ttf when offline/unavailable.
+    // For emoji families, prefer a static outline Regular TTF from Google CSS2 or upstream static
+    // TTF (no fvar, pure glyf/loca tables — always accepted by Windows GDI AddFontResourceExW),
+    // falling back to Fontsource `emoji` subset when offline/unavailable.
     let outline_bytes = if slug.contains("emoji") {
         fetch_google_css_font(client, "Noto Emoji", UA_DESKTOP_TTF, "wght@400")
-            .or_else(|| fetch_ttf(client, "noto-emoji", "", 400, false, "latin").ok())
+            .or_else(|| {
+                fetch_url_ttf(
+                    client,
+                    "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notoemoji/static/NotoEmoji-Regular.ttf",
+                )
+            })
+            .or_else(|| {
+                fetch_url_ttf(
+                    client,
+                    "https://raw.githubusercontent.com/google/fonts/main/ofl/notoemoji/static/NotoEmoji-Regular.ttf",
+                )
+            })
+            .or_else(|| fetch_ttf(client, "noto-emoji", "", 400, false, "emoji").ok())
     } else {
         fetch_ttf(client, slug, "", 400, false, "latin").ok()
     };
@@ -7944,7 +8006,7 @@ fn register_font_path_in(p: &Path, family_hint: Option<&str>) -> Result<(bool, O
     if lower.contains("\\windows\\fonts") {
         return Err("refusing to register C:\\Windows\\Fonts".into());
     }
-    if !ttf_intact(p) {
+    if !ttf_intact(p) && !is_woff_file_intact(p) {
         return Err("file is not an intact font".into());
     }
     let resolved_family = resolve_register_font_family(p, family_hint);

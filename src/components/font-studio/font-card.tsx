@@ -205,10 +205,13 @@ export const FontCard = memo(function FontCard({
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
   const vfPrimed = useRef(false);
   const activated = useFontStore((s) => s.activatedSet.has(font.id));
-  const settledDisk = useFontStore((s) => s.settledFamilySet.has(font.family.trim().toLowerCase()));
-  const settled = settledDisk && !activated;
+  const famKey = font.family.trim().toLowerCase();
+  const settledInStore = useFontStore((s) => s.settledFamilySet.has(famKey));
+  const famOnDisk = useFontStore((s) => s.diskFamilySet.has(famKey));
+  const hardIncapable = isKnownGdiSessionIncapable(font.family);
+  const settled = settledInStore && !activated && (!hardIncapable || famOnDisk);
   const softSettled = settled && isSoftGdiTryAddFirst(font.family);
-  const hardSettled = settled && isKnownGdiSessionIncapable(font.family);
+  const hardSettled = settled && hardIncapable;
   const softRetryUsed = softSettled && softSettledRetryAlreadyTried(font.family);
   const settledBadgeTitle = softSettled
     ? softRetryUsed
@@ -687,7 +690,7 @@ export const FontCard = memo(function FontCard({
           draggable
           title="Drag to a collection"
           aria-label="Drag to a collection"
-          className="absolute left-1 top-1/2 z-30 flex size-7 -translate-y-1/2 cursor-grab items-center justify-center rounded-md bg-background/80 text-muted-foreground opacity-0 backdrop-blur-sm group-hover:opacity-100 active:cursor-grabbing"
+          className="absolute left-2 top-2 z-30 flex size-7 cursor-grab items-center justify-center rounded-full bg-background/80 text-muted-foreground opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100 active:cursor-grabbing"
           onPointerDown={isolate}
           onClick={(e) => e.stopPropagation()}
           onDragStart={(e) => {

@@ -442,8 +442,41 @@ export async function retryFailedDownloads(): Promise<void> {
     const key = name.trim().toLowerCase();
     retryAttempts.set(key, (retryAttempts.get(key) ?? 0) + 1);
   }
+  const { useFontStore } = await import("./store");
+  const storeState = useFontStore.getState();
+  const googleFamSet = new Set(storeState.googleFonts.map((f) => f.family.trim().toLowerCase()));
+  const localToRetry: FontRecord[] = [];
+  const googleCapped: string[] = [];
+  for (const name of capped) {
+    const key = name.trim().toLowerCase();
+    const matchingLocals = storeState.localFonts.filter(
+      (f) => f.family.trim().toLowerCase() === key,
+    );
+    if (matchingLocals.length > 0 && !googleFamSet.has(key)) {
+      localToRetry.push(...matchingLocals);
+    } else {
+      googleCapped.push(name);
+    }
+  }
+  if (localToRetry.length > 0) {
+    const localNameKeys = new Set(localToRetry.map((f) => f.family.trim().toLowerCase()));
+    lastFailedNames = exhausted.concat(
+      capped.filter((n) => !localNameKeys.has(n.trim().toLowerCase())),
+    );
+    job = {
+      ...job,
+      failed: Math.max(0, job.failed - (capped.length - googleCapped.length)),
+      failedNames: lastFailedNames,
+    };
+    emit();
+    storeState.setActivatedMany(
+      localToRetry.map((f) => f.id),
+      true,
+    );
+    if (!googleCapped.length) return;
+  }
   try {
-    const added = await tauriInvoke<number>("retry_google_downloads", { families: capped });
+    const added = await tauriInvoke<number>("retry_google_downloads", { families: googleCapped });
     if (added) {
       lastFailedNames = exhausted.slice();
       toast.message("Retrying — re-stage + register (no library wipe)", {
@@ -454,8 +487,8 @@ export async function retryFailedDownloads(): Promise<void> {
     }
     toast.error("Retry did not queue — not a silent success", {
       description:
-        capped.slice(0, 6).join(", ") +
-        (capped.length > 6 ? "…" : "") +
+        googleCapped.slice(0, 6).join(", ") +
+        (googleCapped.length > 6 ? "…" : "") +
         ". Folder may still be locked, or already queued. Open Documents, delete the family folder if empty/corrupt, then Retry.",
       duration: 24_000,
       action: { label: "Open folder", onClick: () => void openActivatedFolder() },
@@ -1156,8 +1189,15 @@ async function localFiles(font: FontRecord) {
 let batchId = 0;
 let workers = 0;
 const MAX_WORKERS = 2;
-const installQueue: { font: FontRecord; lean: boolean }[] = [];
+type InstallTask = { font: FontRecord; lean: boolean; resolve?: (ok: boolean) => void };
+const installQueue: InstallTask[] = [];
 const removeQueue: FontRecord[] = [];
+function drainInstallQueue(ok = false) {
+  while (installQueue.length) {
+    const task = installQueue.shift();
+    task?.resolve?.(ok);
+  }
+}
 /** Bulk Deactivate batch — Off only after unload prefix (1.0.206j). Not all at spawn. */
 let removeBatchIds: string[] = [];
 let removeBatchFamilies: string[] = [];
@@ -1683,10 +1723,10 @@ function finishIfIdle() {
 }
 
 async function installOne(font: FontRecord, lean: boolean) {
-  // Uploads are one record per face (a TTC's Regular + Bold share a family), so the
-  // family cache must not skip a sibling face's own file.
-  const perFaceUpload = font.source === "local" && !font.originPath;
-  if (!perFaceUpload && cacheHas(font.family)) return;
+  // Local/watched fonts are one record per file (TTC faces or sibling Bold/Semibold cuts share
+  // a family name), so never skip sibling cuts via `cacheHas(font.family)`.
+  const perFaceLocal = font.source === "local";
+  if (!perFaceLocal && cacheHas(font.family)) return;
   if (font.originPath) {
     await tauriInvoke("register_font_path", { path: font.originPath, family: font.family });
     installedCache.add(font.family.toLowerCase());
@@ -1731,6 +1771,7 @@ async function pumpInstall(myBatch: number) {
       // Local/upload path used to set activated[] up front — mark live only after register.
       const { useFontStore } = await import("./store");
       useFontStore.getState().markLiveActivated([next.font.id]);
+      next.resolve?.(true);
     } catch (err) {
       console.error(err);
       const detail = err instanceof Error ? `${next.font.family} — ${err.message}` : next.font.family;
@@ -1742,6 +1783,7 @@ async function pumpInstall(myBatch: number) {
       lastFailedNames = names;
       const { useFontStore } = await import("./store");
       useFontStore.getState().clearPendingActivate([next.font.id]);
+      next.resolve?.(false);
     }
     paint();
     unlockUi();
@@ -1804,7 +1846,7 @@ async function pumpRemove(myBatch: number) {
  */
 function finishDocsCancelTeardown() {
   batchId += 1;
-  installQueue.length = 0;
+  drainInstallQueue(false);
   removeQueue.splice(0, removeQueue.length);
   workers = 0;
   const keepFailed = (lastFailedNames.length ? lastFailedNames : job.failedNames).slice();
@@ -1876,7 +1918,10 @@ export async function cancelSingleQueuedFamily(family: string): Promise<boolean>
     .trim();
   if (!clean || /^(\d+\/\d+|Stopping|Checking)/i.test(clean)) return false;
   const idx = installQueue.findIndex((f) => f.font.family.toLowerCase() === clean.toLowerCase());
-  if (idx >= 0) installQueue.splice(idx, 1);
+  if (idx >= 0) {
+    const [removedTask] = installQueue.splice(idx, 1);
+    removedTask?.resolve?.(false);
+  }
   if (await inDesktopShell()) {
     await tauriInvoke("drop_google_download_families", { families: [clean] }).catch(() => undefined);
   }
@@ -1930,7 +1975,7 @@ export function cancelDownloadQueue(opts?: CancelDownloadOpts) {
   }
   activateCancelEpoch += 1;
   batchId += 1;
-  installQueue.length = 0;
+  drainInstallQueue(false);
   const queuedRemove = removeQueue.splice(0, removeQueue.length);
   workers = 0;
   const wasRemove =
@@ -2205,11 +2250,13 @@ export async function installFontOnSystem(font: FontRecord): Promise<boolean> {
     await queueGoogleFamilyDownload(font.family, fetchIntentFor(font));
     return true;
   }
-  bumpDownloadJobForFamily(font.family);
-  void startActivateOnDisk([font.family]);
-  installQueue.push({ font, lean: false });
-  kickInstall();
-  return true;
+  if (!(job.running && (job.mode === "download" || job.owner === "download" || job.mode === "register" || job.owner === "register")) && !(job.paused && (job.mode === "download" || job.owner === "download"))) {
+    beginOwnedJob("register", { total: 1, current: font.family });
+  }
+  return new Promise<boolean>((resolve) => {
+    installQueue.push({ font, lean: false, resolve });
+    kickInstall();
+  });
 }
 
 /** Drop a family's download/register queue slot so Deactivate is not buried behind the job. */

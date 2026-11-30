@@ -388,17 +388,33 @@ pub mod winfont {
 
     /// Persistable FaceMap rows for `.session-maps.json`.
     pub fn snapshot_face_maps() -> Vec<crate::session_stage::FaceMap> {
+        let mut path_to_family: HashMap<PathBuf, String> = HashMap::new();
+        if let Ok(bf) = by_family().lock() {
+            for (fam, paths) in bf.iter() {
+                for p in paths {
+                    path_to_family
+                        .entry(p.clone())
+                        .or_insert_with(|| fam.clone());
+                }
+            }
+        }
         let mut out = Vec::new();
         if let Ok(m) = maps().lock() {
             for (src, gdi) in m.iter() {
                 if crate::session_stage::must_not_register_as_gdi_path(gdi) {
                     continue;
                 }
+                let family = path_to_family
+                    .get(src)
+                    .or_else(|| path_to_family.get(gdi))
+                    .cloned()
+                    .or_else(|| super::resolve_register_font_family(gdi, None))
+                    .unwrap_or_default();
                 out.push(crate::session_stage::FaceMap {
                     source: src.to_string_lossy().into_owned(),
                     stage: gdi.to_string_lossy().into_owned(),
                     registry_name: crate::session_stage::session_hkcu_value_name(gdi),
-                    family: String::new(),
+                    family,
                 });
             }
         }
@@ -415,6 +431,9 @@ pub mod winfont {
             return;
         }
         remember_map(&src, &gdi);
+        if !map.family.trim().is_empty() {
+            bind(map.family.trim(), &src);
+        }
     }
 
     fn adopt_face_map(
@@ -454,6 +473,8 @@ pub mod winfont {
         let fam = m.family.trim();
         let chosen = if !fam.is_empty() {
             fam.to_string()
+        } else if let Some(sfnt_fam) = super::resolve_register_font_family(&gdi, None) {
+            sfnt_fam
         } else if let Some(parent_name) = src
             .parent()
             .and_then(|p| p.file_name())

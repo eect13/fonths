@@ -794,6 +794,13 @@ pub fn session_begin(app: &AppHandle) {
         // 3) recover_stale_session — missing stage ≠ unlock→nuke.
         let daemon_active = crate::daemon::is_daemon_running();
         let root_opt = documents_root(app).ok();
+        if root_opt.is_some() {
+            for emoji_fam in ["Noto Color Emoji", "Noto Emoji"] {
+                for dir in family_locations(app, emoji_fam) {
+                    upgrade_legacy_cbdt_color_emoji_dir(&dir, emoji_fam);
+                }
+            }
+        }
         let persistent_hkcu = !daemon_active
             && crate::session_stage::hkcu_sync_enabled()
             && root_opt
