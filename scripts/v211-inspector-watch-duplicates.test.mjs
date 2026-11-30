@@ -10,6 +10,9 @@ import {
   defaultImportSelection,
   filterImportFiles,
   filterOriginPathsByRule,
+  loadSavedImportRule,
+  requestImportOptions,
+  resolveImportOptions,
   saveImportRule,
   selectionFromSavedRule,
   toSavedImportRule,
@@ -406,4 +409,100 @@ test("Hygiene: saveImportRule strips per-folder exclusions and selectionFromSave
   const analysis = analyzeImportBatch([{ name: "Lora-Regular.ttf", size: 80_000 }], []);
   assert.equal(selectionFromSavedRule(analysis, parsed, "watch", false).saveAsDefault, false);
   assert.equal(selectionFromSavedRule(analysis, parsed, "watch", true).saveAsDefault, true);
+});
+
+test("v2.11.1 strict watched-folder reopen rules, global-default preservation, boot restore & native watch listing", async () => {
+  // 1. Strict rule enforcement: background/reopen scans must NEVER override unchecked formats,
+  // kinds, italic toggle, or Variable-only suppression when VF already lives in the same folder.
+  const strictRule = {
+    varStaticMode: "variable",
+    includeVariable: true,
+    includeStatic: true,
+    includeItalic: false,
+    formats: { ttf: true, otf: true, ttc: true, woff2: false, woff: false },
+    autoActivate: false,
+  };
+  const existingSameFolderVF = [
+    { id: "vf-1", family: "Inter", variable: true, italic: false, fileName: "InterVF.ttf" },
+  ];
+  assert.deepEqual(
+    filterOriginPathsByRule(
+      ["C:\\Fonts\\Inter-Regular.ttf"],
+      "C:\\Fonts",
+      strictRule,
+      existingSameFolderVF,
+      [90_000],
+    ),
+    [],
+    "existing VF in same watched folder suppresses incoming/leftover static cut",
+  );
+  assert.deepEqual(
+    filterOriginPathsByRule(["C:\\Fonts\\WebOnly.woff2"], "C:\\Fonts", strictRule, [], [40_000]),
+    [],
+    "100% woff2 delta never overrides formats.woff2 === false",
+  );
+  assert.deepEqual(
+    filterOriginPathsByRule(["C:\\Fonts\\Lora-Italic.ttf"], "C:\\Fonts", strictRule, [], [60_000]),
+    [],
+    "100% italic delta never overrides includeItalic === false",
+  );
+  assert.deepEqual(
+    filterOriginPathsByRule(
+      ["C:\\Fonts\\Lora-Regular.ttf"],
+      "C:\\Fonts",
+      { ...strictRule, includeStatic: false },
+      [],
+      [60_000],
+    ),
+    [],
+    "100% static delta never overrides includeStatic === false",
+  );
+
+  // 2. Editing a watched folder with initialRule (saveAsDefault: false) preserves global default.
+  const store = new Map();
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  try {
+    saveImportRule(strictRule);
+    assert.ok(loadSavedImportRule(), "global default is saved initially");
+    const analysis = analyzeImportBatch([{ name: "InterVF.ttf", size: 120_000 }], []);
+    const p = requestImportOptions(analysis, {
+      mode: "watch",
+      folderLabel: "Fonts",
+      initialRule: strictRule,
+    });
+    const folderSel = selectionFromSavedRule(analysis, strictRule, "watch", false);
+    assert.equal(folderSel.saveAsDefault, false);
+    resolveImportOptions(folderSel);
+    await p;
+    assert.ok(loadSavedImportRule(), "editing folder rule must NOT wipe saved global default");
+  } finally {
+    globalThis.window = prevWindow;
+  }
+
+  // 3. Reopen & Deactivate-All integrity + fast Rust watch listing + honest register boot kind.
+  const hydrateTs = readLocal("src/lib/fonts/hydrate.ts");
+  const sessionRs = readLocal("src-tauri/src/activate/session.rs");
+  const parseRs = readLocal("src-tauri/src/parse.rs");
+  const libRs = readLocal("src-tauri/src/lib.rs");
+  const permToml = readLocal("src-tauri/permissions/font-activate.toml");
+  const openFontsTs = readLocal("src/lib/desktop/open-fonts.ts");
+  const watchTs = readLocal("src/lib/fonts/watch-folder.ts");
+
+  assert.match(hydrateTs, /for \(const id of wantIds\) consider\(id, true\)/);
+  assert.match(hydrateTs, /!bootRestoreSettled && st\.pendingActivate\.length > 0/);
+  assert.doesNotMatch(sessionRs, /seed_restore_progress[\s\S]*?p\.kind\s*=\s*"download"/);
+  assert.match(sessionRs, /p\.kind\s*=\s*"register"\.into\(\)/);
+  assert.match(parseRs, /pub async fn list_watch_folder_native/);
+  assert.match(libRs, /parse::list_watch_folder_native/);
+  assert.match(permToml, /"list_watch_folder_native"/);
+  assert.match(openFontsTs, /list_watch_folder_native/);
+  assert.match(watchTs, /fonths:watched-handled-sigs-v1/);
+  assert.match(watchTs, /filterOriginPathsByRule\(\s*dedupedFresh,\s*root,\s*folder\.importFilter,\s*useFontStore\.getState\(\)\.localFonts/);
 });

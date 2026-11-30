@@ -56,6 +56,7 @@ commands.allow = [
   "index_font_paths",
   "diff_font_bytes",
   "diff_font_paths",
+  "list_watch_folder_native",
   "list_system_fonts",
   "open_system_fonts_folder",
   "set_desktop_prefs",

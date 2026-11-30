@@ -597,6 +597,7 @@ export function filterImportFiles<T extends MinimalFileLike>(
   );
 
   const selected: T[] = [];
+  const selectedItems: ClassifiedFontFile[] = [];
   for (const item of analysis.files) {
     // 1. Format checkbox filter.
     if (!selection.formats[item.ext]) continue;
@@ -624,18 +625,17 @@ export function filterImportFiles<T extends MinimalFileLike>(
     if (fileKey && excludedFiles.has(fileKey)) continue;
 
     const original = files[item.index];
-    if (original) selected.push(original);
+    if (original) {
+      selected.push(original);
+      selectedItems.push(item);
+    }
   }
 
   // Determine existing opposite-kind local font IDs to replace when requested.
   const replaceIds = new Set<string>();
   if (selection.replaceExistingOpposite && selection.varStaticMode !== "both") {
     const selectedFamilies = new Set(
-      selected.map((f, i) => {
-        const idx = files.indexOf(f);
-        const item = analysis.files[idx >= 0 ? idx : i];
-        return item?.conflictFamilyKey || item?.familyKey || "";
-      }),
+      selectedItems.map((item) => item.conflictFamilyKey || item.familyKey).filter(Boolean),
     );
     for (const c of analysis.varStaticConflicts) {
       if (!selectedFamilies.has(c.familyKey)) continue;
@@ -798,20 +798,48 @@ export function activeImportPreset(
   return null;
 }
 
-/** Merge saved user defaults with smart batch safeguards so we never deadlock at 0 selected files. */
+/** Merge saved user defaults with smart batch safeguards so interactive dialogs never deadlock at 0 selected files.
+ *  Pass `strict = true` for background watched-folder rescans so unchecked formats/kinds/varStaticMode are never overridden. */
 export function selectionFromSavedRule(
   analysis: ImportBatchAnalysis,
   saved: SavedImportRule | null,
   mode?: ImportSourceMode,
   fromGlobalDefault = false,
+  strict = false,
 ): ImportOptionsSelection {
   const smart = defaultImportSelection(analysis, mode);
   if (!saved) return smart;
-  const anyBatchHasVariable = analysis.varStaticConflicts.some((c) => c.batchVariableCount > 0);
+  const excludeFamilies = Array.from(
+    new Set((saved.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean)),
+  );
+  const excludeFiles = Array.from(
+    new Set(
+      (saved.excludeFiles ?? [])
+        .map((s) => s.replace(/\\/g, "/").replace(/^\/+/, "").trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  );
+  if (strict) {
+    return {
+      ...smart,
+      varStaticMode: saved.varStaticMode,
+      includeVariable: saved.includeVariable,
+      includeStatic: saved.includeStatic,
+      includeItalic: saved.includeItalic,
+      formats: { ...saved.formats },
+      autoActivate: saved.autoActivate,
+      ...(excludeFamilies.length ? { excludeFamilies } : {}),
+      ...(excludeFiles.length ? { excludeFiles } : {}),
+      saveAsDefault: fromGlobalDefault,
+    };
+  }
+  const hasAnyVariable = analysis.varStaticConflicts.some(
+    (c) => c.batchVariableCount > 0 || c.existingVariableIds.length > 0,
+  );
   const varStaticMode: VarStaticMode =
     analysis.varStaticConflicts.length === 0
       ? saved.varStaticMode
-      : saved.varStaticMode === "variable" && !anyBatchHasVariable
+      : saved.varStaticMode === "variable" && !hasAnyVariable
         ? "static"
         : saved.varStaticMode;
   const formats: Record<FontFileFormat, boolean> = {
@@ -837,16 +865,6 @@ export function selectionFromSavedRule(
     analysis.italicCount === analysis.totalFiles && analysis.totalFiles > 0
       ? true
       : saved.includeItalic;
-  const excludeFamilies = Array.from(
-    new Set((saved.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean)),
-  );
-  const excludeFiles = Array.from(
-    new Set(
-      (saved.excludeFiles ?? [])
-        .map((s) => s.replace(/\\/g, "/").replace(/^\/+/, "").trim().toLowerCase())
-        .filter(Boolean),
-    ),
-  );
   return {
     ...smart,
     varStaticMode,
@@ -917,7 +935,7 @@ export function dedupeWatchedBatch(files: MinimalFileLike[]): {
   };
 }
 
-/** Filter newly discovered watch-folder paths through a saved smart rule. */
+/** Filter newly discovered watch-folder paths through a saved smart rule (strictly enforced). */
 export function filterOriginPathsByRule(
   originPaths: string[],
   rootPath: string,
@@ -928,11 +946,12 @@ export function filterOriginPathsByRule(
   if (!originPaths.length) return [];
   const likes = originPathsToFileLikes(originPaths, rootPath, originSizes);
   const analysis = analyzeImportBatch(likes, existingLocalFonts);
-  const selection = selectionFromSavedRule(analysis, rule, "watch");
+  const selection = selectionFromSavedRule(analysis, rule, "watch", false, true);
   const filtered = filterImportFiles(likes, analysis, selection);
+  const indexByLike = new Map(likes.map((item, idx) => [item, idx]));
   const keptIndices = new Set(
     filtered.files
-      .map((item) => likes.indexOf(item))
+      .map((item) => indexByLike.get(item) ?? -1)
       .filter((i) => i >= 0),
   );
   return originPaths.filter((_, i) => keptIndices.has(i));
@@ -942,6 +961,7 @@ export function filterOriginPathsByRule(
 type Listener = (req: ImportOptionsRequest | null) => void;
 let currentRequest: ImportOptionsRequest | null = null;
 let currentResolver: ((selection: ImportOptionsSelection | null) => void) | null = null;
+let currentOpenedFromGlobalDefault = false;
 const listeners = new Set<Listener>();
 
 function emit() {
@@ -964,6 +984,7 @@ export function requestImportOptions(
     currentResolver(null);
     currentResolver = null;
   }
+  currentOpenedFromGlobalDefault = !opts?.initialRule && Boolean(loadSavedImportRule());
   return new Promise((resolve) => {
     currentRequest = {
       analysis,
@@ -980,13 +1001,14 @@ export function resolveImportOptions(selection: ImportOptionsSelection | null) {
   if (selection) {
     if (selection.saveAsDefault) {
       saveImportRule(toSavedImportRule(selection));
-    } else if (selection.saveAsDefault === false) {
+    } else if (selection.saveAsDefault === false && currentOpenedFromGlobalDefault) {
       clearSavedImportRule();
     }
   }
   const resolve = currentResolver;
   currentRequest = null;
   currentResolver = null;
+  currentOpenedFromGlobalDefault = false;
   emit();
   resolve?.(selection);
 }

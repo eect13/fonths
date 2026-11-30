@@ -187,6 +187,13 @@ export type WatchListing = {
 export async function listWatchFolder(dir: string): Promise<WatchListing> {
   const empty: WatchListing = { paths: [], sizes: [], mtimes: [] };
   if (!(await inDesktopShell())) return empty;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const native = await invoke<WatchListing>("list_watch_folder_native", { dir });
+    if (native && Array.isArray(native.paths)) return native;
+  } catch {
+    /* fallback to JS walk if native command unavailable */
+  }
   const { readDir, stat } = await import("@tauri-apps/plugin-fs");
   const paths: string[] = [];
   const sizes: number[] = [];

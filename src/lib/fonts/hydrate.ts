@@ -287,9 +287,14 @@ export function useHydrateFonts() {
             persistNames.push(font.family.trim());
           }
         }
+        let bootRestoreSettled = Boolean(daemonLive);
         const flushRememberedSessionOnClose = () => {
           const st = useFontStore.getState();
-          const activeIds = st.activated.length ? st.activated : wantIds;
+          const activeIds = st.activated.length
+            ? st.activated
+            : !bootRestoreSettled && st.pendingActivate.length > 0
+              ? wantIds
+              : [];
           const names: string[] = [];
           const seen = new Set<string>();
           for (const id of activeIds) {
@@ -317,20 +322,21 @@ export function useHydrateFonts() {
           const live: string[] = [];
           const seen = new Set<string>();
           const seenFamilies = new Set<string>();
-          const consider = (id: string) => {
+          const consider = (id: string, allowSameFamily = false) => {
             if (seen.has(id)) return;
             const font = findFont(id, localFonts, google);
             // Strict count honesty: never synthesize phantom `g:` IDs for families outside the
             // library — prevents Activated / Session GDI count from ever exceeding font count.
             if (!font || font.source === "system") return;
             const famKey = font.family.trim().toLowerCase();
-            if (allow.has(famKey) && !seenFamilies.has(famKey)) {
-              seen.add(id);
-              seenFamilies.add(famKey);
-              live.push(id);
-            }
+            if (!allow.has(famKey)) return;
+            if (!allowSameFamily && seenFamilies.has(famKey)) return;
+            seen.add(id);
+            seenFamilies.add(famKey);
+            live.push(id);
           };
-          for (const id of wantIds) consider(id);
+          // Preserve all persisted IDs (including multi-cut static families in watched/local folders).
+          for (const id of wantIds) consider(id, true);
           const byFamily = new Map<string, string>();
           for (const font of [...google, ...localFonts]) {
             const key = font.family.trim().toLowerCase();
@@ -340,7 +346,7 @@ export function useHydrateFonts() {
             const key = name.trim().toLowerCase();
             if (!allow.has(key) || seenFamilies.has(key)) continue;
             const matchedId = byFamily.get(key);
-            if (matchedId) consider(matchedId);
+            if (matchedId) consider(matchedId, false);
           }
           return live;
         };
@@ -479,6 +485,7 @@ export function useHydrateFonts() {
               }
             }
             if (cancelled) return;
+            bootRestoreSettled = true;
             const stAfter = useFontStore.getState();
             const finalLive = live.filter((id) => !stAfter.pendingDeactivateSet.has(id));
             stAfter.restoreActivation(finalLive, []);
@@ -493,6 +500,7 @@ export function useHydrateFonts() {
             if (!cancelled) void syncManagedDocumentsRoot();
           })
           .catch(() => {
+            bootRestoreSettled = true;
             setBootRestoringIds(null);
             if (!cancelled) void syncManagedDocumentsRoot();
           });

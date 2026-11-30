@@ -43,8 +43,52 @@ let queued = false;
 let started = false;
 const unwatchers = new Map<string, () => void>();
 /** Tracks already-inspected/skipped watched file signatures (`normPath -> size:mtime` or `size:*`)
- *  so duplicate or filtered files are never re-imported or re-toasted on subsequent polls. */
+ *  so duplicate or filtered files are never re-imported or re-toasted on subsequent polls or restarts. */
+const WATCHED_SIGS_KEY = "fonths:watched-handled-sigs-v1";
+const MAX_PERSISTED_SIGS = 25_000;
 const handledWatchedSigs = new Map<string, string>();
+let sigsHydrated = false;
+let sigPersistTimer = 0;
+
+function ensureHandledSigsLoaded() {
+  if (sigsHydrated || typeof window === "undefined") return;
+  sigsHydrated = true;
+  try {
+    const raw = window.localStorage.getItem(WATCHED_SIGS_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed) {
+        if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string") {
+          handledWatchedSigs.set(entry[0], entry[1]);
+        }
+      }
+    }
+  } catch {
+    /* ignore malformed persisted cache */
+  }
+}
+
+function flushPersistedWatchedSigs() {
+  if (typeof window === "undefined") return;
+  if (sigPersistTimer) {
+    window.clearTimeout(sigPersistTimer);
+    sigPersistTimer = 0;
+  }
+  try {
+    const entries = Array.from(handledWatchedSigs.entries());
+    const trimmed = entries.length > MAX_PERSISTED_SIGS ? entries.slice(entries.length - MAX_PERSISTED_SIGS) : entries;
+    window.localStorage.setItem(WATCHED_SIGS_KEY, JSON.stringify(trimmed));
+  } catch {
+    /* quota/private mode */
+  }
+}
+
+function schedulePersistWatchedSigs() {
+  if (typeof window === "undefined") return;
+  if (sigPersistTimer) window.clearTimeout(sigPersistTimer);
+  sigPersistTimer = window.setTimeout(flushPersistedWatchedSigs, 400);
+}
 
 function fileSig(size: number | undefined, mtime?: number) {
   return mtime !== undefined ? `${size ?? 0}:${mtime}` : `${size ?? 0}:*`;
@@ -57,13 +101,16 @@ function sigMatches(stored: string | undefined, size: number | undefined, mtime:
 }
 
 export function clearWatchedFileMemory(root?: string) {
+  ensureHandledSigsLoaded();
   if (!root) {
     handledWatchedSigs.clear();
+    flushPersistedWatchedSigs();
     return;
   }
   for (const key of Array.from(handledWatchedSigs.keys())) {
     if (underWatch(key, root)) handledWatchedSigs.delete(key);
   }
+  flushPersistedWatchedSigs();
 }
 let managedUnwatch: (() => void) | null = null;
 let managedRootKey = "";
@@ -146,7 +193,8 @@ export async function addWatchedFolder(): Promise<void> {
       });
       if (!selection) return;
       const filtered = filterImportFiles(likes, analysis, selection);
-      const keptIdx = filtered.files.map((item) => likes.indexOf(item)).filter((i) => i >= 0);
+      const indexByLike = new Map(likes.map((item, idx) => [item, idx]));
+      const keptIdx = filtered.files.map((item) => indexByLike.get(item) ?? -1).filter((i) => i >= 0);
       const keptSet = new Set(keptIdx);
       originPaths = originPaths.filter((_, i) => keptSet.has(i));
       originSizes = originSizes.filter((_, i) => keptSet.has(i));
@@ -243,6 +291,7 @@ export async function addWatchedFolder(): Promise<void> {
       }
       // On incomplete/cancelled imports, only record explicitly skipped/filtered files plus
       // waves already processed so remaining un-imported files stay eligible on Sync / Finish import.
+      ensureHandledSigsLoaded();
       const keepOriginSet = new Set(originPaths.map(norm));
       const processedSet = new Set((result.processedPaths ?? []).map(norm));
       for (let i = 0; i < initialPaths.length; i += 1) {
@@ -251,7 +300,9 @@ export async function addWatchedFolder(): Promise<void> {
           handledWatchedSigs.set(key, fileSig(initialSizes[i]));
         }
       }
+      schedulePersistWatchedSigs();
     } else {
+      ensureHandledSigsLoaded();
       settledToast = true;
       toast.message(`Watching ${picked.name}`, {
         id: "watch-folder-op",
@@ -260,6 +311,7 @@ export async function addWatchedFolder(): Promise<void> {
       for (let i = 0; i < initialPaths.length; i += 1) {
         handledWatchedSigs.set(norm(initialPaths[i]!), fileSig(initialSizes[i]));
       }
+      schedulePersistWatchedSigs();
     }
     lastSig = "";
     void bindNativeWatch();
@@ -317,7 +369,16 @@ export async function editWatchedFolderRules(collectionId: string): Promise<void
   if (!folder?.watchPath) return;
   const root = folder.watchPath;
 
-  const listed = await listWatchFolder(root);
+  toast.loading(`Scanning ${folder.name}…`, {
+    id: "watch-folder-op",
+    description: "Reading font files on disk…",
+  });
+  let listed: Awaited<ReturnType<typeof listWatchFolder>>;
+  try {
+    listed = await listWatchFolder(root);
+  } finally {
+    toast.dismiss("watch-folder-op");
+  }
   if (!listed.paths.length) {
     toast.message(`${folder.name} has no font files yet`);
     return;
@@ -390,6 +451,7 @@ export async function refreshWatchedFolders(): Promise<void> {
     return;
   }
   if (!(await inDesktopShell())) return;
+  ensureHandledSigsLoaded();
   inflight = true;
   try {
     const { collections, localFonts, ignoredWatchedPaths, importOriginPaths, removeLocalFontsBatch } = useFontStore.getState();
@@ -465,13 +527,14 @@ export async function refreshWatchedFolders(): Promise<void> {
         freshMtimes.push(listed.mtimes[i] ?? 0);
       }
       if (linkExistingIds.length) {
+        const allLocals = useFontStore.getState().localFonts;
         const allowedSet = folder.importFilter
           ? new Set(
               filterOriginPathsByRule(
                 listed.paths,
                 root,
                 folder.importFilter,
-                localFonts.filter((f) => !f.originPath || !underWatch(f.originPath, root)),
+                allLocals,
                 listed.sizes,
               ).map(norm),
             )
@@ -505,12 +568,9 @@ export async function refreshWatchedFolders(): Promise<void> {
           dedupedSizes = deduped.keptIndices.map((idx) => freshSizes[idx] ?? 0);
         }
       }
-      const otherLocals = useFontStore
-        .getState()
-        .localFonts.filter((f) => !f.originPath || !underWatch(f.originPath, root));
       const filteredFresh =
         dedupedFresh.length && folder.importFilter
-          ? filterOriginPathsByRule(dedupedFresh, root, folder.importFilter, otherLocals, dedupedSizes)
+          ? filterOriginPathsByRule(dedupedFresh, root, folder.importFilter, useFontStore.getState().localFonts, dedupedSizes)
           : dedupedFresh;
       const filteredSet = new Set(filteredFresh.map(norm));
       if (
@@ -582,6 +642,7 @@ export async function refreshWatchedFolders(): Promise<void> {
         }
       }
     }
+    schedulePersistWatchedSigs();
     const sig = signature(allOrigins, allSizes, allMtimes);
     if (sig === lastSig) return;
     lastSig = sig;

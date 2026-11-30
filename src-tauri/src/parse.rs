@@ -1174,6 +1174,87 @@ pub fn open_system_fonts_folder() -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
+#[derive(Debug, Serialize, Clone)]
+pub struct WatchFolderListing {
+    pub paths: Vec<String>,
+    pub sizes: Vec<u64>,
+    pub mtimes: Vec<u64>,
+}
+
+fn is_watch_font_ext(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2")
+    )
+}
+
+/// Fast single-IPC recursive font directory scan (replaces N+1 JS readDir+stat round-trips).
+pub fn list_watch_folder_sync(dir: &Path) -> WatchFolderListing {
+    let mut paths = Vec::new();
+    let mut sizes = Vec::new();
+    let mut mtimes = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = vec![(dir.to_path_buf(), 0)];
+    while let Some((current, depth)) = stack.pop() {
+        if depth > 8 {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if ft.is_dir() {
+                if let Some(name) = entry.file_name().to_str()
+                    && !name.starts_with('.')
+                {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if !ft.is_file() && !ft.is_symlink() {
+                continue;
+            }
+            if !is_watch_font_ext(&path) {
+                continue;
+            }
+            let (size, mtime) = match entry.metadata() {
+                Ok(meta) => {
+                    let ms = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+                        .unwrap_or(0);
+                    (meta.len(), ms)
+                }
+                Err(_) => (0, 0),
+            };
+            paths.push(path.to_string_lossy().into_owned());
+            sizes.push(size);
+            mtimes.push(mtime);
+        }
+    }
+    WatchFolderListing {
+        paths,
+        sizes,
+        mtimes,
+    }
+}
+
+#[tauri::command]
+pub async fn list_watch_folder_native(dir: String) -> Result<WatchFolderListing, String> {
+    let target = PathBuf::from(dir);
+    tauri::async_runtime::spawn_blocking(move || list_watch_folder_sync(&target))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1474,6 +1555,31 @@ pub(crate) mod tests {
         assert_eq!(out[0].1, out[1].1);
         assert_eq!(out[0].1.len(), 64);
         assert_eq!(out[0].1, hex_sha256(fig));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_watch_folder_sync_filters_and_walks() {
+        let dir = std::env::temp_dir().join(format!("fm-watch-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sub = dir.join("Nested");
+        let hidden = dir.join(".git");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&hidden).unwrap();
+
+        let fig = include_bytes!("../../tests/fixtures/Figtree-wght.ttf");
+        std::fs::write(dir.join("Root.TTF"), fig).unwrap();
+        std::fs::write(sub.join("Nested.woff2"), b"wOF2data").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"ignore").unwrap();
+        std::fs::write(hidden.join("Secret.ttf"), fig).unwrap();
+
+        let listed = list_watch_folder_sync(&dir);
+        assert_eq!(listed.paths.len(), 2, "only non-hidden font files");
+        assert_eq!(listed.sizes.len(), 2);
+        assert_eq!(listed.mtimes.len(), 2);
+        assert!(listed.paths.iter().any(|p| p.ends_with("Root.TTF")));
+        assert!(listed.paths.iter().any(|p| p.ends_with("Nested.woff2")));
+        assert!(listed.sizes.iter().all(|&s| s > 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

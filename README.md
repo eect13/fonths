@@ -1,4 +1,4 @@
-# Fonths 2.11.0
+# Fonths 2.11.1
 
 A high-performance, zero-background-RAM Windows desktop font manager built with **Tauri v2 (Rust 1.100.0, edition 2024)**, **100% pure-Rust Google Fontations (`read-fonts` + `skrifa`) + `harfrust` + `tiny-skia`**, **`rayon`**, a **zero-copy `font://` custom URI protocol**, and **React 19 + Vite 8 Rolldown**. Scan, inspect, preview with 100% OpenType fidelity, organize, and activate Google Fonts and local typefaces in **Adobe Photoshop / Illustrator / InDesign, Microsoft Word, Affinity, CorelDRAW, and Figma**—**without permanently installing them into `C:\Windows\Fonts`**.
 
@@ -6,8 +6,9 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 
 ---
 
-## Core Architecture (v2.11.0)
+## Core Architecture (v2.11.1)
 
+- **Instant Watched Folder Import Rules & Strict Reopen Persistence (`parse.rs`, `open-fonts.ts`, `import-options-dialog.tsx`, `import-options.ts`, `watch-folder.ts`, `hydrate.ts`, `session.rs`):** Replaces sequential JS `readDir`/`stat` IPC round-trips with a single native Rust `list_watch_folder_native` command; memoizes `ImportOptionsDialog` family grouping & defers search so toggling checkboxes stays instant ($O(N)$ filtering); persists skipped watched-file signatures across restarts; strictly enforces saved folder rules (never re-enabling unchecked WOFF2, Italic, Static, or static cuts under existing folder Variable Fonts on reopen); preserves global smart defaults when editing per-folder rules; prevents `Deactivate all` close-flushes from resurrecting old active lists; adopts all sibling cuts in watched families; and reports cold-boot restore as `"register"`.
 - **Inspector Static `Weights` Tab (`font-inspector.tsx`):** Static font families display a **`Sample | Weights | OpenType | Custom`** switcher showing live specimens for every sibling weight/italic cut (`400`, `400 Italic`, `700`, etc.) so you can inspect and jump across cuts in one view.
 - **Watched Folder Smart Import Checklists, Full Conflict List & Nested Support (`import-options-dialog.tsx`, `import-options.ts`, `import-collision.ts`, `watch-folder.ts`, `folder-helpers.ts`, `store.ts`):** Adds a searchable **`Fonts to import`** checklist (family + expandable per-file checkboxes), removes the 8-row cap on `Variable & Static files detected`, extends static-vs-VF trimming to width/optical Variable Fonts (`[wdth,wght]`, `[opsz,wght]`), infers `Family/static/*.ttf` parent names, limits collision prompts to real on-disk/system fonts (never un-downloaded catalog entries), keeps `autoActivate` off by default in watch rules, isolates per-folder exclusions from global defaults, preserves multi-face TTC / nested folder memberships via `(originPath, faceIndex)` indexing, and keeps background watch scans out of active library view (`focusCollection: false`).
 - **Duplicates Tab: `System > Google Fonts > Local` + Exact Byte Copies (`duplicate-pure.ts`, `duplicate-engine.ts`, `duplicate-finder.tsx`):** Compares Local ↔ Local files strictly by exact byte identity (SHA-256 / `0`-byte diff, preventing false positives on Bold vs. Bold Wide or altered kerning builds) while detecting cross-source overlaps across **System Fonts**, **Google Fonts**, and **Local Files** using strict keep priority (`System > Google Fonts > Local`), quick scope filters (`All | Exact local files | System & Google`), and difference pills.
@@ -63,7 +64,7 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 
 ## Font Engine Comparison: FontBase vs. MainType vs. NexusFont vs. Fonths
 
-| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.11.0** |
+| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.11.1** |
 | --- | --- | --- | --- | --- |
 | **Runtime & UI** | Electron (Chromium + Node.js) | Native C++ / Win32 + `FmsService` | Native Delphi / Win32 | **Tauri v2 (Rust 1.100, 2024) + Pure-Rust Fontations/HarfRust + React 19 + Vite 8** |
 | **Watched / Local Folders** | Copies or links into `~/FontBase`; `Providers/Google` | SQLite vault + synced disk folders | In-place folder references | **Strictly in-place Watched Folders + ETag/304 Ask-Before-Sync `Providers\Google` + 1-click VF Optimize** |
@@ -97,8 +98,8 @@ npm run test:desktop
 npx tauri build
 ```
 Installers are written to:
-- `src-tauri/target/release/bundle/nsis/Fonths_2.11.0_x64-setup.exe`
-- `src-tauri/target/release/bundle/msi/Fonths_2.11.0_x64_en-US.msi`
+- `src-tauri/target/release/bundle/nsis/Fonths_2.11.1_x64-setup.exe`
+- `src-tauri/target/release/bundle/msi/Fonths_2.11.1_x64_en-US.msi`
 
 See [docs/ARCHITECTURE-2.0.0.md](docs/ARCHITECTURE-2.0.0.md) for historical architecture notes.
 

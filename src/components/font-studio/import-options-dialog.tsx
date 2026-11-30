@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, FolderSearch, Layers, Search, Sparkles, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,8 +40,10 @@ export function ImportOptionsDialog() {
   const [req, setReq] = useState<ImportOptionsRequest | null>(null);
   const [selection, setSelection] = useState<ImportOptionsSelection | null>(null);
   const [fontQuery, setFontQuery] = useState("");
+  const deferredQuery = useDeferredValue(fontQuery);
   const [expandedFamilies, setExpandedFamilies] = useState<Set<string>>(new Set());
   const [showAllFamilies, setShowAllFamilies] = useState(false);
+  const [showAllConflicts, setShowAllConflicts] = useState(false);
 
   useEffect(() => {
     return subscribeImportOptions((next) => {
@@ -49,6 +51,7 @@ export function ImportOptionsDialog() {
       setFontQuery("");
       setExpandedFamilies(new Set());
       setShowAllFamilies(false);
+      setShowAllConflicts(false);
       const globalRule = loadSavedImportRule();
       setSelection(
         next
@@ -65,34 +68,47 @@ export function ImportOptionsDialog() {
 
   const analysis = req?.analysis ?? null;
 
-  const preview = useMemo(() => {
-    if (!analysis || !selection) {
-      return { selectedCount: 0, skippedCount: 0, replaceCount: 0 };
-    }
-    const stubFiles = analysis.files.map((f) => ({
-      name: f.name,
-      size: f.size,
-      webkitRelativePath: f.relativePath,
-    }));
-    const res = filterImportFiles(stubFiles, analysis, selection);
-    return {
-      selectedCount: res.files.length,
-      skippedCount: res.skippedCount,
-      replaceCount: res.replaceExistingLocalIds.length,
-    };
-  }, [analysis, selection]);
+  const stubFiles = useMemo(
+    () =>
+      analysis
+        ? analysis.files.map((f) => ({
+            name: f.name,
+            size: f.size,
+            webkitRelativePath: f.relativePath,
+          }))
+        : [],
+    [analysis],
+  );
+
+  // Extract primitives so toggling per-family/file checkboxes or autoActivate never rebuilds familyGroups.
+  const varStaticMode = selection?.varStaticMode;
+  const includeVariable = selection?.includeVariable;
+  const includeStatic = selection?.includeStatic;
+  const includeItalic = selection?.includeItalic;
+  const fmtTtf = selection?.formats.ttf;
+  const fmtOtf = selection?.formats.otf;
+  const fmtTtc = selection?.formats.ttc;
+  const fmtWoff2 = selection?.formats.woff2;
+  const fmtWoff = selection?.formats.woff;
 
   // Group files that pass the current global rule (format/kind/variable) into families
   // so users can toggle whole families or expand to check/uncheck individual font files.
   const familyGroups = useMemo(() => {
-    if (!analysis || !selection) return [];
-    const stubFiles = analysis.files.map((f) => ({
-      name: f.name,
-      size: f.size,
-      webkitRelativePath: f.relativePath,
-    }));
+    if (!analysis || varStaticMode === undefined) return [];
     const globalOnlySel: ImportOptionsSelection = {
-      ...selection,
+      varStaticMode,
+      replaceExistingOpposite: false,
+      includeVariable: Boolean(includeVariable),
+      includeStatic: Boolean(includeStatic),
+      includeItalic: Boolean(includeItalic),
+      formats: {
+        ttf: Boolean(fmtTtf),
+        otf: Boolean(fmtOtf),
+        ttc: Boolean(fmtTtc),
+        woff2: Boolean(fmtWoff2),
+        woff: Boolean(fmtWoff),
+      },
+      autoActivate: false,
       excludeFamilies: [],
       excludeFiles: [],
     };
@@ -117,7 +133,91 @@ export function ImportOptionsDialog() {
       byFam.set(key, slot);
     });
     return Array.from(byFam.values()).sort((a, b) => a.label.localeCompare(b.label));
-  }, [analysis, selection]);
+  }, [
+    analysis,
+    stubFiles,
+    varStaticMode,
+    includeVariable,
+    includeStatic,
+    includeItalic,
+    fmtTtf,
+    fmtOtf,
+    fmtTtc,
+    fmtWoff2,
+    fmtWoff,
+  ]);
+
+  const excludedFamSet = useMemo(
+    () =>
+      new Set(
+        (selection?.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean),
+      ),
+    [selection?.excludeFamilies],
+  );
+
+  const excludedFileSet = useMemo(
+    () =>
+      new Set(
+        (selection?.excludeFiles ?? [])
+          .map((s) => s.replace(/\\/g, "/").replace(/^\/+/, "").trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    [selection?.excludeFiles],
+  );
+
+  const isWatch = req?.mode === "watch";
+  const replaceOpposite = Boolean(selection?.replaceExistingOpposite);
+
+  const preview = useMemo(() => {
+    if (!analysis || !selection) {
+      return { selectedCount: 0, skippedCount: 0, replaceCount: 0 };
+    }
+    let selectedCount = 0;
+    const selectedFamilies = new Set<string>();
+    for (const g of familyGroups) {
+      const famExcluded =
+        excludedFamSet.has(g.key) || g.files.some((f) => excludedFamSet.has(f.familyKey));
+      if (famExcluded) continue;
+      let groupSelected = 0;
+      for (const f of g.files) {
+        if (!excludedFileSet.has(normalizeExcludedFileKey(f))) {
+          groupSelected += 1;
+        }
+      }
+      if (groupSelected > 0) {
+        selectedCount += groupSelected;
+        selectedFamilies.add(g.key);
+      }
+    }
+    let replaceCount = 0;
+    if (!isWatch && replaceOpposite && selection.varStaticMode !== "both") {
+      const replaceIds = new Set<string>();
+      for (const c of analysis.varStaticConflicts) {
+        if (!selectedFamilies.has(c.familyKey)) continue;
+        if (selection.varStaticMode === "variable") {
+          for (const id of c.existingStaticIds) replaceIds.add(id);
+        } else if (selection.varStaticMode === "static") {
+          for (const id of c.existingVariableIds) replaceIds.add(id);
+        }
+      }
+      replaceCount = replaceIds.size;
+    }
+    return {
+      selectedCount,
+      skippedCount: Math.max(0, analysis.totalFiles - selectedCount),
+      replaceCount,
+    };
+  }, [analysis, selection, familyGroups, excludedFamSet, excludedFileSet, isWatch, replaceOpposite]);
+
+  const matchingGroups = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase();
+    if (!q) return familyGroups;
+    return familyGroups.filter(
+      (g) =>
+        g.label.toLowerCase().includes(q) ||
+        g.files.some((f) => f.name.toLowerCase().includes(q)),
+    );
+  }, [familyGroups, deferredQuery]);
 
   const open = Boolean(req && analysis && selection);
   if (!open || !req || !analysis || !selection) {
@@ -128,7 +228,6 @@ export function ImportOptionsDialog() {
     );
   }
 
-  const isWatch = req.mode === "watch";
   const hasConflicts = analysis.varStaticConflicts.length > 0;
   const hasCrossLibrary = analysis.varStaticConflicts.some(
     (c) => c.existingVariableIds.length > 0 || c.existingStaticIds.length > 0,
@@ -216,7 +315,10 @@ export function ImportOptionsDialog() {
                 data-testid="import-conflicts-list"
                 className="max-h-44 space-y-1 overflow-y-auto pr-1 text-[11px] text-muted-foreground"
               >
-                {analysis.varStaticConflicts.map((c) => {
+                {(showAllConflicts
+                  ? analysis.varStaticConflicts
+                  : analysis.varStaticConflicts.slice(0, 80)
+                ).map((c) => {
                   const parts: string[] = [];
                   if (c.batchVariableCount) parts.push(`${c.batchVariableCount} variable`);
                   if (c.batchStaticCount) parts.push(`${c.batchStaticCount} static`);
@@ -233,6 +335,16 @@ export function ImportOptionsDialog() {
                     </div>
                   );
                 })}
+                {analysis.varStaticConflicts.length > 80 && !showAllConflicts ? (
+                  <button
+                    type="button"
+                    data-testid="import-conflicts-show-all"
+                    className="mt-1 w-full rounded border border-border py-1 text-center text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                    onClick={() => setShowAllConflicts(true)}
+                  >
+                    Show all {analysis.varStaticConflicts.length.toLocaleString()} families
+                  </button>
+                ) : null}
               </div>
 
               <div className="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-3">
@@ -457,20 +569,6 @@ export function ImportOptionsDialog() {
             </section>
 
           {familyGroups.length > 0 ? (() => {
-            const excludedFamSet = new Set(
-              (selection.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean),
-            );
-            const excludedFileSet = new Set(
-              (selection.excludeFiles ?? []).map((s) => s.replace(/\\/g, "/").replace(/^\/+/, "").trim().toLowerCase()).filter(Boolean),
-            );
-            const q = fontQuery.trim().toLowerCase();
-            const matchingGroups = q
-              ? familyGroups.filter(
-                  (g) =>
-                    g.label.toLowerCase().includes(q) ||
-                    g.files.some((f) => f.name.toLowerCase().includes(q)),
-                )
-              : familyGroups;
             const MAX_RENDER = 150;
             const visibleGroups = showAllFamilies ? matchingGroups : matchingGroups.slice(0, MAX_RENDER);
 

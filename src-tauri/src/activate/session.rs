@@ -748,7 +748,7 @@ fn seed_restore_progress(
     if let Ok(mut p) = bulk().progress.lock() {
         p.running = initial_total > 0;
         p.paused = false;
-        p.kind = "download".into();
+        p.kind = "register".into();
         p.done = initial_done as u32;
         p.total = initial_total as u32;
         p.failed = 0;

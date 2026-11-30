@@ -638,6 +638,7 @@ pub fn run() {
             parse::index_font_paths,
             parse::diff_font_bytes,
             parse::diff_font_paths,
+            parse::list_watch_folder_native,
             parse::list_system_fonts,
             parse::open_system_fonts_folder,
         ])
