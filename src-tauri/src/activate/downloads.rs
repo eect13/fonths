@@ -790,11 +790,24 @@ pub fn drain_download_queue(
                 heal.add(heal_family_google_names(&app, &family, false));
             }
             heal_acc.add(heal);
-            let (n, cause) = if repair_files_only(&family) {
+            let (mut n, mut cause) = if repair_files_only(&family) {
                 (1, RegisterFailKind::NoneTried)
             } else {
                 register_intact_family_detailed(&app, &family)
             };
+            if n == 0 && !repair_files_only(&family) && family_soft_try_add_then_settle(&family) {
+                clear_session_gdi_refused(&family);
+                let slug = slug_family(&family);
+                for dir in family_locations(&app, &family) {
+                    upgrade_legacy_cbdt_color_emoji_dir(&dir, &family);
+                    clear_settled_add_zero_provenance(&dir);
+                    let _ = pull_emoji_upstream_color_ttf(&client, &family, &slug, &dir);
+                    install_compat_pack(&client, &dir, &family, &slug);
+                }
+                let (retry_n, retry_cause) = register_intact_family_detailed(&app, &family);
+                n = retry_n;
+                cause = retry_cause;
+            }
             if n == 0 {
                 let real_add_zero = matches!(cause, RegisterFailKind::AddReturnedZero);
                 if (real_add_zero || family_known_gdi_session_incapable(&family))

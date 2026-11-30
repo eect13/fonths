@@ -8,11 +8,13 @@
 
 export type FontFileFormat = "ttf" | "otf" | "ttc" | "woff2" | "woff";
 export type VarStaticMode = "variable" | "static" | "both";
+export type FormatDedupeMode = "prefer-ttf" | "prefer-otf" | "keep-all";
 export type ImportSourceMode = "upload" | "watch";
 export type ImportPresetId = "smart" | "static-desktop" | "all";
 
 export interface SavedImportRule {
   varStaticMode: VarStaticMode;
+  formatDedupeMode?: FormatDedupeMode;
   includeVariable: boolean;
   includeStatic: boolean;
   includeItalic: boolean;
@@ -62,12 +64,20 @@ export interface VarStaticConflict {
   existingStaticIds: string[];
 }
 
+export interface FormatConflict {
+  familyKey: string;
+  familyLabel: string;
+  formats: FontFileFormat[];
+  duplicateFaceCount: number;
+}
+
 export interface ImportBatchAnalysis {
   totalFiles: number;
   totalBytes: number;
   files: ClassifiedFontFile[];
   familyCount: number;
   varStaticConflicts: VarStaticConflict[];
+  formatConflicts: FormatConflict[];
   variableCount: number;
   staticCount: number;
   staticUprightCount: number;
@@ -80,6 +90,7 @@ export interface ImportBatchAnalysis {
 
 export interface ImportOptionsSelection {
   varStaticMode: VarStaticMode;
+  formatDedupeMode?: FormatDedupeMode;
   replaceExistingOpposite: boolean;
   includeVariable: boolean;
   includeStatic: boolean;
@@ -515,12 +526,56 @@ export function analyzeImportBatch(
   const hasDesktop = formats.ttf + formats.otf + formats.ttc > 0;
   const hasWebOnly = formats.woff + formats.woff2 > 0;
 
+  // Detect duplicate multi-format exports of the same font face (e.g. Arial.ttf + Arial.otf + Arial.woff2).
+  const byFaceExts = new Map<
+    string,
+    { familyKey: string; familyLabel: string; exts: Set<FontFileFormat> }
+  >();
+  for (const item of classified) {
+    const famKey = item.conflictFamilyKey || item.familyKey;
+    const faceKey = faceKeyForFormatDedupe(item);
+    const entry = byFaceExts.get(faceKey) ?? {
+      familyKey: famKey,
+      familyLabel: byFamily.get(famKey)?.label || item.familyLabel,
+      exts: new Set<FontFileFormat>(),
+    };
+    entry.exts.add(item.ext);
+    byFaceExts.set(faceKey, entry);
+  }
+  const formatConflictByFam = new Map<
+    string,
+    { familyKey: string; familyLabel: string; exts: Set<FontFileFormat>; duplicateFaceCount: number }
+  >();
+  for (const face of byFaceExts.values()) {
+    if (face.exts.size < 2) continue;
+    const slot = formatConflictByFam.get(face.familyKey) ?? {
+      familyKey: face.familyKey,
+      familyLabel: face.familyLabel,
+      exts: new Set<FontFileFormat>(),
+      duplicateFaceCount: 0,
+    };
+    for (const ext of face.exts) slot.exts.add(ext);
+    slot.duplicateFaceCount += 1;
+    formatConflictByFam.set(face.familyKey, slot);
+  }
+  const formatConflicts: FormatConflict[] = Array.from(formatConflictByFam.values())
+    .map((slot) => ({
+      familyKey: slot.familyKey,
+      familyLabel: slot.familyLabel,
+      formats: (["ttf", "otf", "ttc", "woff2", "woff"] as FontFileFormat[]).filter((f) =>
+        slot.exts.has(f),
+      ),
+      duplicateFaceCount: slot.duplicateFaceCount,
+    }))
+    .sort((a, b) => a.familyLabel.localeCompare(b.familyLabel));
+
   return {
     totalFiles: classified.length,
     totalBytes,
     files: classified,
     familyCount: byFamily.size,
     varStaticConflicts,
+    formatConflicts,
     variableCount,
     staticCount,
     staticUprightCount,
@@ -532,7 +587,15 @@ export function analyzeImportBatch(
   };
 }
 
-/** Smart defaults: always prefer Variable when Variable+Static overlap exists; skip WOFF/WOFF2 if desktop TTF/OTF exists. */
+export function faceKeyForFormatDedupe(
+  item: Pick<ClassifiedFontFile, "name" | "familyKey" | "conflictFamilyKey">,
+): string {
+  const fam = item.conflictFamilyKey || item.familyKey || "";
+  const stemKey = item.name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return `${fam}::${stemKey}`;
+}
+
+/** Smart defaults: always prefer Variable when Variable+Static overlap exists; keep TTF priority on multi-format exports; skip WOFF/WOFF2 if desktop TTF/OTF exists. */
 export function defaultImportSelection(
   analysis: ImportBatchAnalysis,
   mode?: ImportSourceMode,
@@ -548,6 +611,7 @@ export function defaultImportSelection(
   );
   return {
     varStaticMode: defaultVarStaticMode,
+    formatDedupeMode: "prefer-ttf",
     replaceExistingOpposite: hasCrossLibrary,
     includeVariable: true,
     includeStatic: true,
@@ -566,14 +630,16 @@ export function defaultImportSelection(
 /**
  * Only prompt when smart options add real value:
  * - Variable + Static overlap (inside batch or with existing local library), OR
+ * - Same font face present in multiple formats (e.g. TTF + OTF + WOFF2), OR
  * - Mixed desktop + web-only formats (e.g. TTF + WOFF2), OR
  * - Multiple distinct file formats (e.g. TTF + OTF), OR
  * - Multi-file bundle (>= 6 files).
- * Keeps small clean drops (1-5 files, 1 format, no Var/Static overlap) 1-click instant.
+ * Keeps small clean drops (1-5 files, 1 format, no overlap) 1-click instant.
  */
 export function shouldPromptImportOptions(analysis: ImportBatchAnalysis): boolean {
   if (analysis.totalFiles === 0) return false;
   if (analysis.varStaticConflicts.length > 0) return true;
+  if (analysis.formatConflicts.length > 0) return true;
   if (analysis.hasDesktop && analysis.hasWebOnly) return true;
   if (analysis.presentFormats.length >= 2) return true;
   if (analysis.totalFiles >= 6) return true;
@@ -631,6 +697,41 @@ export function filterImportFiles<T extends MinimalFileLike>(
     }
   }
 
+  // 5. Same-face multi-format duplicate prevention (e.g. Arial.ttf + Arial.otf).
+  const fmtDedupe = selection.formatDedupeMode ?? "prefer-ttf";
+  if (fmtDedupe !== "keep-all" && selectedItems.length > 1) {
+    const rankMap: Record<FontFileFormat, number> =
+      fmtDedupe === "prefer-otf"
+        ? { otf: 0, ttf: 1, ttc: 2, woff2: 3, woff: 4 }
+        : { ttf: 0, otf: 1, ttc: 2, woff2: 3, woff: 4 };
+    const bestByFace = new Map<string, { bestRank: number; exts: Set<FontFileFormat> }>();
+    for (const item of selectedItems) {
+      const fk = faceKeyForFormatDedupe(item);
+      const r = rankMap[item.ext];
+      const slot = bestByFace.get(fk);
+      if (!slot) {
+        bestByFace.set(fk, { bestRank: r, exts: new Set([item.ext]) });
+      } else {
+        slot.exts.add(item.ext);
+        if (r < slot.bestRank) slot.bestRank = r;
+      }
+    }
+    const deduped: T[] = [];
+    const dedupedItems: ClassifiedFontFile[] = [];
+    for (let i = 0; i < selectedItems.length; i += 1) {
+      const item = selectedItems[i]!;
+      const slot = bestByFace.get(faceKeyForFormatDedupe(item));
+      if (!slot || slot.exts.size < 2 || rankMap[item.ext] === slot.bestRank) {
+        deduped.push(selected[i]!);
+        dedupedItems.push(item);
+      }
+    }
+    selected.length = 0;
+    selected.push(...deduped);
+    selectedItems.length = 0;
+    selectedItems.push(...dedupedItems);
+  }
+
   // Determine existing opposite-kind local font IDs to replace when requested.
   const replaceIds = new Set<string>();
   if (selection.replaceExistingOpposite && selection.varStaticMode !== "both") {
@@ -667,6 +768,7 @@ export function toSavedImportRule(selection: ImportOptionsSelection): SavedImpor
   );
   return {
     varStaticMode: selection.varStaticMode,
+    formatDedupeMode: selection.formatDedupeMode ?? "prefer-ttf",
     includeVariable: selection.includeVariable,
     includeStatic: selection.includeStatic,
     includeItalic: selection.includeItalic,
@@ -686,9 +788,14 @@ export function loadSavedImportRule(): SavedImportRule | null {
     if (!o || typeof o !== "object") return null;
     const mode: VarStaticMode =
       o.varStaticMode === "static" || o.varStaticMode === "both" ? o.varStaticMode : "variable";
+    const fmtDedupe: FormatDedupeMode =
+      o.formatDedupeMode === "prefer-otf" || o.formatDedupeMode === "keep-all"
+        ? o.formatDedupeMode
+        : "prefer-ttf";
     const fmt = (o.formats ?? {}) as Partial<Record<FontFileFormat, unknown>>;
     return {
       varStaticMode: mode,
+      formatDedupeMode: fmtDedupe,
       includeVariable: o.includeVariable !== false,
       includeStatic: o.includeStatic !== false,
       includeItalic: o.includeItalic !== false,
@@ -712,6 +819,7 @@ export function saveImportRule(rule: SavedImportRule): void {
     // Strip folder-specific font/file exclusions so global defaults never inherit another folder's checklist.
     const globalRule: SavedImportRule = {
       varStaticMode: rule.varStaticMode,
+      formatDedupeMode: rule.formatDedupeMode ?? "prefer-ttf",
       includeVariable: rule.includeVariable,
       includeStatic: rule.includeStatic,
       includeItalic: rule.includeItalic,
@@ -743,6 +851,7 @@ export function presetSelection(
     return {
       ...smart,
       varStaticMode: "static",
+      formatDedupeMode: "prefer-ttf",
       includeVariable: false,
       includeStatic: true,
       includeItalic: true,
@@ -758,6 +867,7 @@ export function presetSelection(
   return {
     ...smart,
     varStaticMode: "both",
+    formatDedupeMode: "keep-all",
     includeVariable: true,
     includeStatic: true,
     includeItalic: true,
@@ -779,10 +889,12 @@ export function activeImportPreset(
     analysis.staticCount > 0 && analysis.hasDesktop
       ? ["smart", "static-desktop", "all"]
       : ["smart", "all"];
+  const selDedupe = selection.formatDedupeMode ?? "prefer-ttf";
   for (const id of candidates) {
     const p = presetSelection(analysis, id);
     if (
       selection.varStaticMode === p.varStaticMode &&
+      (analysis.formatConflicts.length === 0 || selDedupe === p.formatDedupeMode) &&
       selection.includeVariable === p.includeVariable &&
       selection.includeStatic === p.includeStatic &&
       selection.includeItalic === p.includeItalic &&
@@ -809,6 +921,10 @@ export function selectionFromSavedRule(
 ): ImportOptionsSelection {
   const smart = defaultImportSelection(analysis, mode);
   if (!saved) return smart;
+  const formatDedupeMode: FormatDedupeMode =
+    saved.formatDedupeMode === "prefer-otf" || saved.formatDedupeMode === "keep-all"
+      ? saved.formatDedupeMode
+      : "prefer-ttf";
   const excludeFamilies = Array.from(
     new Set((saved.excludeFamilies ?? []).map(normalizeImportFamilyKey).filter(Boolean)),
   );
@@ -823,6 +939,7 @@ export function selectionFromSavedRule(
     return {
       ...smart,
       varStaticMode: saved.varStaticMode,
+      formatDedupeMode,
       includeVariable: saved.includeVariable,
       includeStatic: saved.includeStatic,
       includeItalic: saved.includeItalic,
@@ -868,6 +985,7 @@ export function selectionFromSavedRule(
   return {
     ...smart,
     varStaticMode,
+    formatDedupeMode,
     includeVariable,
     includeStatic,
     includeItalic,

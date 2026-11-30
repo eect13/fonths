@@ -229,12 +229,11 @@ export function Sidebar({
               }}
               menu={<ActivatedDeactivateMenuItem />}
             />
-            {settledCount > 0 ? (
-              <p className="px-2.5 pb-1 text-[10px] tabular-nums text-muted-foreground">
-                Live {counts.activated.toLocaleString()} · Settled {settledCount.toLocaleString()} · Google{" "}
-                {counts.gfonts.toLocaleString()} · Disk {diskCount.toLocaleString()}
-              </p>
-            ) : null}
+            <p className="px-2.5 pb-1 text-[10px] tabular-nums text-muted-foreground">
+              Live {counts.activated.toLocaleString()}
+              {settledCount > 0 ? ` · Settled ${settledCount.toLocaleString()}` : ""} · Google{" "}
+              {counts.gfonts.toLocaleString()} · Disk {diskCount.toLocaleString()}
+            </p>
             <SidebarRow
               active={scope === "favorites"}
               onClick={() => go("favorites")}

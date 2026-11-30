@@ -4,6 +4,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { fontDisplayName } from "../src/lib/fonts/axes.ts";
+import {
+  analyzeImportBatch,
+  defaultImportSelection,
+  filterImportFiles,
+  filterOriginPathsByRule,
+} from "../src/lib/fonts/import-options.ts";
 
 const root = process.cwd();
 const readLocal = (rel) => readFileSync(join(root, rel), "utf8");
@@ -58,4 +64,90 @@ test("v2.12.0 local/watched multi-cut registration, local retry, reopen adoption
   assert.match(winfontRs, /path_to_family/);
   assert.match(winfontRs, /super::resolve_register_font_family\(&gdi, None\)/);
   assert.match(sessionRs, /upgrade_legacy_cbdt_color_emoji_dir/);
+});
+
+test("v2.12.1 multi-format duplicate detection (Prefer TTF vs Prefer OTF vs Keep all), always-visible sidebar counts & Emoji auto-heal", () => {
+  // 1. Format duplicate detection across TTF/OTF/WOFF2/WOFF on the same face
+  const mixedFiles = [
+    { name: "Arial-Regular.ttf", size: 90_000 },
+    { name: "Arial-Regular.otf", size: 88_000 },
+    { name: "Arial-Regular.woff2", size: 42_000 },
+    { name: "Arial-Regular.woff", size: 55_000 },
+    { name: "Arial-Bold.ttf", size: 92_000 },
+    { name: "Arial-Bold.otf", size: 91_000 },
+  ];
+  const analysis = analyzeImportBatch(mixedFiles, []);
+  assert.equal(analysis.formatConflicts.length, 1);
+  assert.equal(analysis.formatConflicts[0].familyLabel, "Arial");
+  assert.deepEqual(analysis.formatConflicts[0].formats, ["ttf", "otf", "woff2", "woff"]);
+  assert.equal(analysis.formatConflicts[0].duplicateFaceCount, 2);
+
+  // When both TTF and OTF (plus web) are checked:
+  const allFormatsEnabled = { ttf: true, otf: true, ttc: true, woff2: true, woff: true };
+  const baseSel = defaultImportSelection(analysis, "watch");
+
+  const keptTtf = filterImportFiles(mixedFiles, analysis, {
+    ...baseSel,
+    formats: allFormatsEnabled,
+    formatDedupeMode: "prefer-ttf",
+  });
+  assert.deepEqual(keptTtf.files.map((f) => f.name), ["Arial-Regular.ttf", "Arial-Bold.ttf"]);
+
+  const keptOtf = filterImportFiles(mixedFiles, analysis, {
+    ...baseSel,
+    formats: allFormatsEnabled,
+    formatDedupeMode: "prefer-otf",
+  });
+  assert.deepEqual(keptOtf.files.map((f) => f.name), ["Arial-Regular.otf", "Arial-Bold.otf"]);
+
+  const keptAll = filterImportFiles(mixedFiles, analysis, {
+    ...baseSel,
+    formats: allFormatsEnabled,
+    formatDedupeMode: "keep-all",
+  });
+  assert.equal(keptAll.files.length, 6);
+
+  // Strict watch rule honors formatDedupeMode across background rescans
+  const keptWatchOtf = filterOriginPathsByRule(
+    [
+      "C:\\Fonts\\Arial-Regular.ttf",
+      "C:\\Fonts\\Arial-Regular.otf",
+      "C:\\Fonts\\Arial-Bold.ttf",
+      "C:\\Fonts\\Arial-Bold.otf",
+    ],
+    "C:\\Fonts",
+    {
+      varStaticMode: "variable",
+      formatDedupeMode: "prefer-otf",
+      includeVariable: true,
+      includeStatic: true,
+      includeItalic: true,
+      formats: allFormatsEnabled,
+      autoActivate: false,
+    },
+    [],
+    [90_000, 88_000, 92_000, 91_000],
+  );
+  assert.deepEqual(keptWatchOtf, [
+    "C:\\Fonts\\Arial-Regular.otf",
+    "C:\\Fonts\\Arial-Bold.otf",
+  ]);
+
+  // 2. Sidebar counts line always renders Live · Google · Disk and gates Settled N inside the template
+  const sidebar = readLocal("src/components/font-studio/sidebar.tsx");
+  assert.match(sidebar, /Live \{counts\.activated\.toLocaleString\(\)\}/);
+  assert.match(sidebar, /\{settledCount > 0 \? ` · Settled \$\{settledCount\.toLocaleString\(\)\}` : ""\}/);
+  assert.doesNotMatch(sidebar, /\{settledCount > 0 \?\s*<p/);
+
+  // 3. Emoji fast-path auto-heals legacy folders with install_compat_pack before settling
+  const downloadsRs = readLocal("src-tauri/src/activate/downloads.rs");
+  assert.match(
+    downloadsRs,
+    /if n == 0 && !repair_files_only\(&family\) && family_soft_try_add_then_settle\(&family\)[\s\S]*?install_compat_pack/,
+  );
+
+  // 4. Dialog exposes Duplicate formats section & 3-way Prefer TTF / Prefer OTF / Keep all controls
+  const dlg = readLocal("src/components/font-studio/import-options-dialog.tsx");
+  assert.match(dlg, /data-testid="import-format-conflicts"/);
+  assert.match(dlg, /data-testid=\{`import-format-dedupe-\$\{opt\.mode\}`\}/);
 });
