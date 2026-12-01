@@ -143,12 +143,7 @@ export function Sidebar({
   const recentCount = useFontStore((s) => s.recentIds.length);
   const recentIds = useFontStore((s) => s.recentIds);
   const activated = useFontStore((s) => s.activated);
-  const settledFamilies = useFontStore((s) => s.settledFamilies);
-  const diskFamilySet = useFontStore((s) => s.diskFamilySet);
-  const settledCount = useMemo(
-    () => settledFamilies.filter((name) => diskFamilySet.has(name.trim().toLowerCase())).length,
-    [settledFamilies, diskFamilySet],
-  );
+  const settledCount = useFontStore((s) => s.settledFamilies.length);
   const diskCount = useFontStore((s) => s.diskFamilies.length);
   const favorites = useFontStore((s) => s.favorites);
   const collections = useFontStore((s) => s.collections);
@@ -230,8 +225,7 @@ export function Sidebar({
               menu={<ActivatedDeactivateMenuItem />}
             />
             <p className="px-2.5 pb-1 text-[10px] tabular-nums text-muted-foreground">
-              Live {counts.activated.toLocaleString()}
-              {settledCount > 0 ? ` · Settled ${settledCount.toLocaleString()}` : ""} · Google{" "}
+              Live {counts.activated.toLocaleString()} · Settled {settledCount.toLocaleString()} · Google{" "}
               {counts.gfonts.toLocaleString()} · Disk {diskCount.toLocaleString()}
             </p>
             <SidebarRow

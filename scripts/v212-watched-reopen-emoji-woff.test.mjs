@@ -48,9 +48,9 @@ test("v2.12.0 local/watched multi-cut registration, local retry, reopen adoption
   assert.match(osActivate, /localToRetry/);
   assert.match(osActivate, /googleCapped/);
 
-  // 3. Startup sidebar Settled readout only counts families actually on disk (never shows Settled 1 before any disk fail)
-  assert.match(sidebar, /settledFamilies\.filter\(\(name\) => diskFamilySet\.has\(name\.trim\(\)\.toLowerCase\(\)\)\)/);
-  assert.match(card, /const famOnDisk = useFontStore\(\(s\) => s\.diskFamilySet\.has\(famKey\)\);/);
+  // 3. Sidebar Settled readout and Settled card badge show for un-activatable fonts (e.g. Gidugu)
+  assert.match(sidebar, /const settledCount = useFontStore\(\(s\) => s\.settledFamilies\.length\);/);
+  assert.match(card, /const settled = settledInStore && !activated;/);
 
   // 4. Card drag grip sits in top-left header corner without overlapping middle specimen text
   assert.match(card, /left-2 top-2 z-30/);
@@ -133,11 +133,12 @@ test("v2.12.1 multi-format duplicate detection (Prefer TTF vs Prefer OTF vs Keep
     "C:\\Fonts\\Arial-Bold.otf",
   ]);
 
-  // 2. Sidebar counts line always renders Live · Google · Disk and gates Settled N inside the template
+  // 2. Sidebar counts line always renders Live · Settled · Google · Disk
   const sidebar = readLocal("src/components/font-studio/sidebar.tsx");
-  assert.match(sidebar, /Live \{counts\.activated\.toLocaleString\(\)\}/);
-  assert.match(sidebar, /\{settledCount > 0 \? ` · Settled \$\{settledCount\.toLocaleString\(\)\}` : ""\}/);
-  assert.doesNotMatch(sidebar, /\{settledCount > 0 \?\s*<p/);
+  assert.match(
+    sidebar,
+    /Live \{counts\.activated\.toLocaleString\(\)\} · Settled \{settledCount\.toLocaleString\(\)\} · Google/,
+  );
 
   // 3. Emoji fast-path auto-heals legacy folders with install_compat_pack before settling
   const downloadsRs = readLocal("src-tauri/src/activate/downloads.rs");
@@ -150,4 +151,42 @@ test("v2.12.1 multi-format duplicate detection (Prefer TTF vs Prefer OTF vs Keep
   const dlg = readLocal("src/components/font-studio/import-options-dialog.tsx");
   assert.match(dlg, /data-testid="import-format-conflicts"/);
   assert.match(dlg, /data-testid=\{`import-format-dedupe-\$\{opt\.mode\}`\}/);
+});
+
+test("v2.12.2 WOFF/WOFF2 lossless unpack notices and Watched Folder UX fixes", () => {
+  const dlg = readLocal("src/components/font-studio/import-options-dialog.tsx");
+  const folderTree = readLocal("src/components/font-studio/folder-tree.tsx");
+  const grid = readLocal("src/components/font-studio/library-grid.tsx");
+  const parseRs = readLocal("src-tauri/src/parse.rs");
+  const libRs = readLocal("src-tauri/src/lib.rs");
+
+  // 1. WOFF/WOFF2 lossless unpack notice + priority chain
+  assert.match(dlg, /data-testid="import-woff-unpack-note"/);
+  assert.match(dlg, /losslessly unpacked into temporary desktop copies/i);
+  assert.match(dlg, /TTF &gt; OTF &gt; TTC &gt; WOFF2 &gt; WOFF/);
+
+  // 2. Block nesting watched folders while keeping card drag-drop intact
+  assert.match(folderTree, /Watched folders cannot be nested/);
+  assert.match(folderTree, /if \(fontId\.startsWith\("g:"\) \|\| fontId\.startsWith\("l:"\)\)/);
+
+  // 3. Confirm before Stop watching & Explorer reveal
+  assert.match(folderTree, /Stop watching \$\{pendingDelete\?\.name \?\? noun\}\?/);
+  assert.match(folderTree, /Open in Explorer/);
+  assert.match(folderTree, /openWatchedFolderInExplorer/);
+
+  // 4. Watched-folder bar Deactivate all + Open folder
+  assert.match(grid, /data-testid="watched-deactivate-all"/);
+  assert.match(grid, /data-testid="watched-open-folder-btn"/);
+
+  // 5. Rust open_folder_in_explorer command
+  assert.match(parseRs, /pub fn open_folder_in_explorer/);
+  assert.match(libRs, /parse::open_folder_in_explorer/);
+
+  // 6. Fontsource catalog completely removed across frontend, regen script & Rust binary
+  const regenScript = readLocal("scripts/regen-shipped-catalogs.mjs");
+  const modRs = readLocal("src-tauri/src/activate/mod.rs");
+  const catalogTs = readLocal("src/lib/fonts/catalog.ts");
+  assert.doesNotMatch(regenScript, /api\.fontsource\.org|fontsource-other/);
+  assert.doesNotMatch(modRs, /fontsource-other\.json|fontsource_other_meta/);
+  assert.doesNotMatch(catalogTs, /isFontsourceOnly|catalog === "other"/);
 });

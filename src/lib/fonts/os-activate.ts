@@ -1,7 +1,7 @@
 import { toast } from "sonner";
 import { documentsFamilyFolder, FAMILY_NAME_MARKER, GOOGLE_SUBDIR, safeSegment, UPLOADS_SUBDIR } from "./family-folder";
 import { inDesktopShell } from "@/lib/desktop/open-fonts";
-import { isFontsourceOnly, isGoogleCatalog } from "./catalog";
+import { isGoogleCatalog } from "./catalog";
 import { firstSettledAllowlistedFamily } from "./gdi-incapable";
 import { idbGet } from "./idb";
 import type { FontRecord } from "./types";
@@ -194,7 +194,7 @@ function notifyDownloadResult(
     const settled = settledNames.length;
     void import("./store").then(({ useFontStore }) => {
       const { googleFonts, activated, diskFamilies, settledFamilies } = useFontStore.getState();
-      const gN = googleFonts.filter((f) => f.catalog !== "other").length;
+      const gN = googleFonts.length;
       const liveCount = activated.length;
       const settledN = Math.max(settled, settledFamilies.length);
       const title = `Live ${liveCount.toLocaleString()} · Settled ${settledN.toLocaleString()} · Google ${gN.toLocaleString()} · Disk ${diskFamilies.length.toLocaleString()}`;
@@ -311,14 +311,11 @@ function commitReadyFamilies(names: string[]): Promise<void> {
   return import("./store").then(({ isBootRestoringId, useFontStore }) => {
     const { googleFonts, localFonts, markLiveActivated, pendingSet, activatedSet } =
       useFontStore.getState();
-    // Lane maps — Google catalog vs Fontsource exclusive vs local must stay separate.
+    // Two-lane maps — Google catalog vs local files stay separate.
     const googleByFamily = new Map<string, string>();
-    const fontsourceByFamily = new Map<string, string>();
     const localIdsByFamily = new Map<string, string[]>();
     for (const font of googleFonts) {
-      const key = font.family.toLowerCase();
-      if (font.catalog === "other") fontsourceByFamily.set(key, font.id);
-      else googleByFamily.set(key, font.id);
+      googleByFamily.set(font.family.toLowerCase(), font.id);
     }
     for (const font of localFonts) {
       const key = font.family.toLowerCase();
@@ -332,10 +329,9 @@ function commitReadyFamilies(names: string[]): Promise<void> {
       const key = name.trim().toLowerCase();
       if (!key || seenFamily.has(key)) continue;
       const gId = googleByFamily.get(key);
-      const fsId = fontsourceByFamily.get(key);
       const localList = localIdsByFamily.get(key) ?? [];
       // Prefer explicit queued/active/restoring IDs (including all sibling cuts of a local static
-      // family), then Google, Fontsource, or first local cut.
+      // family), then Google or first local cut.
       const matchingLocals = localList.filter(
         (id) => pendingSet.has(id) || activatedSet.has(id) || isBootRestoringId(id),
       );
@@ -345,15 +341,9 @@ function commitReadyFamilies(names: string[]): Promise<void> {
       } else if (gId && (pendingSet.has(gId) || activatedSet.has(gId) || isBootRestoringId(gId))) {
         seenFamily.add(key);
         ids.push(gId);
-      } else if (fsId && (pendingSet.has(fsId) || activatedSet.has(fsId) || isBootRestoringId(fsId))) {
-        seenFamily.add(key);
-        ids.push(fsId);
       } else if (gId) {
         seenFamily.add(key);
         ids.push(gId);
-      } else if (fsId) {
-        seenFamily.add(key);
-        ids.push(fsId);
       } else if (localList.length > 0) {
         seenFamily.add(key);
         ids.push(localList[0]!);
@@ -990,28 +980,6 @@ async function fetchBytes(url: string): Promise<Uint8Array | null> {
   }
 }
 
-function isCjkSubset(name: string) {
-  const s = name.toLowerCase();
-  return s.startsWith("chinese") || s === "japanese" || s === "korean" || s === "japanese-latin";
-}
-
-/** Prefer CJK / emoji script subsets when present; never treat latin-only as enough. */
-async function fontsourceSubsets(slug: string): Promise<string[]> {
-  try {
-    const res = await fetch(`https://api.fontsource.org/v1/fonts/${slug}`);
-    if (!res.ok) return ["latin"];
-    const data = (await res.json()) as { subsets?: string[] };
-    const subsets = Array.isArray(data.subsets) ? data.subsets.filter((s) => typeof s === "string") : [];
-    const cjk = subsets.filter(isCjkSubset);
-    if (cjk.length) return cjk;
-    if (subsets.includes("emoji")) return ["emoji"];
-    if (subsets.includes("latin")) return ["latin"];
-    return subsets.slice(0, 4);
-  } catch {
-    return ["latin"];
-  }
-}
-
 /** Build static ital,wght@0|1,w CSS2 axis (mirrors Rust static_weight_axis). */
 function staticWeightAxis() {
   const pairs: string[] = [];
@@ -1091,89 +1059,52 @@ async function googleCssTtfFiles(family: string, slug: string) {
 }
 
 
-async function fontsourceTtfFiles(font: FontRecord, slug: string) {
-  const emoji = /emoji/i.test(font.family);
+/** Activate fetch intent: google | local — clean separation. */
+export function fetchIntentFor(font: FontRecord): "google" | "local" {
+  if (font.source === "local") return "local";
+  if (isGoogleCatalog(font)) return "google";
+  return "local";
+}
+
+async function googleEmojiTtfFiles(font: FontRecord, slug: string) {
   const colorEmoji = slug === "noto-color-emoji" || /noto color emoji/i.test(font.family);
   const outlineEmoji = slug === "noto-emoji" || /^noto emoji$/i.test(font.family.trim());
   const softEmojiStubGate = colorEmoji || outlineEmoji;
-  const weights = emoji
-    ? [400]
-    : Array.from(new Set(font.weights.length ? font.weights : [400])).sort((a, b) => a - b);
-  const styles: Array<"normal" | "italic"> = emoji ? ["normal"] : font.italic ? ["normal", "italic"] : ["normal"];
-  // Completeness P0: emoji = script subset / upstream color TTF — never force latin.
-  const subsets = emoji ? (colorEmoji || outlineEmoji ? ["emoji"] : await fontsourceSubsets(slug)) : await fontsourceSubsets(slug);
-  const files: { fileName: string; data: Uint8Array }[] = [];
-  for (const subset of subsets) {
-    for (const weight of weights) {
-      for (const style of styles) {
-        const urls = [
-          "https://cdn.jsdelivr.net/fontsource/fonts/" + slug + "@latest/" + subset + "-" + weight + "-" + style + ".ttf",
-          "https://cdn.jsdelivr.net/npm/@fontsource/" + slug + "/files/" + slug + "-" + subset + "-" + weight + "-" + style + ".ttf",
-          "https://unpkg.com/@fontsource/" + slug + "/files/" + slug + "-" + subset + "-" + weight + "-" + style + ".ttf",
-        ];
-        if (colorEmoji && weight === 400 && style === "normal") {
-          // Full upstream only — do not fall through to latin CDN stubs.
-          // Prioritize NotoColorEmoji_WindowsCompatible.ttf for Windows GDI outline support.
-          urls.length = 0;
-          urls.push(
-            "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/2D/fonts/NotoColorEmoji_WindowsCompatible.ttf",
-            "https://raw.githubusercontent.com/googlefonts/noto-emoji/main/2D/fonts/NotoColorEmoji_WindowsCompatible.ttf",
-            "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/2D/fonts/NotoColorEmoji.ttf",
-            "https://raw.githubusercontent.com/googlefonts/noto-emoji/main/2D/fonts/NotoColorEmoji.ttf",
-            "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/fonts/NotoColorEmoji.ttf",
-          );
-        } else if (outlineEmoji && weight === 400 && style === "normal") {
-          urls.length = 0;
-          urls.push(
-            "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",
-            "https://raw.githubusercontent.com/google/fonts/main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",
-            "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/fonts/NotoEmoji-Regular.ttf",
-          );
-        }
-        let data: Uint8Array | null = null;
-        for (const url of urls) {
-          data = await fetchBytes(url);
-          // Soft emoji TTFs are large; reject obvious latin stubs (<256KB) — color + outline.
-          if (data && softEmojiStubGate && data.byteLength < 256 * 1024) {
-            data = null;
-            continue;
-          }
-          if (data) break;
-        }
-        // First-face 404 on non-400 must not abort the whole family (variable-only still aborts on 400).
-        if (!data && subset === subsets[0] && weight === 400 && style === "normal") {
-          return files;
-        }
-        if (data) {
-          const fileName = colorEmoji
-            ? `${slug}.ttf`
-            : slug + "-" + subset + "-" + weight + "-" + style + ".ttf";
-          files.push({ fileName, data });
-        }
-      }
+  const urls = colorEmoji
+    ? [
+        "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/2D/fonts/NotoColorEmoji_WindowsCompatible.ttf",
+        "https://raw.githubusercontent.com/googlefonts/noto-emoji/main/2D/fonts/NotoColorEmoji_WindowsCompatible.ttf",
+        "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/2D/fonts/NotoColorEmoji.ttf",
+        "https://raw.githubusercontent.com/googlefonts/noto-emoji/main/2D/fonts/NotoColorEmoji.ttf",
+        "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/fonts/NotoColorEmoji.ttf",
+      ]
+    : outlineEmoji
+      ? [
+          "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",
+          "https://raw.githubusercontent.com/google/fonts/main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",
+          "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/fonts/NotoEmoji-Regular.ttf",
+        ]
+      : [];
+  for (const url of urls) {
+    const data = await fetchBytes(url);
+    if (data && softEmojiStubGate && data.byteLength < 256 * 1024) continue;
+    if (data) {
+      const fileName = colorEmoji ? `${slug}.ttf` : `${slug}-emoji-400-normal.ttf`;
+      return [{ fileName, data }];
     }
   }
-  return files;
-}
-
-/** Activate fetch intent: google | fontsource | local — hard separation, no cross-fill. */
-export function fetchIntentFor(font: FontRecord): "google" | "fontsource" | "local" {
-  if (font.source === "local") return "local";
-  if (isFontsourceOnly(font)) return "fontsource";
-  if (isGoogleCatalog(font)) return "google";
-  return "local";
+  return [];
 }
 
 async function googleTtfFiles(font: FontRecord, _lean: boolean) {
   const slug = slugFamily(font.family);
   const intent = fetchIntentFor(font);
-  // Google Activate = Google faces only (no Fontsource fill).
   if (intent === "google") {
+    if (slug === "noto-color-emoji" || slug === "noto-emoji" || /noto (?:color )?emoji/i.test(font.family)) {
+      const emojiFiles = await googleEmojiTtfFiles(font, slug);
+      if (emojiFiles.length) return emojiFiles;
+    }
     return isGoogleCatalog(font) ? await googleCssTtfFiles(font.family, slug) : [];
-  }
-  // Fontsource/other Activate = Fontsource only (no Google CSS2 / desktop fetch).
-  if (intent === "fontsource") {
-    return fontsourceTtfFiles(font, slug);
   }
   return [];
 }

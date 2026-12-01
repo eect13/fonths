@@ -649,6 +649,17 @@ export function ImportOptionsDialog() {
                   are present.
                 </p>
               ) : null}
+              {(selection.formats.woff2 && analysis.formats.woff2 > 0) ||
+              (selection.formats.woff && analysis.formats.woff > 0) ? (
+                <p
+                  data-testid="import-woff-unpack-note"
+                  className="rounded border border-border/60 bg-secondary/40 px-2.5 py-1.5 text-[11px] text-muted-foreground"
+                >
+                  Web fonts (.woff2 / .woff) are losslessly unpacked into temporary desktop copies when
+                  activated for Windows — your original files on disk are never modified. Format
+                  priority: TTF &gt; OTF &gt; TTC &gt; WOFF2 &gt; WOFF.
+                </p>
+              ) : null}
             </div>
 
               {preview.skippedCount > 0 ? (

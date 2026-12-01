@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { ChevronRight, Eye, FileJson, Folder, FolderPlus, FolderSearch, Layers, Package, Pencil, Power, RefreshCw, SlidersHorizontal, Trash2, Upload } from "lucide-react";
+import { ChevronRight, Eye, FileJson, Folder, FolderOpen, FolderPlus, FolderSearch, Layers, Package, Pencil, Power, RefreshCw, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,7 +25,7 @@ import {
 import { ActivateMenuItem, DeactivateMenuItem } from "./activate-toggle";
 import { HelpTip } from "./help-tip";
 import { runFontImport } from "./import-fonts";
-import { addWatchedFolder, clearWatchedFileMemory, editWatchedFolderRules, rescanWatchedFolder } from "@/lib/fonts/watch-folder";
+import { addWatchedFolder, clearWatchedFileMemory, editWatchedFolderRules, openWatchedFolderInExplorer, rescanWatchedFolder } from "@/lib/fonts/watch-folder";
 import { exportCollectionJson, exportCollectionZip, importCollectionJson } from "@/lib/fonts/export-collection";
 import { SidebarCount, SidebarOverflowMenu, sidebarMainClass } from "./sidebar-row";
 import type { Collection } from "@/lib/fonts/types";
@@ -116,25 +116,9 @@ function GroupTree({
     setRenamingId(id);
   }, [isFolder]);
   const onDelete = useCallback((folder: Collection) => {
-    if (isFolder || folder.watchPath) {
-      const name = folder.name;
-      if (folder.watchPath) clearWatchedFileMemory(folder.watchPath);
-      const result = useFontStore.getState().deleteCollection(folder.id, {
-        deleteFromDisk: false,
-      });
-      if (result.fonts) {
-        toast.success(
-          `Stopped watching ${name} — removed ${result.fonts.toLocaleString()} typeface${result.fonts === 1 ? "" : "s"} from Fonths`,
-          { description: "Files on disk were not modified." },
-        );
-      } else {
-        toast.success(`Stopped watching ${name}`);
-      }
-      return;
-    }
     setDeleteFromDisk(false);
     setPendingDelete(folder);
-  }, [isFolder]);
+  }, []);
   const onDragOver = useCallback((id: string, e: DragEvent) => {
     e.preventDefault();
     setOverId(id);
@@ -175,17 +159,38 @@ function GroupTree({
       });
       return;
     }
+    if (collectionIsWatched(cols, movedId) && collectionIsWatched(cols, targetId)) {
+      toast.message("Watched folders cannot be nested", {
+        description: "Each watched folder mirrors its own real disk directory.",
+      });
+      return;
+    }
     useFontStore.getState().moveCollection(movedId, targetId);
   }, [isFolder]);
 
   function confirmDelete() {
     if (!pendingDelete) return;
     const name = pendingDelete.name;
+    const watching = isFolder || Boolean(pendingDelete.watchPath);
+    if (pendingDelete.watchPath) clearWatchedFileMemory(pendingDelete.watchPath);
     const result = useFontStore.getState().deleteCollection(pendingDelete.id, {
       deleteFromDisk: deleteFromDisk && !pendingDelete.watchPath,
     });
     setPendingDelete(null);
     setDeleteFromDisk(false);
+    if (watching) {
+      if (result.fonts) {
+        toast.success(
+          `Stopped watching ${name} — removed ${result.fonts.toLocaleString()} typeface${result.fonts === 1 ? "" : "s"} from Fonths`,
+          { description: "Files on disk were not modified." },
+        );
+      } else {
+        toast.success(`Stopped watching ${name}`, {
+          description: "Files on disk were not modified.",
+        });
+      }
+      return;
+    }
     if (result.fonts) {
       toast.success(
         `Removed ${name} and ${result.fonts.toLocaleString()} typeface${result.fonts === 1 ? "" : "s"} from the library`,
@@ -284,10 +289,12 @@ function GroupTree({
       <Dialog open={Boolean(pendingDelete)} onOpenChange={(open) => !open && setPendingDelete(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Remove {pendingDelete?.name ?? noun}?</DialogTitle>
+            <DialogTitle>
+              {isFolder ? `Stop watching ${pendingDelete?.name ?? noun}?` : `Remove ${pendingDelete?.name ?? noun}?`}
+            </DialogTitle>
             <DialogDescription>
               {isFolder
-                ? "Stops watching this disk folder. Files on disk are never deleted."
+                ? "Stops watching this disk folder and clears its saved import rules. Files on disk are never deleted."
                 : pendingImpact && pendingImpact.localFontIds.length > 0
                   ? `Removes this collection${pendingImpact.folderIds.length > 1 ? " and nested collections" : ""} from the sidebar. Uploads stay in the library unless they only lived here — or tick Delete from Documents.`
                   : "Only this collection is removed from the sidebar."}
@@ -309,7 +316,7 @@ function GroupTree({
               Cancel
             </Button>
             <Button type="button" variant="destructive" onClick={confirmDelete}>
-              Remove
+              {isFolder ? "Stop watching" : "Remove"}
             </Button>
           </div>
         </DialogContent>
@@ -416,6 +423,7 @@ const GroupRow = memo(function GroupRow({
           onClick={() => useFontStore.getState().setScope(`collection:${folder.id}`)}
           onDoubleClick={() => onStartRename(folder.id)}
           aria-label={`${isFolder ? "Folder" : "Collection"} ${folder.name}`}
+          title={folder.watchPath ?? undefined}
           className={sidebarMainClass(active)}
         >
           <span className="relative flex size-4 shrink-0 items-center justify-center" style={indent}>
@@ -493,6 +501,10 @@ const GroupRow = memo(function GroupRow({
               <DropdownMenuItem onSelect={() => void rescanWatchedFolder(folder.id)}>
                 <RefreshCw className="size-3.5" />
                 Sync / Finish import
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void openWatchedFolderInExplorer(folder.watchPath!)}>
+                <FolderOpen className="size-3.5" />
+                Open in Explorer
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void editWatchedFolderRules(folder.id)}>
                 <SlidersHorizontal className="size-3.5" />

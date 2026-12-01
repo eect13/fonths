@@ -1183,6 +1183,33 @@ pub fn open_system_fonts_folder() -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
+#[tauri::command]
+pub fn open_folder_in_explorer(path: String) -> Result<String, String> {
+    let dir = std::path::PathBuf::from(path.trim());
+    if !dir.is_dir() {
+        return Err("Folder does not exist on disk".to_string());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+    }
+    Ok(dir.to_string_lossy().into_owned())
+}
+
 #[derive(Debug, Serialize, Clone)]
 pub struct WatchFolderListing {
     pub paths: Vec<String>,

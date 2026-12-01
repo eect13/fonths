@@ -35,8 +35,8 @@ export interface FontRecord {
   /** Name ID 4 (or family + subfamily) for local files. Card title; family stays the activate key. */
   fullName?: string;
   source: FontSource;
-  /** Google-hosted vs Fontsource-only (type: other). */
-  catalog?: "google" | "other";
+  /** Official Google Fonts catalog entry. */
+  catalog?: "google";
   category: FontCategory;
   weights: number[];
   italic: boolean;

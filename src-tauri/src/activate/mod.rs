@@ -4016,58 +4016,6 @@ fn google_catalog_is_variable(family: &str) -> bool {
     google_catalog_meta(family).map(|m| m.variable).unwrap_or(false)
 }
 
-#[derive(Clone, Copy)]
-struct FontsourceOtherMeta {
-    variable: bool,
-}
-
-fn fontsource_other_meta_maps() -> &'static (HashMap<String, FontsourceOtherMeta>, HashMap<String, FontsourceOtherMeta>) {
-    static META: OnceLock<(HashMap<String, FontsourceOtherMeta>, HashMap<String, FontsourceOtherMeta>)> =
-        OnceLock::new();
-    META.get_or_init(|| {
-        let raw = include_str!("../../../src/lib/fonts/fontsource-other.json");
-        let mut by_lower = HashMap::new();
-        let mut by_slug = HashMap::new();
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw)
-            && let Some(arr) = v.get("families").and_then(|x| x.as_array()) {
-                for row in arr {
-                    let Some(row) = row.as_array() else { continue };
-                    if row.len() < 5 {
-                        continue;
-                    }
-                    let Some(name) = row[0].as_str() else { continue };
-                    let variable = row[4].as_bool().unwrap_or(false);
-                    let t = name.trim();
-                    if t.is_empty() {
-                        continue;
-                    }
-                    let meta = FontsourceOtherMeta { variable };
-                    by_lower.insert(t.to_ascii_lowercase(), meta);
-                    by_slug.insert(slug_family(t), meta);
-                }
-            }
-        (by_lower, by_slug)
-    })
-}
-
-fn fontsource_other_meta(family: &str) -> Option<FontsourceOtherMeta> {
-    let (by_lower, by_slug) = fontsource_other_meta_maps();
-    let key = family.trim().to_ascii_lowercase();
-    by_lower
-        .get(&key)
-        .or_else(|| by_slug.get(&slug_family(family)))
-        .copied()
-}
-
-
-/// Fontsource-other `variable:true` families with a public google/fonts TTF VF.
-/// Folder = alphanumeric compact lower (`42dot Sans` → `42dotsans`).
-/// Never WOFF2 / never `@fontsource-variable`. Material Symbols* have WOFF2-only
-/// on Fontsource and no google/fonts TTF — excluded.
-fn fontsource_other_is_variable(family: &str) -> bool {
-    fontsource_other_meta(family).map(|m| m.variable).unwrap_or(false)
-}
-
 /// c253 #7: official Material Symbols VF TTFs (google/material-design-icons, Apache-2.0).
 fn material_symbols_ttf_urls(family: &str) -> Vec<String> {
     let style = match family.trim().to_ascii_lowercase().as_str() {
@@ -4107,35 +4055,20 @@ fn fs_only_google_vf_folder(family: &str) -> Option<String> {
         "big shoulders stencil display" => Some("bigshouldersstencildisplay"),
         "big shoulders stencil text" => Some("bigshouldersstenciltext"),
         "briem hand" => Some("briemhand"),
+        "finlandica" => Some("finlandica"),
         "finlandica text" => Some("finlandicatext"),
         "finlandica headline" => Some("finlandicaheadline"),
         _ => None,
     };
-    if let Some(f) = fixed {
-        return Some(f.to_string());
-    }
-    if fontsource_other_is_variable(family) {
-        let compact: String = family
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect::<String>()
-            .to_ascii_lowercase();
-        if !compact.is_empty() {
-            return Some(compact);
-        }
-    }
-    None
+    fixed.map(|f| f.to_string())
 }
 
 /// True when Activate/Repair should pull a real google/fonts `*-variable-*` TTF.
-/// Covers: google-catalog variable + all Fontsource-other variable with a TTF path.
 fn family_ensures_google_vf(family: &str) -> bool {
     if family_has_no_public_vf(family) || family_is_woff2_only_variable(family) {
         return false;
     }
-    google_catalog_is_variable(family)
-        || fontsource_other_is_variable(family)
-        || fs_only_google_vf_folder(family).is_some()
+    google_catalog_is_variable(family) || fs_only_google_vf_folder(family).is_some()
 }
 
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,6 @@ const googleApi = readFileSync(join(root, "src/lib/fonts/google-api.ts"), "utf8"
 const activateRs = readRustModule(root, "src-tauri/src/activate.rs");
 const regen = readFileSync(join(root, "scripts/regen-shipped-catalogs.mjs"), "utf8");
 const google = JSON.parse(readFileSync(join(root, "src/lib/fonts/google-catalog.json"), "utf8"));
-const other = JSON.parse(readFileSync(join(root, "src/lib/fonts/fontsource-other.json"), "utf8"));
 const directory = JSON.parse(readFileSync(join(root, "src/lib/fonts/google-directory.json"), "utf8"));
 
 test("shared TS allowlist mirrors Rust known-GDI-incapable table", () => {
@@ -79,28 +78,22 @@ test("Fontsource fill only on Fontsource intent (hard separation, no Google fall
   assert.doesNotMatch(activateRs, /let need_fontsource = google_listed\.is_empty\(\);/);
 });
 
-test("live catalog refresh does not fetch Fontsource", () => {
+test("live catalog refresh and regen script use official Google Fonts only (no Fontsource)", () => {
   assert.doesNotMatch(googleApi, /api\.fontsource\.org/);
   assert.match(googleApi, /cache: "no-store"/);
   assert.match(regen, /cache:\s*"no-store"/);
-  assert.match(regen, /FONTSOURCE_LIST|api\.fontsource\.org/);
+  assert.doesNotMatch(regen, /FONTSOURCE_LIST|api\.fontsource\.org|fontsource-other/);
   assert.match(regen, /fonts\.google\.com\/metadata\/fonts/);
 });
 
-test("shipped snapshots ≈ Google 1961 + Fontsource exclusive 146 (live refresh)", () => {
+test("shipped snapshots match official Google 1961 catalog (Fontsource removed)", () => {
+  assert.equal(existsSync(join(root, "src/lib/fonts/fontsource-other.json")), false);
   assert.equal(google.count, google.families.length);
-  assert.equal(other.count, other.families.length);
   assert.equal(directory.count, directory.families.length);
   assert.equal(google.families.length, 1961);
-  assert.equal(other.families.length, 146);
   assert.equal(directory.families.length, 1961);
-  assert.equal(google.families.length + other.families.length, 2107);
   assert.ok(String(google.source).includes("live"));
-  assert.ok(String(other.source).includes("live"));
   assert.ok(
     google.families.some((row) => (Array.isArray(row) ? row[0] : row) === "Gidugu"),
-  );
-  assert.ok(
-    other.families.some((row) => (Array.isArray(row) ? row[0] : row) === "Clear Sans"),
   );
 });

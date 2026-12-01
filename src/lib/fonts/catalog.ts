@@ -11,13 +11,8 @@ export function googleFontId(family: string) {
   return `g:${family}`;
 }
 
-/** Old live caches may still carry catalog "other". Those cards are not shipped. */
-export function isFontsourceOnly(font: FontRecord) {
-  return font.source === "google" && font.catalog === "other";
-}
-
 export function isGoogleCatalog(font: FontRecord) {
-  return font.source === "google" && font.catalog !== "other";
+  return font.source === "google";
 }
 
 export function familyKey(name: string) {
@@ -90,7 +85,7 @@ export function snapshotToRecord(row: SnapshotRow): FontRecord {
     id: googleFontId(family),
     family,
     source: "google",
-    catalog: isOfficialGoogleFamily(family) ? "google" : "other",
+    catalog: "google",
     category,
     weights: Array.isArray(weights) && weights.length ? weights : [400],
     italic,
@@ -105,12 +100,10 @@ export function snapshotToRecord(row: SnapshotRow): FontRecord {
   };
 }
 
-const googleRecords = (
+/** Official Google Fonts only. */
+export const GOOGLE_FONTS: FontRecord[] = (
   Array.isArray(snapshot.families) ? (snapshot.families as SnapshotRow[]) : []
 ).map(snapshotToRecord);
-
-/** Official Google Fonts only. Fontsource-exclusive families are not shipped. */
-export const GOOGLE_FONTS: FontRecord[] = googleRecords.filter(isGoogleCatalog);
 
 export const FONT_BY_ID = new Map(GOOGLE_FONTS.map((font) => [font.id, font]));
 

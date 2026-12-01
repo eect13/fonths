@@ -36,18 +36,12 @@ test("start_google_downloads accepts parallel intents", () => {
   assert.match(osActivate, /intents: google\.map\(\(font\) => fetchIntentFor\(font\)\)|intents = google\.map/);
 });
 
-test("JS Google activate never Fontsource-fills; FS activate never Google CSS2", () => {
+test("JS Google activate uses Google endpoints only (Fontsource JS removed)", () => {
   const start = osActivate.indexOf("async function googleTtfFiles");
   const fn = osActivate.slice(start, start + 900);
   assert.match(fn, /intent === "google"/);
-  assert.match(fn, /intent === "fontsource"/);
   assert.match(fn, /googleCssTtfFiles/);
-  assert.match(fn, /fontsourceTtfFiles/);
-  // No fallback: return google then fontsourceTtfFiles without intent gate
-  assert.doesNotMatch(
-    fn,
-    /if \(google\.length\) \{\s*return google;\s*\}\s*return fontsourceTtfFiles/,
-  );
+  assert.doesNotMatch(osActivate, /fontsourceTtfFiles/);
 });
 
 test("register filters by .download-source / planned keys", () => {
@@ -60,14 +54,11 @@ test("register filters by .download-source / planned keys", () => {
   assert.match(activateRs, /fn face_allowed_for_register_fontsource_stamp_skips_google_planned/);
 });
 
-test("preview CSS: Google cards Google-only; other Fontsource-only (no dual hrefs)", () => {
+test("preview CSS: Google cards use Google CSS2 only (Fontsource CSS removed)", () => {
   const start = loader.indexOf("function catalogCssHrefs");
-  const fn = loader.slice(start, loader.indexOf("function fontsourceCssHref"));
-  assert.match(fn, /Hard separation/);
-  assert.match(fn, /if \(font\.catalog === "other"\) return fontsourceCssHrefs/);
+  const fn = loader.slice(start, start + 450);
   assert.match(fn, /return \[googlePreviewCssHref\(font, italic\)\];/);
-  assert.doesNotMatch(fn, /\.\.\.fontsource/);
-  assert.doesNotMatch(fn, /return \[google, \.\.\.fontsource\]/);
+  assert.doesNotMatch(loader, /fontsourceCssHref/);
 });
 
 test("1.0.204 feel work still present (not reverted)", () => {

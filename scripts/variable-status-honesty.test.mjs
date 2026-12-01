@@ -323,23 +323,16 @@ test("undersized Incomplete is allowlisted (Gidugu) — not all Google 16–96KB
   );
 });
 
-test("shipped catalogs: Google 567 variable + Fontsource-other TTF VFs (not Material Symbols)", async () => {
-  const { readFileSync } = await import("node:fs");
+test("shipped catalog: official Google 1961 families with 567 variable (Fontsource removed)", async () => {
+  const { existsSync, readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const { dirname, join } = await import("node:path");
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const gc = JSON.parse(readFileSync(join(root, "src/lib/fonts/google-catalog.json"), "utf8"));
-  const fo = JSON.parse(readFileSync(join(root, "src/lib/fonts/fontsource-other.json"), "utf8"));
   const gVar = gc.families.filter((r) => r[4] === true).length;
-  const fsVar = fo.families.filter((r) => r[4] === true).map((r) => r[0]);
-  const fsTtfVar = fsVar.filter((n) => !isWoff2OnlyVariableFamily(n));
+  assert.equal(existsSync(join(root, "src/lib/fonts/fontsource-other.json")), false);
   assert.equal(gc.count, 1961);
   assert.equal(gVar, 567);
-  assert.ok(fo.count >= 146, `fontsource-other ${fo.count}`);
-  assert.ok(fsTtfVar.includes("42dot Sans"));
-  assert.ok(fsTtfVar.includes("Finlandica"));
-  assert.ok(!fsTtfVar.some((n) => n.toLowerCase().includes("material symbols")));
-  assert.equal(fsTtfVar.length, 9);
 });
 
 test("1.0.191: Activated pool prefers store googleFonts for disk VF badge honesty", async () => {

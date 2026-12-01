@@ -31,8 +31,8 @@ test("Completeness P0: CJK script subsets + tiny latin purge/replace", () => {
   assert.match(activateRs, /fn family_may_have_tiny_cjk_statics/);
   assert.match(activateRs, /fn replace_tiny_cjk_static_faces/);
   assert.match(activateRs, /purge_latin_named_files/);
-  assert.match(osActivate, /Prefer CJK \/ emoji script subsets/);
-  assert.match(osActivate, /subsets\.includes\("emoji"\)/);
+  assert.match(osActivate, /fetchIntentFor/);
+  assert.match(osActivate, /NotoEmoji/);
 });
 
 test("Completeness P0: emoji full upstream — never CSS/latin stubs for color", () => {

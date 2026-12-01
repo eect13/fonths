@@ -63,7 +63,6 @@ function notifyCopy(done, skipped, failed, settledNames) {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const google = JSON.parse(readFileSync(join(root, "src/lib/fonts/google-catalog.json"), "utf8"));
-const other = JSON.parse(readFileSync(join(root, "src/lib/fonts/fontsource-other.json"), "utf8"));
 
 test("family skip-Add is this-process loaded only — never maps/sidecar", () => {
   assert.equal(familyMaySkipAddThisProcess(false, 8, 8, true), false);
@@ -75,18 +74,15 @@ test("family skip-Add is this-process loaded only — never maps/sidecar", () =>
 
 test("catalog is current; Gidugu is in the catalog and is supposed to GDI-live", () => {
   const googleN = Array.isArray(google.families) ? google.families.length : 0;
-  const otherN = Array.isArray(other.families) ? other.families.length : 0;
   assert.equal(googleN, 1961);
-  assert.equal(otherN, 146);
-  assert.equal(googleN + otherN, 2107);
-  const names = [...google.families, ...other.families].map((f) =>
+  const names = google.families.map((f) =>
     Array.isArray(f) ? f[0] : typeof f === "string" ? f : f.family || f.name || "",
   );
   assert.equal(names.some((n) => n.toLowerCase() === "gidugu"), true);
-  assert.equal(catalogExpectedGdiLive(2100, 0), 2100, "sanitize/2015 pin ⇒ 2100 live");
-  assert.equal(catalogExpectedGdiLive(2100, 1), 2099, "last-resort settle only");
+  assert.equal(catalogExpectedGdiLive(1961, 0), 1961, "sanitize/2015 pin ⇒ 1961 live");
+  assert.equal(catalogExpectedGdiLive(1961, 1), 1960, "last-resort settle only");
   assert.equal(jobToastIsFail(0), false);
-  assert.equal(jobDownloadedCount(2100, 2100, 0, 0), 0);
+  assert.equal(jobDownloadedCount(1961, 1961, 0, 0), 0);
 });
 
 test("finish toast: 2100 registered is success; last-resort settle is not a fail", () => {

@@ -1,8 +1,8 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { FolderSearch, Power, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { FolderOpen, FolderSearch, Power, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { FontCard } from "./font-card";
 import { ActiveSetGuard } from "./active-set-guard";
-import { activateSet } from "./activate-toggle";
+import { activateSet, confirmDeactivateSet } from "./activate-toggle";
 import { UploadsResetDialog } from "./uploads-reset-dialog";
 import { Button } from "@/components/ui/button";
 import { inDesktopShell, isDesktopShellSync } from "@/lib/desktop/open-fonts";
@@ -17,7 +17,7 @@ import {
   sortLibrary,
   useFontStore,
 } from "@/lib/fonts/store";
-import { editWatchedFolderRules, rescanWatchedFolder } from "@/lib/fonts/watch-folder";
+import { editWatchedFolderRules, openWatchedFolderInExplorer, rescanWatchedFolder } from "@/lib/fonts/watch-folder";
 import { computeVirtualWindow } from "@/lib/fonts/virtual-window";
 import type { Collection, FontRecord } from "@/lib/fonts/types";
 import { useUiDensity } from "@/lib/ui-density";
@@ -212,7 +212,10 @@ export function LibraryGrid() {
       data-testid="watched-folder-bar"
       className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 md:px-4"
     >
-      <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+      <div
+        title={activeWatched.watchPath}
+        className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground"
+      >
         <FolderSearch className="size-4 shrink-0 text-primary" />
         <span className="truncate font-medium text-foreground">{activeWatched.name}</span>
         <span className="shrink-0">
@@ -235,6 +238,32 @@ export function LibraryGrid() {
             ? `Activate remaining (${watchedRemaining.toLocaleString()})`
             : "Activate all"}
         </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 px-2.5 text-xs"
+          disabled={watchedActiveCount === 0}
+          data-testid="watched-deactivate-all"
+          onClick={() => void confirmDeactivateSet(watchedIds, activeWatched.name)}
+        >
+          <Power className="size-3.5" />
+          Deactivate all
+        </Button>
+        {activeWatched.watchPath ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2.5 text-xs"
+            title={activeWatched.watchPath}
+            data-testid="watched-open-folder-btn"
+            onClick={() => void openWatchedFolderInExplorer(activeWatched.watchPath!)}
+          >
+            <FolderOpen className="size-3.5" />
+            Open folder
+          </Button>
+        ) : null}
         <Button
           type="button"
           size="sm"

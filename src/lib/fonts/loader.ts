@@ -541,42 +541,12 @@ export function googlePreviewMayUseLocalDisk(font: FontRecord) {
 }
 
 function catalogCssHrefs(font: FontRecord, mode: FontLoadMode, italic = false): string[] {
-  // Hard separation: Fontsource cards = Fontsource only; Google cards = Google only.
-  // Never dual Google+Fontsource hrefs on the same card (wrong face / hang risk).
-  if (font.catalog === "other") return fontsourceCssHrefs(font, mode, italic);
   // Catalog VF (42dot, etc.) must use CSS2 wght range even when badge `variable` is still false.
   if (mode === "preview" && !isSpecialPreviewFont(font)) {
     return [googlePreviewCssHref(font, italic)];
   }
   const display = isSpecialPreviewFont(font) ? "block" : "swap";
   return [googleCssHref(previewFamilyParam(font, italic), display)];
-}
-
-function fontsourceCssHref(font: FontRecord, mode: FontLoadMode, italic = false): string {
-  const slug = slugFamily(font.family);
-  if (previewIsVf(font)) {
-    const face = italic ? "wght-italic.css" : "wght.css";
-    return `https://cdn.jsdelivr.net/npm/@fontsource-variable/${slug}/${face}`;
-  }
-  const pkg = `@fontsource/${slug}`;
-  if (italic) return `https://cdn.jsdelivr.net/npm/${pkg}/latin-400-italic.css`;
-  if (mode === "full") return `https://cdn.jsdelivr.net/npm/${pkg}/latin.css`;
-  return `https://cdn.jsdelivr.net/npm/${pkg}/index.css`;
-}
-
-function fontsourceCssHrefs(font: FontRecord, mode: FontLoadMode, italic = false): string[] {
-  const slug = slugFamily(font.family);
-  const primary = fontsourceCssHref(font, mode, italic);
-  if (previewIsVf(font)) {
-    const alt = italic
-      ? `https://cdn.jsdelivr.net/fontsource/css/${slug}:vf@latest/wght-italic.css`
-      : `https://cdn.jsdelivr.net/fontsource/css/${slug}:vf@latest/wght.css`;
-    return primary === alt ? [primary] : [primary, alt];
-  }
-  const alt = italic
-    ? `https://cdn.jsdelivr.net/fontsource/css/${slug}@latest/latin-400-italic.css`
-    : `https://cdn.jsdelivr.net/fontsource/css/${slug}@latest/index.css`;
-  return primary === alt ? [primary] : [primary, alt];
 }
 
 function cssWithAbsoluteUrls(css: string, href: string) {
@@ -906,10 +876,6 @@ async function loadGooglePreviewFromLocal(font: FontRecord): Promise<boolean> {
 }
 
 function ensureCatalogCss(font: FontRecord) {
-  if (font.catalog === "other") {
-    const href = fontsourceCssHrefs(font, "preview")[0];
-    return href ? injectGoogleCss(href, `cover:${font.id}`, font.family) : Promise.resolve();
-  }
   return injectGoogleCss(googleCssHref(previewFamilyParam(font, false), "swap"), `cover:${font.id}`, font.family);
 }
 
@@ -1274,7 +1240,7 @@ export function googleCssUrl(fonts: FontRecord[]): string {
 }
 
 export function googleCssUrls(fonts: FontRecord[]): string[] {
-  const google = fonts.filter((f) => f.source === "google" && f.catalog !== "other");
+  const google = fonts.filter((f) => f.source === "google");
   if (!google.length) return [];
   const chunks: FontRecord[][] = [];
   for (let i = 0; i < google.length; i += 8) chunks.push(google.slice(i, i + 8));
@@ -1284,16 +1250,13 @@ export function googleCssUrls(fonts: FontRecord[]): string[] {
   });
 }
 
-/** Batched CSS for the visible page. Official Google → CSS2; exclusive → Fontsource. */
+/** Batched Google CSS2 preloading for the visible viewport slice. */
 export function primeGooglePreview(fonts: FontRecord[]): Promise<void> {
   const google = fonts.filter(primeGooglePreviewAllows);
   if (!google.length || typeof document === "undefined") return Promise.resolve();
   return Promise.all(
     google.map((font) => {
-      const href =
-        font.catalog === "other"
-          ? fontsourceCssHrefs(font, "preview")[0]
-          : googlePreviewCssHref(font);
+      const href = googlePreviewCssHref(font);
       return href ? injectGoogleCss(href, `cover:${font.id}`, font.family) : Promise.resolve();
     }),
   ).then(() => undefined);

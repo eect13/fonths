@@ -51,20 +51,18 @@ test("latin on-disk preview is allowed; CJK/Unifont/color is not", () => {
   assert.doesNotMatch(fn, /!font\.variable/);
 });
 
-test("Fontsource exclusive preview does not hit fonts.googleapis.com first", () => {
+test("Google preview hrefs use official Google CSS2 only (Fontsource CSS removed)", () => {
   const start = loader.indexOf("function catalogCssHrefs");
-  const fn = loader.slice(start, loader.indexOf("function fontsourceCssHref"));
-  assert.match(fn, /if \(font\.catalog === "other"\) return fontsource/);
-  const otherIdx = fn.indexOf('catalog === "other"');
-  const googleIdx = fn.indexOf("googlePreviewCssHref");
-  assert.ok(otherIdx >= 0 && otherIdx < googleIdx, "exclusive must return before Google CSS2");
+  const fn = loader.slice(start, start + 450);
+  assert.match(fn, /return \[googlePreviewCssHref\(font, italic\)\];/);
+  assert.doesNotMatch(loader, /fontsourceCssHrefs|fontsourceCssHref/);
 });
 
-test("prime exclusive uses Fontsource CSS, not Google CSS2", () => {
+test("primeGooglePreview uses Google CSS2 only", () => {
   const start = loader.indexOf("export function primeGooglePreview(");
   const fn = loader.slice(start, start + 700);
-  assert.match(fn, /catalog === "other"/);
-  assert.match(fn, /fontsourceCssHrefs/);
+  assert.match(fn, /googlePreviewCssHref/);
+  assert.doesNotMatch(fn, /catalog === "other"|fontsourceCssHrefs/);
 });
 
 test("GDI-live preview skips FontFace disk load", () => {
@@ -79,12 +77,5 @@ test("GDI-live preview skips FontFace disk load", () => {
 test("FitSpecimen does not subscribe after the face is already live", () => {
   assert.match(card, /if \(seen\) return/);
   assert.match(card, /loadingdone/);
-});
-
-test("Google preview hrefs are Google-only (no dual Fontsource fallback)", () => {
-  const start = loader.indexOf("function catalogCssHrefs");
-  const fn = loader.slice(start, loader.indexOf("function fontsourceCssHref"));
-  assert.match(fn, /return \[googlePreviewCssHref\(font, italic\)\];/);
-  assert.doesNotMatch(fn, /\[googlePreviewCssHref\(font, italic\), \.\.\.fontsource\]/);
 });
 

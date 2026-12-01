@@ -1,4 +1,4 @@
-# Fonths 2.12.1
+# Fonths 2.12.2
 
 A high-performance, zero-background-RAM Windows desktop font manager built with **Tauri v2 (Rust 1.100.0, edition 2024)**, **100% pure-Rust Google Fontations (`read-fonts` + `skrifa`) + `harfrust` + `tiny-skia`**, **`rayon`**, a **zero-copy `font://` custom URI protocol**, and **React 19 + Vite 8 Rolldown**. Scan, inspect, preview with 100% OpenType fidelity, organize, and activate Google Fonts and local typefaces in **Adobe Photoshop / Illustrator / InDesign, Microsoft Word, Affinity, CorelDRAW, and Figma**—**without permanently installing them into `C:\Windows\Fonts`**.
 
@@ -6,9 +6,10 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 
 ---
 
-## Core Architecture (v2.12.1)
+## Core Architecture (v2.12.2)
 
-- **Always-Visible Sidebar Counts, Emoji Auto-Heal, Fresh Google Fonts CDN & Multi-Format Duplicate Guard (`sidebar.tsx`, `downloads.rs`, `import-options.ts`, `import-options-dialog.tsx`):** Always displays live `Live · Google · Disk` sidebar counts (only appending `Settled N` when a family on disk genuinely fails GDI); automatically repairs/installs the Emoji compat outline fallback (`NotoEmoji-Regular.ttf`) before allowing Emoji families to settle; refreshes bundled Google Fonts (`1,961` families) and Fontsource (`146` exclusive) snapshots; and detects multi-format same-face duplicates (e.g. `Arial` in `TTF + OTF + WOFF2 + WOFF`) with **`Prefer TTF`** (`TTF → OTF → TTC → WOFF2`), **`Prefer OTF`**, or **`Keep all`** controls in Smart Import & Watched Folder rules.
+- **Always-Visible Settled Sidebar Counts & Card Badges, WOFF/WOFF2 Lossless Unpack Notices, Watched-Folder Polish & Pure Google Fonts Catalog (`sidebar.tsx`, `font-card.tsx`, `import-options-dialog.tsx`, `watch-folder.ts`, `import-fonts.ts`, `folder-tree.tsx`, `library-grid.tsx`, `parse.rs`, `catalog.ts`):** Always displays `Live · Settled · Google · Disk` in the sidebar and restores the `Settled` badge on un-activatable Windows fonts (`Gidugu`, verified via Win32 `AddFontResourceExW == 0`), explains lossless WOFF/WOFF2 SFNT unpacking cleanly (`TTF > OTF > TTC > WOFF2 > WOFF`) in Smart Import + calm import notifications, prevents nesting watched folders inside each other, confirms before **Stop watching** (without deleting disk files), adds **Open in Explorer** + disk path tooltips, adds a **Deactivate all** button to the watched-folder bar, and removes the unused Fontsource catalog (`fontsource-other.json`) so only official Google Fonts (`1,961` families) + local/system fonts ship.
+- **Always-Visible Sidebar Counts, Emoji Auto-Heal, Fresh Google Fonts CDN & Multi-Format Duplicate Guard (`sidebar.tsx`, `downloads.rs`, `import-options.ts`, `import-options-dialog.tsx`):** Automatically repairs/installs the Emoji compat outline fallback (`NotoEmoji-Regular.ttf`) before allowing Emoji families to settle; refreshes the official Google Fonts snapshot (`1,961` families); and detects multi-format same-face duplicates (e.g. `Arial` in `TTF + OTF + WOFF2 + WOFF`) with **`Prefer TTF`** (`TTF → OTF → TTC → WOFF2`), **`Prefer OTF`**, or **`Keep all`** controls in Smart Import & Watched Folder rules.
 - **Watched-Folder Reopen Adoption, Auto-Decompressed WOFF/WOFF2 Activation, Multi-Cut Registration & Emoji Compat (`winfont.rs`, `mod.rs`, `parse.rs`, `session.rs`, `os-activate.ts`, `sidebar.tsx`, `font-card.tsx`, `axes.ts`):** Populates real family names in `.session-maps.json` and resolves legacy stage SFNT names on reopen so nested watched folders (`VARIABLE\Amulya-Variable.ttf`) adopt seamlessly without triggering false Google-folder retries; decodes WOFF/WOFF2 files to TTF/OTF inside `gdi-maps` via `wuff` so web archives activate in desktop apps too; registers every sibling static cut in multi-cut watched families per file; fixes Emoji compat outline fallback (`NotoEmoji-Regular.ttf` / `"emoji"` subset) + auto-upgrades stale `.settled-add-zero` emoji folders on boot; hides startup `"Settled 1"` telemetry until a settled family actually exists on disk; moves the card drag handle into the top-left corner away from specimen text; and strips redundant `"Variable"`/`"VF"` suffixes when displaying Variable Font cards (`Alpino` + `VF`).
 - **Instant Watched Folder Import Rules & Strict Reopen Persistence (`parse.rs`, `open-fonts.ts`, `import-options-dialog.tsx`, `import-options.ts`, `watch-folder.ts`, `hydrate.ts`, `session.rs`):** Replaces sequential JS `readDir`/`stat` IPC round-trips with a single native Rust `list_watch_folder_native` command; memoizes `ImportOptionsDialog` family grouping & defers search so toggling checkboxes stays instant ($O(N)$ filtering); persists skipped watched-file signatures across restarts; strictly enforces saved folder rules (never re-enabling unchecked WOFF2, Italic, Static, or static cuts under existing folder Variable Fonts on reopen); preserves global smart defaults when editing per-folder rules; prevents `Deactivate all` close-flushes from resurrecting old active lists; adopts all sibling cuts in watched families; and reports cold-boot restore as `"register"`.
 - **Inspector Static `Weights` Tab (`font-inspector.tsx`):** Static font families display a **`Sample | Weights | OpenType | Custom`** switcher showing live specimens for every sibling weight/italic cut (`400`, `400 Italic`, `700`, etc.) so you can inspect and jump across cuts in one view.
@@ -66,7 +67,7 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 
 ## Font Engine Comparison: FontBase vs. MainType vs. NexusFont vs. Fonths
 
-| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.12.1** |
+| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.12.2** |
 | --- | --- | --- | --- | --- |
 | **Runtime & UI** | Electron (Chromium + Node.js) | Native C++ / Win32 + `FmsService` | Native Delphi / Win32 | **Tauri v2 (Rust 1.100, 2024) + Pure-Rust Fontations/HarfRust + React 19 + Vite 8** |
 | **Watched / Local Folders** | Copies or links into `~/FontBase`; `Providers/Google` | SQLite vault + synced disk folders | In-place folder references | **Strictly in-place Watched Folders + ETag/304 Ask-Before-Sync `Providers\Google` + 1-click VF Optimize** |
@@ -100,8 +101,8 @@ npm run test:desktop
 npx tauri build
 ```
 Installers are written to:
-- `src-tauri/target/release/bundle/nsis/Fonths_2.12.1_x64-setup.exe`
-- `src-tauri/target/release/bundle/msi/Fonths_2.12.1_x64_en-US.msi`
+- `src-tauri/target/release/bundle/nsis/Fonths_2.12.2_x64-setup.exe`
+- `src-tauri/target/release/bundle/msi/Fonths_2.12.2_x64_en-US.msi`
 
 See [docs/ARCHITECTURE-2.0.0.md](docs/ARCHITECTURE-2.0.0.md) for historical architecture notes.
 

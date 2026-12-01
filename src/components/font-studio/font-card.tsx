@@ -207,9 +207,8 @@ export const FontCard = memo(function FontCard({
   const activated = useFontStore((s) => s.activatedSet.has(font.id));
   const famKey = font.family.trim().toLowerCase();
   const settledInStore = useFontStore((s) => s.settledFamilySet.has(famKey));
-  const famOnDisk = useFontStore((s) => s.diskFamilySet.has(famKey));
   const hardIncapable = isKnownGdiSessionIncapable(font.family);
-  const settled = settledInStore && !activated && (!hardIncapable || famOnDisk);
+  const settled = settledInStore && !activated;
   const softSettled = settled && isSoftGdiTryAddFirst(font.family);
   const hardSettled = settled && hardIncapable;
   const softRetryUsed = softSettled && softSettledRetryAlreadyTried(font.family);

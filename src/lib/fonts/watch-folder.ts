@@ -94,6 +94,38 @@ function fileSig(size: number | undefined, mtime?: number) {
   return mtime !== undefined ? `${size ?? 0}:${mtime}` : `${size ?? 0}:*`;
 }
 
+export function notifyWoffUnpack(pathsOrNames: string[]): void {
+  const woffCount = pathsOrNames.filter((p) => /\.woff2?$/i.test(p)).length;
+  if (woffCount <= 0) return;
+  toast.info(
+    `${woffCount.toLocaleString()} web font${woffCount === 1 ? "" : "s"} (WOFF/WOFF2) ready`,
+    {
+      id: "woff-unpack-notice",
+      description:
+        "Fonths losslessly unpacks .woff/.woff2 into temporary desktop copies on activation — your original files stay untouched.",
+      duration: 8_000,
+    },
+  );
+}
+
+export async function openWatchedFolderInExplorer(path: string): Promise<void> {
+  if (!path) return;
+  if (!(await inDesktopShell())) {
+    toast.message("Open in Explorer works in the Fonths desktop app", {
+      description: path,
+    });
+    return;
+  }
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke<string>("open_folder_in_explorer", { path });
+  } catch (err) {
+    toast.error("Could not open watched folder", {
+      description: err instanceof Error ? err.message : String(err ?? "Folder unavailable"),
+    });
+  }
+}
+
 function sigMatches(stored: string | undefined, size: number | undefined, mtime: number | undefined) {
   if (!stored) return false;
   if (stored === `${size ?? 0}:${mtime ?? 0}`) return true;
@@ -288,6 +320,7 @@ export async function addWatchedFolder(): Promise<void> {
           id: "watch-folder-op",
           description: `${result.added.toLocaleString()} typeface${result.added === 1 ? "" : "s"} linked in place${skippedNote}. Files stay in that folder; auto-activate is ${autoActivate ? "on" : "off"}.`,
         });
+        if (result.added > 0) notifyWoffUnpack(originPaths);
       }
       // On incomplete/cancelled imports, only record explicitly skipped/filtered files plus
       // waves already processed so remaining un-imported files stay eligible on Sync / Finish import.
@@ -603,6 +636,7 @@ export async function refreshWatchedFolders(): Promise<void> {
           }
         }
         if (result.added > 0) {
+          notifyWoffUnpack(filteredFresh);
           const addedSet = new Set(filteredFresh.map(norm));
           const extras: [string, string][] = [];
           const seenFam = new Set<string>();

@@ -240,7 +240,7 @@ test("no dual Live Google↔Fontsource for same family name", () => {
   assert.equal(rivals.length, 1);
   assert.equal(rivals[0].id, "o:Same");
   assert.match(storeTs, /dual Live badges/);
-  assert.match(osActivate, /fontsourceByFamily/);
+  assert.doesNotMatch(osActivate, /fontsourceByFamily/);
 });
 
 test("deactivate pending-off until unload confirms", () => {

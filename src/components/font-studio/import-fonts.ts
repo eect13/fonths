@@ -11,6 +11,7 @@ import {
   shouldPromptImportOptions,
 } from "@/lib/fonts/import-options";
 import { useFontStore } from "@/lib/fonts/store";
+import { notifyWoffUnpack } from "@/lib/fonts/watch-folder";
 import { deactivateSet } from "./activate-toggle";
 
 let inFlight = false;
@@ -104,6 +105,7 @@ export async function runFontImport(
           ? `Added ${result.added} to ${folder.name}`
           : `Added ${result.added} typeface${result.added === 1 ? "" : "s"}`,
       );
+      notifyWoffUnpack(files.map((f) => f.name));
     }
     if (result.duplicates) {
       toast.message(

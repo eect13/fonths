@@ -79,10 +79,6 @@ function markSynced(at: number) {
   emitSync();
 }
 
-function catalogOf(family: string, dir: Set<string> = GOOGLE_DIRECTORY): "google" | "other" {
-  return dir.has(familyKey(family)) ? "google" : "other";
-}
-
 export { CATALOG_CACHE_VERSION, healCachedCatalogFont } from "./heal-catalog";
 
 function validCachedFonts(fonts: unknown): fonts is FontRecord[] {
@@ -102,10 +98,12 @@ function validCachedFonts(fonts: unknown): fonts is FontRecord[] {
 }
 
 function withOfficialLanes(fonts: FontRecord[], dir: Set<string> = GOOGLE_DIRECTORY): FontRecord[] {
-  return fonts.map((font) => ({
-    ...font,
-    catalog: catalogOf(font.family, dir),
-  }));
+  return fonts
+    .filter((font) => dir.has(familyKey(font.family)))
+    .map((font) => ({
+      ...font,
+      catalog: "google" as const,
+    }));
 }
 
 function applyLiveCatalog(fonts: FontRecord[], dir: Set<string> = GOOGLE_DIRECTORY) {
@@ -129,6 +127,7 @@ export async function loadCachedCatalog(): Promise<boolean> {
     }
     const bundledVar = new Map(GOOGLE_FONTS.map((font) => [font.family.toLowerCase(), font] as const));
     const fonts = parsed.fonts
+      .filter((font) => GOOGLE_DIRECTORY.has(familyKey(font.family)))
       .map((font) => {
         const bundled = bundledVar.get(font.family.toLowerCase());
         const healed = healCachedCatalogFont(font, bundled);
@@ -136,7 +135,7 @@ export async function loadCachedCatalog(): Promise<boolean> {
           ...font,
           source: "google" as const,
           id: font.id.startsWith("g:") ? font.id : googleFontId(font.family),
-          catalog: catalogOf(font.family),
+          catalog: "google" as const,
           weights: font.weights?.length ? font.weights : [400],
           catalogVariable: healed.catalogVariable,
           variable: false,

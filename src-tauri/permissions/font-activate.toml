@@ -59,6 +59,7 @@ commands.allow = [
   "list_watch_folder_native",
   "list_system_fonts",
   "open_system_fonts_folder",
+  "open_folder_in_explorer",
   "set_desktop_prefs",
   "daemon_status",
   "list_leftover_stage_files",

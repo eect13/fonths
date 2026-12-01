@@ -641,6 +641,7 @@ pub fn run() {
             parse::list_watch_folder_native,
             parse::list_system_fonts,
             parse::open_system_fonts_folder,
+            parse::open_folder_in_explorer,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

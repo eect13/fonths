@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Refresh shipped catalog snapshots from live APIs (cache: no-store).
- * Writes google-directory.json, google-catalog.json, fontsource-other.json.
+ * Refresh shipped catalog snapshots from official Google Fonts metadata (cache: no-store).
+ * Writes google-directory.json and google-catalog.json.
  *
  * Usage: node scripts/regen-shipped-catalogs.mjs
  */
@@ -12,18 +12,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = join(root, "src/lib/fonts");
 
-const FONTSOURCE_LIST = "https://api.fontsource.org/v1/fonts";
 const GOOGLE_META = "https://fonts.google.com/metadata/fonts";
-
-const CATEGORY_FS = {
-  "sans-serif": "sans",
-  serif: "serif",
-  display: "display",
-  handwriting: "handwriting",
-  monospace: "mono",
-  other: "other",
-  icons: "icons",
-};
 
 const CATEGORY_GOOGLE = {
   "Sans Serif": "sans",
@@ -32,12 +21,6 @@ const CATEGORY_GOOGLE = {
   Handwriting: "handwriting",
   Monospace: "mono",
 };
-
-function familyKey(name) {
-  return String(name ?? "")
-    .trim()
-    .toLowerCase();
-}
 
 function updatedStamp() {
   const d = new Date();
@@ -79,14 +62,7 @@ async function fetchJson(url) {
 }
 
 async function main() {
-  const [fsRes, gRes] = await Promise.all([
-    fetchJson(FONTSOURCE_LIST),
-    fetchJson(GOOGLE_META),
-  ]);
-  const fontsource = await fsRes.json();
-  if (!Array.isArray(fontsource) || fontsource.length < 1000) {
-    throw new Error(`Fontsource list too small: ${fontsource?.length}`);
-  }
+  const gRes = await fetchJson(GOOGLE_META);
   const gText = await gRes.text();
   const googleMeta = JSON.parse(gText.replace(/^\)\]\}'\n?/, ""));
   const metaList = googleMeta.familyMetadataList ?? [];
@@ -95,9 +71,6 @@ async function main() {
   }
 
   const dirFamilies = metaList.map((item) => item.family).filter(Boolean);
-  const dirKeys = new Set(dirFamilies.map(familyKey));
-  const fsByFamily = new Map(fontsource.map((item) => [item.family, item]));
-
   const updated = updatedStamp();
 
   const directory = {
@@ -111,17 +84,10 @@ async function main() {
   for (const item of metaList) {
     const family = item.family;
     if (!family) continue;
-    const fs = fsByFamily.get(family);
-    const category =
-      CATEGORY_GOOGLE[item.category] ??
-      CATEGORY_FS[fs?.category ?? ""] ??
-      "sans";
-    const weights =
-      fs?.weights?.length > 0
-        ? [...fs.weights].sort((a, b) => a - b)
-        : weightsFromGoogleFonts(item.fonts);
-    const italic = fs?.styles?.includes("italic") ?? italicFromGoogleFonts(item.fonts);
-    const variable = Boolean(fs?.variable) || (Array.isArray(item.axes) && item.axes.length > 0);
+    const category = CATEGORY_GOOGLE[item.category] ?? "sans";
+    const weights = weightsFromGoogleFonts(item.fonts);
+    const italic = italicFromGoogleFonts(item.fonts);
+    const variable = Array.isArray(item.axes) && item.axes.length > 0;
     const popularity = typeof item.popularity === "number" ? item.popularity : 9999;
     const tags = tagsForCategory(category, family);
     googleFamilies.push([
@@ -147,42 +113,11 @@ async function main() {
 
   const googleCatalog = {
     updated,
-    source: "fonts.google.com/metadata/fonts + api.fontsource.org/v1/fonts (live)",
+    source: "fonts.google.com/metadata/fonts (live)",
     count: googleFamilies.length,
     families: googleFamilies,
     primaryScript,
     latinSubset,
-  };
-
-  const exclusive = [];
-  let exclusiveIdx = 0;
-  for (let fi = 0; fi < fontsource.length; fi += 1) {
-    const item = fontsource[fi];
-    if (!item?.family) continue;
-    if (dirKeys.has(familyKey(item.family))) continue;
-    const category = CATEGORY_FS[item.category ?? ""] ?? "sans";
-    const weights = item.weights?.length ? [...item.weights].sort((a, b) => a - b) : [400];
-    const italic = Boolean(item.styles?.includes("italic"));
-    const variable = Boolean(item.variable);
-    const popularity = item.type === "other" ? 3000 + fi : 9000 + exclusiveIdx;
-    exclusiveIdx += 1;
-    exclusive.push([
-      item.family,
-      category,
-      weights,
-      italic,
-      variable,
-      popularity,
-      [],
-      item.license ?? "OFL-1.1",
-    ]);
-  }
-
-  const otherCatalog = {
-    updated,
-    source: "api.fontsource.org/v1/fonts exclusive of Google metadata (live)",
-    count: exclusive.length,
-    families: exclusive,
   };
 
   const write = (name, data) => {
@@ -193,11 +128,9 @@ async function main() {
 
   write("google-directory.json", directory);
   write("google-catalog.json", googleCatalog);
-  write("fontsource-other.json", otherCatalog);
 
-  console.log(
-    `OK — Google ${directory.count} + Fontsource exclusive ${otherCatalog.count} = ${directory.count + otherCatalog.count}`,
-  );
+  const variableCount = googleFamilies.filter((row) => row[4] === true).length;
+  console.log(`OK — Google ${directory.count} families (${variableCount} variable, official Google Fonts only)`);
 }
 
 main().catch((err) => {

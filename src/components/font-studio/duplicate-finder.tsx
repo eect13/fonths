@@ -32,7 +32,6 @@ function reasonLabel(group: DuplicateGroup) {
   if (group.reason === "checksum" || group.diffBytes === 0) return "Identical file";
   const cat = group.fonts.find((f) => f.source === "google");
   if (group.fonts.some((f) => f.source === "system")) return "Same family as a system font";
-  if (cat?.catalog === "other") return "Same family as an older catalog face";
   if (cat) return "Same family as a Google Font";
   return "Duplicate family overlap";
 }
