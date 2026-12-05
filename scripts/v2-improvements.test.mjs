@@ -292,7 +292,7 @@ test("9. Session & UI state persistence across exit/reopen and Playground fixes"
   assert.match(storeTs, /selectedId:/);
   assert.match(storeTs, /inspectorOpen:/);
   assert.match(hydrateTs, /setBootRestoringIds\(wantIds\)/);
-  assert.match(hydrateTs, /installFontOnSystem\(localFont\)/);
+  assert.match(hydrateTs, /(?:registerLocalBatchOnSystem\(missingLocalFonts|installFontOnSystem\(localFont\))/);
 
   assert.match(playgroundTsx, /font-manager:playground-v1/);
   assert.match(playgroundTsx, /findFont\(leftId,\s*localFonts,\s*googleFonts\)/);
@@ -537,7 +537,7 @@ test("15. Fonths 2.2.2 headless daemon, state honesty, live sliders, and SuperSe
   // 2. State management honesty (no guessing on upload or boot restore)
   assert.match(osActivateTs, /if \(register\)/);
   assert.match(osActivateTs, /item\.autoActivate/);
-  assert.match(hydrateTs, /await installFontOnSystem\(localFont\)/);
+  assert.match(hydrateTs, /await (?:registerLocalBatchOnSystem\(missingLocalFonts|installFontOnSystem\(localFont\))/);
 
   // 3. Preview sliders (no double onInput, live lineHeight + letterSpacing in Inspector)
   assert.doesNotMatch(sliderTsx, /onInput=/);
@@ -571,7 +571,7 @@ test("16. Fonths 2.2.2 pure-Rust Fontations/HarfRust/font:// stack, NTFS hardlin
 
   // Zero-copy font:// protocol wired end-to-end
   assert.match(fontProtoRs, /pub fn handle_request/);
-  assert.match(fontProtoRs, /Mmap::map/);
+  assert.match(fontProtoRs, /BytesCache|Mmap::map/);
   assert.match(tauriConf, /http:\/\/font\.localhost/);
   assert.match(loaderTs, /convertFileSrc\(path, "font"\)/);
 
@@ -873,7 +873,7 @@ test("20. Fonths 2.5.0 Rust 1.100, Zero-RAM persistent HKCU activation, WebView2
   assert.match(perms, /"hash_font_paths"/);
   assert.match(dupEngineTs, /nativeHashFontPaths/);
   assert.match(cssExportTsx, /if \(!open\) return \{ fonts: \[\], systemSkipped: 0 \}/);
-  assert.match(watchTs, /filterOriginPathsByRule\(dedupedFresh,\s*root,\s*folder\.importFilter,\s*(?:otherLocals|useFontStore\.getState\(\)\.localFonts)(?:,\s*dedupedSizes)?\)/);
+  assert.match(watchTs, /filterOriginPathsByRule\(\s*dedupedFresh,\s*root,\s*folder\.importFilter,\s*(?:folderScopeLocals|otherLocals|useFontStore\.getState\(\)\.localFonts)(?:,\s*dedupedSizes(?:,\s*enrichedFreshLikes,?)?)?,?\s*\)/);
 });
 
 test("21. Fonths 2.6.0 audit hardening, universal modular font cache cleanup, diagnostics & folder toggle", () => {

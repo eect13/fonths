@@ -357,7 +357,7 @@ test("Nested watched folders, background scope safety, TTC/dup path-face linking
 
   // Background refresh never hijacks active view scope and excludes self paths from local collision
   assert.match(watchTs, /focusCollection:\s*false/);
-  assert.match(watchTs, /const otherLocals = store\.localFonts\.filter/);
+  assert.match(watchTs, /const (?:otherLocals|latestOtherLocals) = (?:store|latest)\.localFonts\.filter/);
 
   // importOriginPaths keys by (normOrigin(path), faceIndex) rather than dropping cross-folder duplicate checksums
   assert.match(storeTs, /existingPathFaces\.get\(pathFaceKey\)/);
@@ -504,5 +504,5 @@ test("v2.11.1 strict watched-folder reopen rules, global-default preservation, b
   assert.match(permToml, /"list_watch_folder_native"/);
   assert.match(openFontsTs, /list_watch_folder_native/);
   assert.match(watchTs, /fonths:watched-handled-sigs-v1/);
-  assert.match(watchTs, /filterOriginPathsByRule\(\s*dedupedFresh,\s*root,\s*folder\.importFilter,\s*useFontStore\.getState\(\)\.localFonts/);
+  assert.match(watchTs, /filterOriginPathsByRule\(\s*dedupedFresh,\s*root,\s*folder\.importFilter,\s*(?:folderScopeLocals|useFontStore\.getState\(\)\.localFonts)/);
 });

@@ -35,19 +35,26 @@ function marketplaceHay(hay: string) {
 
 type NameHit = { category: FontCategory; tags: string[]; strong: boolean };
 
+const UNICODE_WRITING_SYSTEM_RE =
+  /\b(khitan|nushu|jurchen|tangut|sogdian|manichaean|inscriptional|pahlavi|phoenician|ugaritic|cuneiform|hieroglyph|runic|ogham|linear\s+[ab]|old\s+(persian|italic|turkic|hungarian|permic))\b/i;
+
 function categoryFromName(hay: string): NameHit | null {
   const tags: string[] = [];
-  if (/\b(material symbols|material icons|font awesome|icon font|codicon|\bicons?\b)\b/i.test(hay)) {
+  if (/\b(material symbols|material icons|font awesome|icon font|codicon|icons?)\b/i.test(hay)) {
     return { category: "icons", tags: ["symbols"], strong: true };
   }
   if (/\b(dingbat|dingbats|symbol|ornament|initials|icon[- ]?set|barcode)\b/i.test(hay)) {
     return { category: "display", tags: ["symbols"], strong: true };
   }
   if (
-    /\b(script|handwriting|hand[- ]?letter(?:ing)?|calligraph(?:y|ic)?|signature|cursive)\b/i.test(hay) ||
-    /\bbrush script\b/i.test(hay)
+    !UNICODE_WRITING_SYSTEM_RE.test(hay) &&
+    !/^noto\s+(sans|serif)\b.*\bscript\b/i.test(hay) &&
+    (/\b(script|calligraph(?:y|ic)?|signature|cursive)\b/i.test(hay) || /\bbrush script\b/i.test(hay))
   ) {
     return { category: "handwriting", tags: ["script"], strong: true };
+  }
+  if (/\b(handwriting|hand[- ]?letter(?:ing)?|handwritten)\b/i.test(hay)) {
+    return { category: "handwriting", tags: ["handwritten"], strong: true };
   }
   if (/\b(mono|monospace|typewriter|console|fixed[- ]?width)\b/i.test(hay) || /\bcode\b/i.test(hay)) {
     return { category: "mono", tags: ["coding"], strong: true };
@@ -84,6 +91,11 @@ const EXTRA_TAGS: [RegExp, string][] = [
   [/\b(slab|rockwell|clarendon|arvo|zilla)\b/i, "slab"],
   [/\b(didone|bodoni|didot|playfair)\b/i, "didone"],
   [/\b(rounded|nunito|comfortaa|quicksand|varela round)\b/i, "rounded"],
+  [/\b(brush|marker)\b/i, "brush"],
+  [/\b(blackletter|fraktur|unifraktur)\b/i, "blackletter"],
+  [/\b(pixel|8-?bit|bitmap|arcade)\b/i, "pixel"],
+  [/\b(retro|vintage|groovy|art deco)\b/i, "retro"],
+  [/\b(handwritten|handwriting|hand[- ]?drawn)\b/i, "handwritten"],
   [/\b(atkinson|lexend|hyperlegible|dyslex\w*)\b/i, "accessible"],
   [/\bnoto\b/i, "noto"],
   [/\b(colrv?1|emoji)\b/i, "color"],
@@ -211,7 +223,6 @@ export function inferLocalStyle(input: LocalStyleInput): {
     if (re.test(hay)) push(tags, tag);
   }
   if (input.hasLigatures) push(tags, "ligatures");
-  if (category === "handwriting") push(tags, "script");
   if (category === "mono") push(tags, "coding");
 
   return { category, tags: canonicalTags(tags), fromName: Boolean(named?.strong) };
@@ -221,7 +232,7 @@ const CATEGORY_AS_TAG: Record<FontCategory, Set<string>> = {
   sans: new Set(["sans", "sans-serif"]),
   serif: new Set(["serif"]),
   display: new Set(["display"]),
-  handwriting: new Set(["handwriting", "script"]),
+  handwriting: new Set(["handwriting"]),
   mono: new Set(["monospace", "mono"]),
   other: new Set(["other"]),
   icons: new Set(["icons", "icon"]),
@@ -237,6 +248,11 @@ const TAG_ALIAS: Record<string, string | null> = {
   symbol: "symbols",
   dingbat: "symbols",
   dingbats: "symbols",
+  calligraphy: "script",
+  fraktur: "blackletter",
+  bitmap: "pixel",
+  vintage: "retro",
+  "hand-lettering": "handwritten",
   "display-sans": null,
   ui: null,
   friendly: null,

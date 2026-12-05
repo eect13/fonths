@@ -20,6 +20,7 @@ export interface SavedImportRule {
   includeItalic: boolean;
   formats: Record<FontFileFormat, boolean>;
   autoActivate: boolean;
+  autoLookupMetadata?: boolean;
   excludeFamilies?: string[];
   excludeFiles?: string[];
 }
@@ -30,14 +31,28 @@ export interface MinimalFileLike {
   name: string;
   size?: number;
   webkitRelativePath?: string;
+  parsedFamily?: string;
+  parsedFullName?: string;
+  parsedWeight?: number;
+  parsedWidthClass?: number;
+  parsedItalic?: boolean;
+  parsedVariable?: boolean;
+  parsedHasWidthAxis?: boolean;
+  parsedChecksum?: string;
+  isMultiFaceCollection?: boolean;
 }
 
 export interface MinimalLocalFont {
   id: string;
   family: string;
+  fullName?: string;
   variable?: boolean;
   italic?: boolean;
   fileName?: string;
+  checksum?: string;
+  axes?: { tag: string }[];
+  metrics?: { widthClass?: number };
+  weights?: number[];
 }
 
 export interface ClassifiedFontFile {
@@ -50,9 +65,15 @@ export interface ClassifiedFontFile {
   baseFamilyKey: string;
   conflictFamilyKey: string;
   familyLabel: string;
+  fullName?: string;
   isVariable: boolean;
   isItalic: boolean;
   isWebOnly: boolean;
+  weight?: number;
+  widthClass?: number;
+  hasWidthAxis?: boolean;
+  checksum?: string;
+  isMultiFaceCollection?: boolean;
 }
 
 export interface VarStaticConflict {
@@ -62,6 +83,7 @@ export interface VarStaticConflict {
   batchStaticCount: number;
   existingVariableIds: string[];
   existingStaticIds: string[];
+  hasVariableItalic?: boolean;
 }
 
 export interface FormatConflict {
@@ -78,6 +100,7 @@ export interface ImportBatchAnalysis {
   familyCount: number;
   varStaticConflicts: VarStaticConflict[];
   formatConflicts: FormatConflict[];
+  existingFaceFormats?: Record<string, FontFileFormat[]>;
   variableCount: number;
   staticCount: number;
   staticUprightCount: number;
@@ -91,12 +114,14 @@ export interface ImportBatchAnalysis {
 export interface ImportOptionsSelection {
   varStaticMode: VarStaticMode;
   formatDedupeMode?: FormatDedupeMode;
+  dedupeExistingFormats?: boolean;
   replaceExistingOpposite: boolean;
   includeVariable: boolean;
   includeStatic: boolean;
   includeItalic: boolean;
   formats: Record<FontFileFormat, boolean>;
   autoActivate: boolean;
+  autoLookupMetadata?: boolean;
   saveAsDefault?: boolean;
   excludeFamilies?: string[];
   excludeFiles?: string[];
@@ -157,7 +182,7 @@ const STYLE_TOKENS = new Set([
   "mono",
 ]);
 
-const VARIANT_FAMILY_TOKENS = new Set([
+const WIDTH_VARIANT_TOKENS = new Set([
   "condensed",
   "semicondensed",
   "extracondensed",
@@ -171,6 +196,38 @@ const VARIANT_FAMILY_TOKENS = new Set([
   "ultraexpanded",
   "extended",
   "wide",
+]);
+
+function varFileHasWidthAxis(stem: string): boolean {
+  return /\bwdth\b|\[[^\]]*wdth[^\]]*\]|[-_,]wdth(?=$|[-_,\]])/i.test(stem);
+}
+
+function isPureWidthVariant(familyLabel: string, baseFamilyKey: string, familyKey: string): boolean {
+  if (!familyKey || familyKey === baseFamilyKey) return false;
+  const cleaned = familyLabel
+    .replace(/\b\d+pt\b/gi, " ")
+    .replace(/[-_]+/g, " ")
+    .trim();
+  const tokens = cleaned.split(/\s+/).filter(Boolean);
+  const removed: string[] = [];
+  while (tokens.length > 1) {
+    const last = tokens[tokens.length - 1]!.toLowerCase();
+    if (VARIANT_FAMILY_TOKENS.has(last) || STYLE_TOKENS.has(last)) {
+      removed.push(last);
+      tokens.pop();
+    } else {
+      break;
+    }
+  }
+  return (
+    removed.length > 0 &&
+    removed.every((t) => WIDTH_VARIANT_TOKENS.has(t) || STYLE_TOKENS.has(t)) &&
+    removed.some((t) => WIDTH_VARIANT_TOKENS.has(t))
+  );
+}
+
+const VARIANT_FAMILY_TOKENS = new Set([
+  ...WIDTH_VARIANT_TOKENS,
   "display",
   "text",
   "subhead",
@@ -305,6 +362,19 @@ function isPureStyleStem(stem: string): boolean {
   });
 }
 
+const WEB_NOISE_TAIL = new Set([
+  "webfont",
+  "webfonts",
+  "subset",
+  "latin",
+  "latinext",
+  "cyrillic",
+  "cyrillicext",
+  "greek",
+  "greekext",
+  "vietnamese",
+]);
+
 function stripTrailingStyleTokens(stem: string, relativePath = ""): string {
   // When filename consists purely of style/weight markers (e.g. `MyFont/Regular.ttf`,
   // `MyFont/static/BoldItalic.ttf`, `MyFont/Variable.ttf`), infer family from its parent folder.
@@ -316,8 +386,10 @@ function stripTrailingStyleTokens(stem: string, relativePath = ""): string {
   let clean = stem.replace(/\[[^\]]+\]/g, " ");
   // Remove VariableFont_... suffixes (e.g. Inter-VariableFont_opsz,wght).
   clean = clean.replace(/[-_\s]*variablefont(?:[-_,\s]+[a-z0-9]+)*/gi, " ");
-  // Strip camelCase `Variable` or `VF` suffix before tokenizing (e.g. InterVariable-Italic / InterVF-Italic -> Inter).
-  clean = clean.replace(/([a-z0-9])(?:Variable|VF)(?=$|[-_\s,]|Italic|Oblique)/g, "$1 ");
+  // Strip camelCase or separator `Variable` / `VF` suffix before tokenizing (e.g. InterVariable-Italic / Amulya-VariableItalic -> Inter / Amulya).
+  clean = clean
+    .replace(/([a-z0-9])(?:Variable|VF)(?=$|[-_\s,]|Italic|Oblique)/g, "$1 ")
+    .replace(/(?:^|[-_\s])(?:Variable|VF)(?=$|[-_\s,]|Italic|Oblique)/gi, " ");
   // Remove optical size suffixes like _18pt, _24pt, -18pt.
   clean = clean.replace(/[-_\s]+\d+pt\b/gi, " ");
   // Split into tokens on separators.
@@ -327,12 +399,14 @@ function stripTrailingStyleTokens(stem: string, relativePath = ""): string {
     .split(/\s+/)
     .filter(Boolean);
 
-  // Strip trailing compound weight/style tokens (e.g. BoldItalic, ExtraLight, SemiBold, VF).
+  // Strip trailing compound weight/style tokens & web subset/version markers (e.g. BoldItalic, webfont, v13-latin-400).
   while (tokens.length > 1) {
     const last = tokens[tokens.length - 1]!.toLowerCase();
     const withoutItalic = last.replace(/(italic|oblique|ital)$/i, "");
     if (
       STYLE_TOKENS.has(last) ||
+      WEB_NOISE_TAIL.has(last) ||
+      /^(?:[1-9]00i?|v\d+)$/.test(last) ||
       (withoutItalic && withoutItalic !== last && STYLE_TOKENS.has(withoutItalic))
     ) {
       tokens.pop();
@@ -356,17 +430,23 @@ export function classifyFontFile(file: MinimalFileLike, index: number): Classifi
     /\[[A-Za-z0-9]{4}(?:,[A-Za-z0-9]{4})*\]/.test(stem) ||
     /variablefont/i.test(stem) ||
     /[a-z0-9](?:Variable|VF)(?:$|[-_\s,]|Italic|Oblique)/.test(stem) ||
-    /(?:^|[-_\s])(variable|varfont|vf)(?:$|[-_\s,])/i.test(stem) ||
+    /(?:^|[-_\s])(variable|varfont|vf)(?:$|[-_\s,]|italic|oblique)/i.test(stem) ||
     /(?:^|[-_])(?:opsz[-_,])?wght(?:$|[-_,])/i.test(stem);
 
-  const isVariable = hasVarMarker && !inStaticDir;
+  const isVariable =
+    file.parsedVariable !== undefined ? file.parsedVariable : hasVarMarker && !inStaticDir;
   const isItalic =
-    /(?:italic|oblique)/i.test(lowerStem) ||
-    /(?:^|[-_])(?:it|ital)(?:$|[-_])/i.test(lowerStem);
+    file.parsedItalic !== undefined
+      ? file.parsedItalic
+      : /(?:italic|oblique)/i.test(lowerStem) ||
+        /(?:^|[-_])(?:it|ital|[1-9]00i)(?:$|[-_])/i.test(lowerStem) ||
+        /(?:^|\/)italics?\//.test(lowerPath);
   const isWebOnly = ext === "woff" || ext === "woff2";
 
-  const rawLabel = stripTrailingStyleTokens(stem, relativePath);
-  const familyLabel = splitCamel(rawLabel) || rawLabel || stem;
+  const rawLabel = file.parsedFamily?.trim() || stripTrailingStyleTokens(stem, relativePath);
+  const familyLabel = file.parsedFamily?.trim()
+    ? rawLabel
+    : splitCamel(rawLabel) || rawLabel || stem;
   const familyKey = normalizeImportFamilyKey(familyLabel) || normalizeImportFamilyKey(stem);
   const baseFamilyKey = normalizeImportFamilyKey(stripBaseVariantTokens(familyLabel)) || familyKey;
 
@@ -383,6 +463,12 @@ export function classifyFontFile(file: MinimalFileLike, index: number): Classifi
     isVariable,
     isItalic,
     isWebOnly,
+    ...(file.parsedFullName ? { fullName: file.parsedFullName } : {}),
+    ...(file.parsedWeight ? { weight: file.parsedWeight } : {}),
+    ...(file.parsedWidthClass ? { widthClass: file.parsedWidthClass } : {}),
+    ...(file.parsedHasWidthAxis !== undefined ? { hasWidthAxis: file.parsedHasWidthAxis } : {}),
+    ...(file.parsedChecksum ? { checksum: file.parsedChecksum } : {}),
+    ...(file.isMultiFaceCollection ? { isMultiFaceCollection: true } : {}),
   };
 }
 
@@ -400,21 +486,36 @@ export function analyzeImportBatch(
   };
 
   // Map variable families by baseFamilyKey AND by direct VF parent folder (for `/static/...` subtrees)
-  // so width/optical statics (e.g. Condensed / 24pt) always fold into their family's Variable Font.
-  const varBaseToKey = new Map<string, { key: string; label: string }>();
+  // so width/optical statics fold cleanly only when covered by the VF's axes or `/static/` archive.
+  const varBaseToKey = new Map<string, { key: string; label: string; hasWidthAxis: boolean }>();
   const dirVarKeys = new Map<string, { keys: Set<string>; label: string }>();
   for (const font of existingLocalFonts) {
     if (!font.variable) continue;
     const key = normalizeImportFamilyKey(font.family);
     const baseKey = normalizeImportFamilyKey(stripBaseVariantTokens(font.family)) || key;
-    if (key && baseKey && !varBaseToKey.has(baseKey)) {
-      varBaseToKey.set(baseKey, { key, label: font.family });
+    const hasWidthAxis = Boolean(
+      font.axes?.some((a) => a.tag === "wdth") || varFileHasWidthAxis(font.fileName ?? ""),
+    );
+    if (key && baseKey) {
+      const prev = varBaseToKey.get(baseKey);
+      if (!prev) varBaseToKey.set(baseKey, { key, label: font.family, hasWidthAxis });
+      else if (hasWidthAxis && !prev.hasWidthAxis) prev.hasWidthAxis = true;
     }
   }
   for (const item of classified) {
     if (!item.isVariable) continue;
-    if (item.baseFamilyKey && !varBaseToKey.has(item.baseFamilyKey)) {
-      varBaseToKey.set(item.baseFamilyKey, { key: item.familyKey, label: item.familyLabel });
+    const hasWidthAxis = item.hasWidthAxis ?? varFileHasWidthAxis(item.name);
+    if (item.baseFamilyKey) {
+      const prev = varBaseToKey.get(item.baseFamilyKey);
+      if (!prev) {
+        varBaseToKey.set(item.baseFamilyKey, {
+          key: item.familyKey,
+          label: item.familyLabel,
+          hasWidthAxis,
+        });
+      } else if (hasWidthAxis && !prev.hasWidthAxis) {
+        prev.hasWidthAxis = true;
+      }
     }
     const dir = varFamilyFolderKey(item.relativePath, false);
     if (dir) {
@@ -432,7 +533,7 @@ export function analyzeImportBatch(
 
   const byFamily = new Map<
     string,
-    { label: string; varCount: number; staticCount: number }
+    { label: string; varCount: number; staticCount: number; hasVarItalic: boolean }
   >();
 
   for (const item of classified) {
@@ -448,11 +549,18 @@ export function analyzeImportBatch(
     let conflictKey = item.familyKey;
     let conflictLabel = item.familyLabel;
     if (!item.isVariable) {
+      const inStaticSubdir = /(?:^|\/)static(?:\/|$)/i.test(item.relativePath);
       const byBase = varBaseToKey.get(item.baseFamilyKey);
       if (byBase) {
-        conflictKey = byBase.key;
-        conflictLabel = byBase.label;
-      } else if (/(?:^|\/)static(?:\/|$)/i.test(item.relativePath)) {
+        const sameBase = item.familyKey === item.baseFamilyKey;
+        const widthCovered =
+          byBase.hasWidthAxis &&
+          isPureWidthVariant(item.familyLabel, item.baseFamilyKey, item.familyKey);
+        if (sameBase || inStaticSubdir || widthCovered) {
+          conflictKey = byBase.key;
+          conflictLabel = byBase.label;
+        }
+      } else if (inStaticSubdir) {
         const parentDir = varFamilyFolderKey(item.relativePath, true);
         const dirSlot = parentDir ? dirVarKeys.get(parentDir) : undefined;
         if (dirSlot && dirSlot.keys.size === 1) {
@@ -471,16 +579,19 @@ export function analyzeImportBatch(
       label: conflictLabel,
       varCount: 0,
       staticCount: 0,
+      hasVarItalic: false,
     };
-    if (item.isVariable) slot.varCount += 1;
-    else slot.staticCount += 1;
+    if (item.isVariable) {
+      slot.varCount += 1;
+      if (item.isItalic) slot.hasVarItalic = true;
+    } else slot.staticCount += 1;
     byFamily.set(conflictKey, slot);
   }
 
   // Group existing local fonts by normalized family key.
   const existingByFamily = new Map<
     string,
-    { label: string; variableIds: string[]; staticIds: string[] }
+    { label: string; variableIds: string[]; staticIds: string[]; hasVarItalic: boolean }
   >();
   for (const font of existingLocalFonts) {
     const key = normalizeImportFamilyKey(font.family);
@@ -489,9 +600,14 @@ export function analyzeImportBatch(
       label: font.family,
       variableIds: [],
       staticIds: [],
+      hasVarItalic: false,
     };
-    if (font.variable) slot.variableIds.push(font.id);
-    else slot.staticIds.push(font.id);
+    if (font.variable) {
+      slot.variableIds.push(font.id);
+      if (font.italic || /italic|oblique/i.test(font.fileName ?? "")) {
+        slot.hasVarItalic = true;
+      }
+    } else slot.staticIds.push(font.id);
     existingByFamily.set(key, slot);
   }
 
@@ -516,6 +632,7 @@ export function analyzeImportBatch(
         batchStaticCount: slot.staticCount,
         existingVariableIds: existingVar,
         existingStaticIds: existingStatic,
+        hasVariableItalic: slot.hasVarItalic || Boolean(existing?.hasVarItalic),
       });
     }
   }
@@ -569,6 +686,36 @@ export function analyzeImportBatch(
     }))
     .sort((a, b) => a.familyLabel.localeCompare(b.familyLabel));
 
+  const existingFaceMap = new Map<string, Set<FontFileFormat>>();
+  for (const font of existingLocalFonts) {
+    if (!font.fileName) continue;
+    const ext = extractFormat(font.fileName);
+    const classifiedExisting = classifyFontFile(
+      {
+        name: font.fileName,
+        parsedFamily: font.family,
+        parsedFullName: font.fullName,
+        parsedWeight: font.weights?.[0],
+        parsedWidthClass: font.metrics?.widthClass,
+        parsedItalic: font.italic,
+        parsedVariable: font.variable,
+        parsedHasWidthAxis: font.axes?.some((a) => a.tag === "wdth"),
+      },
+      0,
+    );
+    const fk = faceKeyForFormatDedupe(classifiedExisting);
+    let set = existingFaceMap.get(fk);
+    if (!set) {
+      set = new Set<FontFileFormat>();
+      existingFaceMap.set(fk, set);
+    }
+    set.add(ext);
+  }
+  const existingFaceFormats: Record<string, FontFileFormat[]> = {};
+  for (const [fk, set] of existingFaceMap) {
+    existingFaceFormats[fk] = Array.from(set);
+  }
+
   return {
     totalFiles: classified.length,
     totalBytes,
@@ -576,6 +723,7 @@ export function analyzeImportBatch(
     familyCount: byFamily.size,
     varStaticConflicts,
     formatConflicts,
+    existingFaceFormats,
     variableCount,
     staticCount,
     staticUprightCount,
@@ -587,15 +735,257 @@ export function analyzeImportBatch(
   };
 }
 
+const FACE_DEDUPE_NOISE_TOKENS = new Set([
+  "webfont",
+  "webfonts",
+  "web",
+  "desktop",
+  "font",
+  "fonts",
+  "subset",
+  "latin",
+  "latinext",
+  "cyrillic",
+  "cyrillicext",
+  "greek",
+  "greekext",
+  "vietnamese",
+  "arabic",
+  "hebrew",
+  "devanagari",
+  "thai",
+  "variablefont",
+  "variable",
+  "varfont",
+  "vf",
+  "ttf",
+  "otf",
+  "ttc",
+  "otc",
+  "woff",
+  "woff2",
+  "regular",
+  "normal",
+  "roman",
+  "upright",
+  "italic",
+  "italics",
+  "ital",
+  "oblique",
+  "obli",
+  "it",
+  "reexport",
+  "export",
+  "converted",
+  "fixed",
+  "final",
+  "copy",
+  "bak",
+  "backup",
+  "dup",
+  "duplicate",
+  "second",
+  "clean",
+  "patched",
+  "unlocked",
+  "original",
+  "orig",
+]);
+
+const FACE_VARIANT_TOKENS = new Set([
+  "narrow",
+  "condensed",
+  "cond",
+  "cn",
+  "compressed",
+  "compact",
+  "semicondensed",
+  "extracondensed",
+  "ultracondensed",
+  "expanded",
+  "extended",
+  "ext",
+  "exp",
+  "wide",
+  "semiexpanded",
+  "extraexpanded",
+  "ultraexpanded",
+  "display",
+  "disp",
+  "text",
+  "subhead",
+  "caption",
+  "micro",
+  "headline",
+  "title",
+  "poster",
+  "banner",
+  "deck",
+  "small",
+  "tall",
+  "slab",
+  "mono",
+  "serif",
+  "sans",
+  "rounded",
+  "round",
+  "stencil",
+  "inline",
+  "outline",
+  "shadow",
+  "shaded",
+  "alt",
+  "alternate",
+  "sc",
+  "smallcaps",
+  "pro",
+  "std",
+  "book",
+  "engraved",
+  "etched",
+  "hand",
+  "script",
+  "brush",
+  "rough",
+  "distressed",
+  "soft",
+  "sharp",
+  "ui",
+  "code",
+  "math",
+  "symbols",
+  "emoji",
+]);
+
+const FACE_WEIGHT_MAP: Record<string, string> = {
+  "50": "50",
+  "100": "100",
+  thin: "100",
+  hairline: "100",
+  "200": "200",
+  extralight: "200",
+  ultralight: "200",
+  xlight: "200",
+  "300": "300",
+  light: "300",
+  "350": "350",
+  book: "350",
+  semilight: "350",
+  demilight: "350",
+  "400": "400",
+  "500": "500",
+  medium: "500",
+  med: "500",
+  "600": "600",
+  semibold: "600",
+  demibold: "600",
+  demi: "600",
+  sbold: "600",
+  "700": "700",
+  bold: "700",
+  "800": "800",
+  extrabold: "800",
+  ultrabold: "800",
+  xbold: "800",
+  heavy: "800",
+  "900": "900",
+  black: "900",
+  ultra: "900",
+  "950": "950",
+  extrablack: "950",
+  ultrablack: "950",
+  poster: "900",
+};
+
+/**
+ * Normalize a face identity across naming conventions (desktop vs web exports) so
+ * `Arial.otf`, `Arial-Regular.ttf`, `arial-regular-webfont.woff2`, and
+ * `arial-v13-latin-400.woff` all collide onto one face key while preserving distinct
+ * weights, italics, variable/static kinds, and width/style sub-variants.
+ */
 export function faceKeyForFormatDedupe(
-  item: Pick<ClassifiedFontFile, "name" | "familyKey" | "conflictFamilyKey">,
+  item: Pick<
+    ClassifiedFontFile,
+    "name" | "familyKey" | "conflictFamilyKey" | "familyLabel" | "fullName" | "isVariable" | "isItalic" | "weight" | "widthClass"
+  >,
 ): string {
   const fam = item.conflictFamilyKey || item.familyKey || "";
-  const stemKey = item.name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  return `${fam}::${stemKey}`;
+  const sourceName = item.fullName?.trim() || item.name;
+  let stem = item.fullName?.trim() ? sourceName : sourceName.replace(/\.[^.]+$/, "");
+  stem = stem.replace(/\[[^\]]+\]/g, " ");
+  stem = stem.replace(/[-_\s]*variablefont(?:[-_,\s]+[a-z0-9]+)*/gi, " ");
+  stem = stem.replace(/([a-z0-9])(?:Variable|VF)(?=$|[-_\s,]|Italic|Oblique)/g, "$1 ");
+  const spaced = splitCamel(stem).replace(/[-_.]+/g, " ").trim();
+  const rawTokens = spaced
+    .toLowerCase()
+    .split(/\s+/)
+    .map((t) => t.replace(/[^a-z0-9]/g, ""))
+    .filter(Boolean);
+
+  const famTokens = (item.familyLabel || "")
+    .replace(/[-_]+/g, " ")
+    .toLowerCase()
+    .split(/\s+/)
+    .map((t) => t.replace(/[^a-z0-9]/g, ""))
+    .filter(Boolean);
+
+  // Strip leading family prefix tokens (either token-by-token or joined familyKey prefix).
+  let idx = 0;
+  if (famTokens.length > 0 && rawTokens.length >= famTokens.length) {
+    let matches = true;
+    for (let i = 0; i < famTokens.length; i += 1) {
+      if (rawTokens[i] !== famTokens[i]) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) idx = famTokens.length;
+  }
+  if (idx === 0 && fam && rawTokens.length > 0 && rawTokens[0] === fam) {
+    idx = 1;
+  }
+  const tail = rawTokens.slice(idx);
+  const hasParsedHeader =
+    (item.weight !== undefined && item.weight > 0) || Boolean(item.fullName?.trim());
+
+  let weight = "";
+  const extras: string[] = [];
+  for (const tok of tail) {
+    if (!tok || /^v\d+$/.test(tok)) continue;
+    const stripped = /^[1-9]00i$/.test(tok)
+      ? tok.slice(0, 3)
+      : tok.replace(/(italic|italics|oblique|obli|ital)$/i, "");
+    const clean = stripped || tok;
+    if (FACE_DEDUPE_NOISE_TOKENS.has(clean)) continue;
+    const mappedWeight = FACE_WEIGHT_MAP[clean];
+    if (mappedWeight) {
+      if (clean === "book" && item.weight === 400) {
+        extras.push("book");
+      }
+      if (!weight) weight = mappedWeight;
+      continue;
+    }
+    if (FACE_DEDUPE_NOISE_TOKENS.has(tok)) continue;
+    if (hasParsedHeader) {
+      if (FACE_VARIANT_TOKENS.has(clean) && !fam.includes(clean)) {
+        extras.push(clean);
+      }
+    } else {
+      extras.push(clean);
+    }
+  }
+  const resolvedWeight = item.weight && item.weight > 0 ? String(Math.round(item.weight)) : weight || "400";
+  const widthTag =
+    item.widthClass && item.widthClass !== 5 ? `::w${item.widthClass}` : "";
+  extras.sort();
+  const italicFlag = item.isItalic ? "i" : "n";
+  if (item.isVariable) {
+    return `${fam}::vf::${italicFlag}${widthTag}${extras.length ? `::${extras.join("-")}` : ""}`;
+  }
+  return `${fam}::st::${resolvedWeight}::${italicFlag}${widthTag}${extras.length ? `::${extras.join("-")}` : ""}`;
 }
 
-/** Smart defaults: always prefer Variable when Variable+Static overlap exists; keep TTF priority on multi-format exports; skip WOFF/WOFF2 if desktop TTF/OTF exists. */
+/** Smart defaults: prefer Variable on overlaps; keep TTF > OTF > TTC > WOFF2 > WOFF priority; include web formats automatically for families that lack desktop fonts. */
 export function defaultImportSelection(
   analysis: ImportBatchAnalysis,
   mode?: ImportSourceMode,
@@ -609,9 +999,20 @@ export function defaultImportSelection(
   const hasCrossLibrary = analysis.varStaticConflicts.some(
     (c) => c.existingVariableIds.length > 0 || c.existingStaticIds.length > 0,
   );
+  // Check whether any family has ONLY web formats (no TTF/OTF/TTC) so mixed folders don't hide web-only families.
+  const famFormatFlags = new Map<string, { desktop: boolean; web: boolean }>();
+  for (const f of analysis.files) {
+    const k = f.conflictFamilyKey || f.familyKey;
+    const slot = famFormatFlags.get(k) ?? { desktop: false, web: false };
+    if (f.isWebOnly) slot.web = true;
+    else slot.desktop = true;
+    famFormatFlags.set(k, slot);
+  }
+  const hasWebOnlyFamily = Array.from(famFormatFlags.values()).some((s) => !s.desktop && s.web);
   return {
     varStaticMode: defaultVarStaticMode,
     formatDedupeMode: "prefer-ttf",
+    dedupeExistingFormats: mode === "watch",
     replaceExistingOpposite: hasCrossLibrary,
     includeVariable: true,
     includeStatic: true,
@@ -620,10 +1021,11 @@ export function defaultImportSelection(
       ttf: true,
       otf: true,
       ttc: true,
-      woff2: !analysis.hasDesktop,
-      woff: !analysis.hasDesktop,
+      woff2: !analysis.hasDesktop || (analysis.formats.woff2 > 0 && hasWebOnlyFamily),
+      woff: !analysis.hasDesktop || (analysis.formats.woff > 0 && hasWebOnlyFamily),
     },
     autoActivate: mode === "watch" ? false : true,
+    autoLookupMetadata: false,
   };
 }
 
@@ -676,7 +1078,17 @@ export function filterImportFiles<T extends MinimalFileLike>(
     // 3. Variable vs. Static conflict rule for overlapping families.
     const conflict = conflictMap.get(item.conflictFamilyKey || item.familyKey);
     if (conflict) {
-      if (selection.varStaticMode === "variable" && !item.isVariable) continue;
+      if (selection.varStaticMode === "variable" && !item.isVariable) {
+        // Keep root static italic cuts when the family only has an upright Variable Font (no Variable Italic),
+        // while keeping `/static/` archive backups skipped.
+        const inStaticSubdir = /(?:^|\/)static\//i.test(item.relativePath);
+        if (
+          inStaticSubdir ||
+          !(item.isItalic && selection.includeItalic && !conflict.hasVariableItalic)
+        ) {
+          continue;
+        }
+      }
       if (selection.varStaticMode === "static" && item.isVariable) continue;
     }
 
@@ -697,34 +1109,68 @@ export function filterImportFiles<T extends MinimalFileLike>(
     }
   }
 
-  // 5. Same-face multi-format duplicate prevention (e.g. Arial.ttf + Arial.otf).
+  // 5. Strict per-face & byte-checksum deduplication (keeps 1 winning file per checksum / normalized face cut).
   const fmtDedupe = selection.formatDedupeMode ?? "prefer-ttf";
-  if (fmtDedupe !== "keep-all" && selectedItems.length > 1) {
+  if (fmtDedupe !== "keep-all" && selectedItems.length > 0) {
     const rankMap: Record<FontFileFormat, number> =
       fmtDedupe === "prefer-otf"
         ? { otf: 0, ttf: 1, ttc: 2, woff2: 3, woff: 4 }
         : { ttf: 0, otf: 1, ttc: 2, woff2: 3, woff: 4 };
-    const bestByFace = new Map<string, { bestRank: number; exts: Set<FontFileFormat> }>();
+    const existingMap = selection.dedupeExistingFormats ? analysis.existingFaceFormats : undefined;
+    const pathPenalty = (item: ClassifiedFontFile) =>
+      /(?:^|\/)(?:copy|copies|backup|backups|duplicate|duplicates|old)\b|\(\d+\)\.[^.]+$/i.test(
+        item.relativePath || item.name,
+      )
+        ? 1
+        : 0;
+    const pathDepth = (item: ClassifiedFontFile) =>
+      (item.relativePath || item.name).replace(/\\/g, "/").split("/").filter(Boolean).length;
+    const isBetterCandidate = (cand: ClassifiedFontFile, prev: ClassifiedFontFile) => {
+      const rDiff = rankMap[cand.ext] - rankMap[prev.ext];
+      if (rDiff !== 0) return rDiff < 0;
+      const pDiff = pathPenalty(cand) - pathPenalty(prev);
+      if (pDiff !== 0) return pDiff < 0;
+      const dDiff = pathDepth(cand) - pathDepth(prev);
+      if (dDiff !== 0) return dDiff < 0;
+      if (cand.size !== prev.size) return cand.size > prev.size;
+      return cand.index < prev.index;
+    };
+
+    const bestByChecksum = new Map<string, ClassifiedFontFile>();
+    const bestByFace = new Map<string, ClassifiedFontFile>();
+
     for (const item of selectedItems) {
+      if (item.checksum && !item.isMultiFaceCollection) {
+        const curHash = bestByChecksum.get(item.checksum);
+        if (!curHash || isBetterCandidate(item, curHash)) {
+          bestByChecksum.set(item.checksum, item);
+        }
+      }
       const fk = faceKeyForFormatDedupe(item);
-      const r = rankMap[item.ext];
-      const slot = bestByFace.get(fk);
-      if (!slot) {
-        bestByFace.set(fk, { bestRank: r, exts: new Set([item.ext]) });
-      } else {
-        slot.exts.add(item.ext);
-        if (r < slot.bestRank) slot.bestRank = r;
+      const curFace = bestByFace.get(fk);
+      if (!curFace || isBetterCandidate(item, curFace)) {
+        bestByFace.set(fk, item);
       }
     }
+
     const deduped: T[] = [];
     const dedupedItems: ClassifiedFontFile[] = [];
     for (let i = 0; i < selectedItems.length; i += 1) {
       const item = selectedItems[i]!;
-      const slot = bestByFace.get(faceKeyForFormatDedupe(item));
-      if (!slot || slot.exts.size < 2 || rankMap[item.ext] === slot.bestRank) {
-        deduped.push(selected[i]!);
-        dedupedItems.push(item);
+      if (item.checksum && !item.isMultiFaceCollection) {
+        const hashWinner = bestByChecksum.get(item.checksum);
+        if (hashWinner && hashWinner !== item) continue;
       }
+      const fk = faceKeyForFormatDedupe(item);
+      const faceWinner = bestByFace.get(fk);
+      if (faceWinner && faceWinner !== item && !item.isMultiFaceCollection) continue;
+      const existingExts = existingMap?.[fk];
+      const blockedByExisting = Boolean(
+        existingExts?.some((e) => rankMap[e] <= rankMap[item.ext]),
+      );
+      if (blockedByExisting) continue;
+      deduped.push(selected[i]!);
+      dedupedItems.push(item);
     }
     selected.length = 0;
     selected.push(...deduped);
@@ -774,6 +1220,7 @@ export function toSavedImportRule(selection: ImportOptionsSelection): SavedImpor
     includeItalic: selection.includeItalic,
     formats: { ...selection.formats },
     autoActivate: selection.autoActivate,
+    ...(selection.autoLookupMetadata ? { autoLookupMetadata: true } : {}),
     ...(excludeFamilies.length ? { excludeFamilies } : {}),
     ...(excludeFiles.length ? { excludeFiles } : {}),
   };
@@ -807,6 +1254,7 @@ export function loadSavedImportRule(): SavedImportRule | null {
         woff: Boolean(fmt.woff),
       },
       autoActivate: o.autoActivate !== false,
+      ...(o.autoLookupMetadata ? { autoLookupMetadata: true } : {}),
     };
   } catch {
     return null;
@@ -825,6 +1273,7 @@ export function saveImportRule(rule: SavedImportRule): void {
       includeItalic: rule.includeItalic,
       formats: { ...rule.formats },
       autoActivate: rule.autoActivate,
+      ...(rule.autoLookupMetadata ? { autoLookupMetadata: true } : {}),
     };
     window.localStorage.setItem(SAVED_RULE_KEY, JSON.stringify(globalRule));
   } catch {
@@ -945,6 +1394,7 @@ export function selectionFromSavedRule(
       includeItalic: saved.includeItalic,
       formats: { ...saved.formats },
       autoActivate: saved.autoActivate,
+      autoLookupMetadata: Boolean(saved.autoLookupMetadata),
       ...(excludeFamilies.length ? { excludeFamilies } : {}),
       ...(excludeFiles.length ? { excludeFiles } : {}),
       saveAsDefault: fromGlobalDefault,
@@ -961,9 +1411,19 @@ export function selectionFromSavedRule(
         : saved.varStaticMode;
   const formats: Record<FontFileFormat, boolean> = {
     ...saved.formats,
-    // If the user ONLY dropped web formats (no desktop TTF/OTF), keep web formats enabled.
-    woff2: !analysis.hasDesktop && analysis.formats.woff2 > 0 ? true : saved.formats.woff2,
-    woff: !analysis.hasDesktop && analysis.formats.woff > 0 ? true : saved.formats.woff,
+    // Keep web formats enabled when folder has only web formats or per-family web fallback came from global defaults.
+    woff2:
+      !analysis.hasDesktop && analysis.formats.woff2 > 0
+        ? true
+        : fromGlobalDefault && smart.formats.woff2
+          ? true
+          : saved.formats.woff2,
+    woff:
+      !analysis.hasDesktop && analysis.formats.woff > 0
+        ? true
+        : fromGlobalDefault && smart.formats.woff
+          ? true
+          : saved.formats.woff,
   };
   if (analysis.presentFormats.length > 0 && !analysis.presentFormats.some((fmt) => formats[fmt])) {
     for (const fmt of analysis.presentFormats) {
@@ -991,6 +1451,7 @@ export function selectionFromSavedRule(
     includeItalic,
     formats,
     autoActivate: saved.autoActivate,
+    autoLookupMetadata: Boolean(saved.autoLookupMetadata),
     ...(excludeFamilies.length ? { excludeFamilies } : {}),
     ...(excludeFiles.length ? { excludeFiles } : {}),
     saveAsDefault: fromGlobalDefault,
@@ -1060,9 +1521,13 @@ export function filterOriginPathsByRule(
   rule: SavedImportRule,
   existingLocalFonts: MinimalLocalFont[] = [],
   originSizes?: number[],
+  preClassifiedLikes?: MinimalFileLike[],
 ): string[] {
   if (!originPaths.length) return [];
-  const likes = originPathsToFileLikes(originPaths, rootPath, originSizes);
+  const likes =
+    preClassifiedLikes && preClassifiedLikes.length === originPaths.length
+      ? preClassifiedLikes
+      : originPathsToFileLikes(originPaths, rootPath, originSizes);
   const analysis = analyzeImportBatch(likes, existingLocalFonts);
   const selection = selectionFromSavedRule(analysis, rule, "watch", false, true);
   const filtered = filterImportFiles(likes, analysis, selection);

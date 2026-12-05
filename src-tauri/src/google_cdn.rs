@@ -296,14 +296,30 @@ pub fn parse_live_catalog_json(
         {
             revisions.insert(family.to_ascii_lowercase(), last_mod.to_string());
         }
-        let category = match item.get("category").and_then(|v| v.as_str()).unwrap_or("") {
-            "Sans Serif" => "sans",
-            "Serif" => "serif",
-            "Display" => "display",
-            "Handwriting" => "handwriting",
-            "Monospace" => "mono",
-            "Icons" => "icons",
-            _ => "sans",
+        let fam_lower = family.to_ascii_lowercase();
+        let classifications: Vec<&str> = item
+            .get("classifications")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        let is_symbols = classifications.iter().any(|c| c.eq_ignore_ascii_case("Symbols"));
+        let is_icon_family = is_symbols
+            || fam_lower.starts_with("noto emoji")
+            || fam_lower.starts_with("noto color emoji")
+            || fam_lower.starts_with("material symbols")
+            || fam_lower.starts_with("material icons");
+        let category = if is_icon_family {
+            "icons"
+        } else {
+            match item.get("category").and_then(|v| v.as_str()).unwrap_or("") {
+                "Sans Serif" => "sans",
+                "Serif" => "serif",
+                "Display" => "display",
+                "Handwriting" => "handwriting",
+                "Monospace" => "mono",
+                "Icons" => "icons",
+                _ => "sans",
+            }
         };
         let mut weights = BTreeSet::<u16>::new();
         let mut italic = false;
@@ -323,27 +339,53 @@ pub fn parse_live_catalog_json(
             weights.insert(400);
         }
         let weight_vec: Vec<u16> = weights.into_iter().collect();
-        let variable = item
-            .get("axes")
-            .and_then(|v| v.as_array())
-            .map(|arr| !arr.is_empty())
+        let axes_arr = item.get("axes").and_then(|v| v.as_array());
+        let variable = axes_arr.map(|arr| !arr.is_empty()).unwrap_or(false);
+        let has_condensed_wdth = axes_arr
+            .map(|arr| {
+                arr.iter().any(|ax| {
+                    ax.get("tag").and_then(|v| v.as_str()) == Some("wdth")
+                        && ax.get("min").and_then(|v| v.as_f64()).is_some_and(|m| m <= 85.0)
+                })
+            })
             .unwrap_or(false);
         let popularity = item
             .get("popularity")
             .and_then(|v| v.as_u64())
             .unwrap_or(9999);
+        let stroke = item.get("stroke").and_then(|v| v.as_str()).unwrap_or("");
+        let has_color = item
+            .get("colorCapabilities")
+            .and_then(|v| v.as_array())
+            .map(|arr| !arr.is_empty())
+            .unwrap_or(false);
+        let is_noto_meta = item.get("isNoto").and_then(|v| v.as_bool()).unwrap_or(false);
         let mut tags: Vec<&'static str> = Vec::new();
-        if category == "mono" {
-            tags.push("coding");
-        } else if category == "handwriting" {
-            tags.push("script");
+        let mut push_tag = |tag: &'static str| {
+            if !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        };
+        if category == "mono" || classifications.iter().any(|c| c.eq_ignore_ascii_case("Monospace")) {
+            push_tag("coding");
         }
-        if family
-            .to_ascii_lowercase()
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|tok| tok == "noto")
-        {
-            tags.push("noto");
+        if stroke.eq_ignore_ascii_case("Slab Serif") {
+            push_tag("slab");
+        }
+        if is_symbols {
+            push_tag("symbols");
+        }
+        if has_color {
+            push_tag("color");
+        }
+        if fam_lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|tok| tok == "emoji") {
+            push_tag("emoji");
+        }
+        if is_noto_meta || fam_lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|tok| tok == "noto") {
+            push_tag("noto");
+        }
+        if has_condensed_wdth {
+            push_tag("condensed");
         }
         rows.push(serde_json::json!([
             family,
@@ -373,7 +415,7 @@ mod tests {
             "category": "Handwriting",
             "lastModified": "2026-04-01",
             "popularity": 100,
-            "axes": [{ "tag": "wght" }],
+            "axes": [{ "tag": "wght", "min": 100.0, "max": 700.0 }],
             "fonts": { "400": {}, "700": {} }
         }));
         items.push(serde_json::json!({
@@ -381,8 +423,19 @@ mod tests {
             "category": "Sans Serif",
             "lastModified": "2026-04-02",
             "popularity": 101,
-            "axes": [{ "tag": "wdth" }, { "tag": "wght" }],
+            "stroke": "Slab Serif",
+            "colorCapabilities": ["COLRV1"],
+            "axes": [{ "tag": "wdth", "min": 75.0, "max": 100.0 }, { "tag": "wght", "min": 400.0, "max": 800.0 }],
             "fonts": { "400": {}, "800": {} }
+        }));
+        items.push(serde_json::json!({
+            "family": "Noto Sans Symbols 9",
+            "category": "Sans Serif",
+            "classifications": ["Symbols"],
+            "isNoto": true,
+            "popularity": 102,
+            "axes": [],
+            "fonts": { "400": {} }
         }));
         for i in 0..1000 {
             items.push(serde_json::json!({
@@ -395,9 +448,16 @@ mod tests {
         }
         let body = format!("{}{}", ")]}'\n", serde_json::json!({ "familyMetadataList": items }));
         let (rows, revs) = parse_live_catalog_json(&body).expect("parse");
-        assert_eq!(rows.len(), 1002);
+        assert_eq!(rows.len(), 1003);
         assert_eq!(revs.get("agrave pro").map(String::as_str), Some("2026-04-01"));
         assert_eq!(revs.get("firjar").map(String::as_str), Some("2026-04-02"));
+        // Handwriting does not blindly emit "script"
+        assert_eq!(rows[0][6], serde_json::json!([]));
+        // Slab + COLRV1 + wdth<=85 emit slab, color, condensed
+        assert_eq!(rows[1][6], serde_json::json!(["slab", "color", "condensed"]));
+        // Symbols classification promotes to icons category with symbols + noto tags
+        assert_eq!(rows[2][1], serde_json::json!("icons"));
+        assert_eq!(rows[2][6], serde_json::json!(["symbols", "noto"]));
 
         register_live_families(["Agrave Pro", "Firjar"], None);
         assert!(is_in_live_directory("Agrave Pro", None));

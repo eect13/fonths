@@ -1,6 +1,27 @@
 export type FontCategory = "sans" | "serif" | "display" | "handwriting" | "mono" | "other" | "icons";
 export type FontSource = "google" | "local" | "system";
 export type FontLicense = "free" | "freeware" | "personal" | "commercial" | "unknown";
+export type MetadataCorrectionSource =
+  | "google-catalog"
+  | "curated-catalog"
+  | "trusted-web"
+  | "heuristic"
+  | "manual";
+
+export interface FontMetadataCorrection {
+  category?: FontCategory;
+  license?: FontLicense;
+  licenseName?: string;
+  foundry?: string;
+  designer?: string;
+  italic?: boolean;
+  tags?: string[];
+  note?: string;
+  source: MetadataCorrectionSource;
+  reason?: string;
+  untrustedSource?: string;
+  updatedAt: number;
+}
 export type PreviewTheme = "paper" | "ink" | "newsprint" | "blueprint";
 export type LibraryView = "grid" | "list";
 export type PreviewAlign = "left" | "center" | "right";
@@ -61,6 +82,9 @@ export interface FontRecord {
   fileSize?: number;
   checksum?: string;
   version?: string;
+  foundry?: string;
+  designer?: string;
+  copyright?: string;
   glyphCount?: number;
   cssFamily?: string;
   addedAt?: number;
@@ -163,6 +187,11 @@ export const TAG_ORDER = [
   "rounded",
   "coding",
   "script",
+  "handwritten",
+  "brush",
+  "blackletter",
+  "pixel",
+  "retro",
   "technical",
   "accessible",
   "noto",

@@ -18,6 +18,7 @@ mod gfsource_tests;
 mod namepatch;
 mod parse;
 mod session_stage;
+mod web_metadata;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use tauri::{
@@ -578,12 +579,14 @@ pub fn run() {
             activate::activation_folder,
             activate::install_font_file,
             activate::unload_font_family,
+            activate::unload_font_cut,
             activate::unload_font_families,
             activate::uninstall_font_family,
             activate::font_family_installed,
             activate::list_activated_families,
             activate::open_activation_folder,
             activate::register_font_path,
+            activate::register_font_paths,
             activate::flush_font_cache,
             activate::save_library_file,
             activate::remove_library_file,
@@ -642,6 +645,8 @@ pub fn run() {
             parse::list_system_fonts,
             parse::open_system_fonts_folder,
             parse::open_folder_in_explorer,
+            web_metadata::lookup_web_font_metadata,
+            web_metadata::open_trusted_web_search,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useDeferredValue, useMemo } from "react";
 import { filterLibrary, poolForScope, useFontStore } from "@/lib/fonts/store";
+import { hasFieldCorrection, resolveFontsWithCorrections } from "@/lib/fonts/metadata-lookup";
 import type { LibraryFacet } from "@/lib/fonts/types";
 import { CATEGORY_LABEL, LICENSE_LABEL, isFacetScope } from "@/lib/fonts/types";
 import { SEARCH_PRESETS, countSearchPresets, queryHasToken, toggleSearchPreset } from "@/lib/fonts/metrics";
@@ -24,6 +25,10 @@ export function SearchChips() {
   const facetOn = isFacetScope(facet);
   const scope = useFontStore((s) => s.scope);
   const localFonts = useFontStore((s) => s.localFonts);
+  const metadataCorrections = useFontStore((s) => s.metadataCorrections);
+  const useCorrectedMetadata = useFontStore((s) => s.useCorrectedMetadata);
+  const onlyCorrectedMetadata = useFontStore((s) => s.onlyCorrectedMetadata);
+  const setOnlyCorrectedMetadata = useFontStore((s) => s.setOnlyCorrectedMetadata);
   const googleFonts = useFontStore((s) => s.googleFonts);
   const systemFonts = useFontStore((s) => s.systemFonts);
   const customTags = useFontStore((s) => s.customTags);
@@ -39,8 +44,15 @@ export function SearchChips() {
   const counts = useMemo(() => {
     const skipLocals = scope === "gfonts" || scope === "google" || scope === "system";
     const liveIds = scope === "activated" ? activated : EMPTY_IDS;
-    const pool = poolForScope(scope, skipLocals ? [] : deferredLocal, deferredGoogle, systemFonts, liveIds);
+    const localPool = skipLocals
+      ? []
+      : resolveFontsWithCorrections(deferredLocal, metadataCorrections, useCorrectedMetadata);
+    const pool = poolForScope(scope, localPool, deferredGoogle, systemFonts, liveIds);
     let baseList = filterLibrary(pool, scope, "", favorites, liveIds, collections, customTags, facet, recentIds);
+    if (onlyCorrectedMetadata) {
+      const rawById = new Map(deferredLocal.map((f) => [f.id, f] as const));
+      baseList = baseList.filter((f) => hasFieldCorrection(metadataCorrections[f.id], rawById.get(f.id) ?? f));
+    }
     if (autoHideDuplicates && duplicateHideIds.length) {
       const hidden = new Set(duplicateHideIds);
       baseList = baseList.filter((f) => !hidden.has(f.id));
@@ -66,6 +78,9 @@ export function SearchChips() {
     scope,
     facet,
     deferredLocal,
+    metadataCorrections,
+    useCorrectedMetadata,
+    onlyCorrectedMetadata,
     deferredGoogle,
     systemFonts,
     customTags,
@@ -78,7 +93,7 @@ export function SearchChips() {
   ]);
 
   const chips = SEARCH_PRESETS.filter((chip) => queryHasToken(query, chip.token) || (counts[chip.id] ?? 0) > 0);
-  if (!chips.length && !facetOn) return null;
+  if (!chips.length && !facetOn && !onlyCorrectedMetadata) return null;
 
   return (
     <div className="flex flex-wrap gap-1" role="group" aria-label="SuperSearch">
@@ -116,6 +131,18 @@ export function SearchChips() {
           className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-primary px-2.5 text-[11px] font-medium text-primary-foreground"
         >
           {facetLabel(facet)}
+          <X className="size-3" />
+        </button>
+      ) : null}
+      {onlyCorrectedMetadata ? (
+        <button
+          type="button"
+          aria-pressed
+          data-testid="chip-only-corrected"
+          onClick={() => setOnlyCorrectedMetadata(false)}
+          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-primary px-2.5 text-[11px] font-medium text-primary-foreground"
+        >
+          Corrected metadata
           <X className="size-3" />
         </button>
       ) : null}

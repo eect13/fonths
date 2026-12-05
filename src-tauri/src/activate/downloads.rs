@@ -79,6 +79,8 @@ pub struct Bulk {
     pub denied: Mutex<HashSet<String>>,
     /// Per-family Activate intent (google | fontsource | local).
     pub intents: Mutex<HashMap<String, FetchIntent>>,
+    /// Families queued by `sync_google_cdn_updates` to refresh without wiping `.complete` up front.
+    pub cdn_refresh_pending: Mutex<HashSet<String>>,
     pub circuits: Mutex<HashMap<&'static str, CdnGate>>,
     /// How many `ready_names` the last running progress event already sent.
     /// Events send only the new tail. A poll still returns the full list.
@@ -113,9 +115,29 @@ pub fn bulk() -> &'static Bulk {
         queued: Mutex::new(HashSet::new()),
         denied: Mutex::new(HashSet::new()),
         intents: Mutex::new(HashMap::new()),
+        cdn_refresh_pending: Mutex::new(HashSet::new()),
         circuits: Mutex::new(HashMap::new()),
         ready_emitted: AtomicUsize::new(0),
     })
+}
+
+pub fn mark_cdn_refresh_pending(families: &[String]) {
+    if let Ok(mut pending) = bulk().cdn_refresh_pending.lock() {
+        for fam in families {
+            let key = fam.trim().to_lowercase();
+            if !key.is_empty() {
+                pending.insert(key);
+            }
+        }
+    }
+}
+
+fn take_cdn_refresh_pending(key: &str) -> bool {
+    bulk()
+        .cdn_refresh_pending
+        .lock()
+        .map(|mut pending| pending.remove(key))
+        .unwrap_or(false)
 }
 
 pub fn accept_new_families(families: Vec<String>) -> Vec<String> {
@@ -297,7 +319,8 @@ pub fn download_family(
             .any(|d| family_dir_needs_fix_before_load(d, family));
     // c263: heal first, then one register — Add-then-heal-then-re-Add loaded faces twice.
     let mut existing = 0usize;
-    if !fix_first && !bust && !clear_sans_needs_heal && family_is_ready(app, family) {
+    let cdn_refresh = take_cdn_refresh_pending(&key);
+    if !cdn_refresh && !fix_first && !bust && !clear_sans_needs_heal && family_is_ready(app, family) {
         // Complete folders: Google intent may still pull missing catalog VF + name heal.
         // Fontsource intent must not call Google CSS2 / desktop VF ensure.
         let mut heal = HealStats::default();

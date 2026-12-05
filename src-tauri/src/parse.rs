@@ -396,6 +396,34 @@ fn weight_from_face(font: &FontRef<'_>) -> u16 {
         .unwrap_or(400)
 }
 
+fn name_or_file_indicates_italic(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("italic") || lower.contains("oblique") {
+        return true;
+    }
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| {
+            let b = tok.as_bytes();
+            b.len() == 4
+                && matches!(b[0], b'1'..=b'9')
+                && b[1] == b'0'
+                && b[2] == b'0'
+                && b[3] == b'i'
+        })
+}
+
+fn face_has_italic_or_slant_axis(font: &FontRef<'_>) -> bool {
+    font.fvar()
+        .ok()
+        .and_then(|fv| fv.axes().ok())
+        .map(|axes| {
+            axes.iter()
+                .any(|a| matches!(&a.axis_tag().to_be_bytes(), b"ital" | b"slnt"))
+        })
+        .unwrap_or(false)
+}
+
 fn is_italic_face(font: &FontRef<'_>) -> bool {
     if let Ok(os2) = font.os2() {
         // OS/2 fsSelection bit 0 = ITALIC, bit 9 = OBLIQUE
@@ -404,10 +432,30 @@ fn is_italic_face(font: &FontRef<'_>) -> bool {
             return true;
         }
     }
-    font.head()
+    if font
+        .head()
         .ok()
         .map(|h| (h.mac_style().bits() & 0x0002) != 0)
         .unwrap_or(false)
+    {
+        return true;
+    }
+    if face_has_italic_or_slant_axis(font) {
+        return false;
+    }
+    [
+        NameId::TYPOGRAPHIC_SUBFAMILY_NAME,
+        NameId::SUBFAMILY_NAME,
+        NameId::FULL_NAME,
+    ]
+    .into_iter()
+    .filter_map(|id| name_by_id(font, id))
+    .any(|s| name_or_file_indicates_italic(&s))
+}
+
+fn is_italic_face_or_file(font: &FontRef<'_>, file_name: &str) -> bool {
+    is_italic_face(font)
+        || (!face_has_italic_or_slant_axis(font) && name_or_file_indicates_italic(file_name))
 }
 
 fn is_variable_face(font: &FontRef<'_>) -> bool {
@@ -782,10 +830,65 @@ pub struct FontIndexOut {
     /// so the importer keeps every face.
     #[serde(rename = "faceIndex")]
     pub face_index: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foundry: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub designer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copyright: Option<String>,
+    #[serde(rename = "licenseText", skip_serializing_if = "Option::is_none")]
+    pub license_text: Option<String>,
+}
+
+fn clean_opt_name(raw: Option<String>, max_chars: usize) -> Option<String> {
+    let trimmed = raw?.replace('\0', " ").trim().to_string();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.chars().count() <= max_chars {
+        Some(trimmed)
+    } else {
+        Some(trimmed.chars().take(max_chars).collect())
+    }
+}
+
+struct FaceMetaExtras {
+    version: Option<String>,
+    foundry: Option<String>,
+    designer: Option<String>,
+    copyright: Option<String>,
+    license_text: Option<String>,
+}
+
+/// Read standard OpenType `name` table strings (`0`=copyright, `5`=version, `8`=manufacturer/foundry,
+/// `9`=designer, `13`=license description, `14`=license URL).
+fn face_meta_extras(font: &FontRef<'_>) -> FaceMetaExtras {
+    let version = clean_opt_name(read_name_string(font, NameId::new(5)), 120);
+    let manufacturer = clean_opt_name(read_name_string(font, NameId::new(8)), 160);
+    let designer = clean_opt_name(read_name_string(font, NameId::new(9)), 160);
+    let copyright = clean_opt_name(read_name_string(font, NameId::new(0)), 240);
+    let lic_desc = clean_opt_name(read_name_string(font, NameId::new(13)), 400);
+    let lic_url = clean_opt_name(read_name_string(font, NameId::new(14)), 200);
+    let license_text = match (lic_desc, lic_url) {
+        (Some(desc), Some(url)) => Some(format!("{desc}\n{url}")),
+        (Some(desc), None) => Some(desc),
+        (None, Some(url)) => Some(url),
+        (None, None) => None,
+    };
+    let foundry = manufacturer.or_else(|| designer.clone());
+    FaceMetaExtras {
+        version,
+        foundry,
+        designer,
+        copyright,
+        license_text,
+    }
 }
 
 fn index_one_path(path: &Path) -> Result<Vec<FontIndexOut>, String> {
-    let cache_key = path_mtime_size_key(path);
+    let cache_key = path_mtime_size_key(path).map(|(p, m, s)| (format!("v2:{p}"), m, s));
     if let Some(ref k) = cache_key
         && let Ok(cache) = index_cache().lock()
             && let Some(hit) = cache.get(k) {
@@ -804,59 +907,44 @@ fn index_one_path(path: &Path) -> Result<Vec<FontIndexOut>, String> {
     let path_s = path.to_string_lossy().into_owned();
     let file = crate::fast_parse::open_shared_read(path).map_err(|e| e.to_string())?;
 
+    let build_face = |index: u32, total: usize, face: &FontRef<'_>, checksum: &str| {
+        let (family, full_name) = face_installed_names(face);
+        let layout = layout_from_face(face);
+        let extras = face_meta_extras(face);
+        FontIndexOut {
+            path: path_s.clone(),
+            file_name: file_name.clone(),
+            file_size,
+            family,
+            full_name,
+            weight: weight_from_face(face),
+            italic: is_italic_face_or_file(face, &file_name),
+            variable: layout.variable,
+            axes: layout.axes,
+            metrics: layout.metrics,
+            checksum: if total > 1 {
+                format!("{checksum}#{index}")
+            } else {
+                checksum.to_string()
+            },
+            glyph_count: layout.glyph_count,
+            ot_features: layout.ot_features,
+            face_index: index,
+            version: extras.version,
+            foundry: extras.foundry,
+            designer: extras.designer,
+            copyright: extras.copyright,
+            license_text: extras.license_text,
+        }
+    };
+
     let out = if let Ok(mmap) = unsafe { Mmap::map(&file) } {
         let checksum = hex_sha256(&mmap);
-        all_faces(&mmap, |index, total, face| {
-            let (family, full_name) = face_installed_names(face);
-            let layout = layout_from_face(face);
-            FontIndexOut {
-                path: path_s.clone(),
-                file_name: file_name.clone(),
-                file_size,
-                family,
-                full_name,
-                weight: weight_from_face(face),
-                italic: is_italic_face(face),
-                variable: layout.variable,
-                axes: layout.axes,
-                metrics: layout.metrics,
-                checksum: if total > 1 {
-                    format!("{checksum}#{index}")
-                } else {
-                    checksum.clone()
-                },
-                glyph_count: layout.glyph_count,
-                ot_features: layout.ot_features,
-                face_index: index,
-            }
-        })?
+        all_faces(&mmap, |index, total, face| build_face(index, total, face, &checksum))?
     } else {
         let data = std::fs::read(path).map_err(|e| e.to_string())?;
         let checksum = hex_sha256(&data);
-        all_faces(&data, |index, total, face| {
-            let (family, full_name) = face_installed_names(face);
-            let layout = layout_from_face(face);
-            FontIndexOut {
-                path: path_s.clone(),
-                file_name: file_name.clone(),
-                file_size,
-                family,
-                full_name,
-                weight: weight_from_face(face),
-                italic: is_italic_face(face),
-                variable: layout.variable,
-                axes: layout.axes,
-                metrics: layout.metrics,
-                checksum: if total > 1 {
-                    format!("{checksum}#{index}")
-                } else {
-                    checksum.clone()
-                },
-                glyph_count: layout.glyph_count,
-                ot_features: layout.ot_features,
-                face_index: index,
-            }
-        })?
+        all_faces(&data, |index, total, face| build_face(index, total, face, &checksum))?
     };
 
     if let Some(k) = cache_key
@@ -1051,7 +1139,7 @@ fn parse_system_font_file(path: &Path) -> Vec<SystemFontOut> {
 
     let Ok(faces) = all_faces(&mmap, |_, _, face| {
         let (family, full) = face_installed_names(face);
-        let italic = is_italic_face(face);
+        let italic = is_italic_face_or_file(face, &file_name);
         let variable = is_variable_face(face);
         let weight = weight_from_face(face);
         (family, full, italic, variable, weight)
@@ -1228,13 +1316,23 @@ fn is_watch_font_ext(path: &Path) -> bool {
 }
 
 /// Fast single-IPC recursive font directory scan (replaces N+1 JS readDir+stat round-trips).
+/// Walks up to depth 20 and follows symlinked subdirectories with canonical-path cycle protection.
 pub fn list_watch_folder_sync(dir: &Path) -> WatchFolderListing {
     let mut paths = Vec::new();
     let mut sizes = Vec::new();
     let mut mtimes = Vec::new();
+    let mut visited_dirs: HashSet<String> = HashSet::new();
+    let norm_canon = |p: &Path| {
+        std::fs::canonicalize(p)
+            .unwrap_or_else(|_| p.to_path_buf())
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .replace('/', "\\")
+    };
+    visited_dirs.insert(norm_canon(dir));
     let mut stack: Vec<(PathBuf, usize)> = vec![(dir.to_path_buf(), 0)];
     while let Some((current, depth)) = stack.pop() {
-        if depth > 8 {
+        if depth > 20 {
             continue;
         }
         let Ok(entries) = std::fs::read_dir(&current) else {
@@ -1245,21 +1343,22 @@ pub fn list_watch_folder_sync(dir: &Path) -> WatchFolderListing {
                 continue;
             };
             let path = entry.path();
-            if ft.is_dir() {
+            if ft.is_dir() || (ft.is_symlink() && path.is_dir()) {
                 if let Some(name) = entry.file_name().to_str()
                     && !name.starts_with('.')
+                    && visited_dirs.insert(norm_canon(&path))
                 {
                     stack.push((path, depth + 1));
                 }
                 continue;
             }
-            if !ft.is_file() && !ft.is_symlink() {
+            if !ft.is_file() && !(ft.is_symlink() && path.is_file()) {
                 continue;
             }
             if !is_watch_font_ext(&path) {
                 continue;
             }
-            let (size, mtime) = match entry.metadata() {
+            let (size, mtime) = match std::fs::metadata(&path).or_else(|_| entry.metadata()) {
                 Ok(meta) => {
                     let ms = meta
                         .modified()
@@ -1625,5 +1724,27 @@ pub(crate) mod tests {
         assert_eq!(decode_woff_to_sfnt(fig).expect("raw ttf"), None);
         assert!(decode_woff_to_sfnt(b"wOFF_corrupt_header_bytes").is_err());
         assert!(decode_woff_to_sfnt(b"wOF2_corrupt_header_bytes").is_err());
+    }
+
+    #[test]
+    fn list_watch_folder_sync_handles_depth_beyond_8_and_extracts_name_extras() {
+        let dir = std::env::temp_dir().join(format!("fm-watch-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut deep = dir.clone();
+        for i in 1..=11 {
+            deep = deep.join(format!("lvl{i}"));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        let fig_path = deep.join("Figtree-wght.ttf");
+        std::fs::write(&fig_path, include_bytes!("../../tests/fixtures/Figtree-wght.ttf")).unwrap();
+
+        let listed = list_watch_folder_sync(&dir);
+        assert_eq!(listed.paths.len(), 1, "must walk depth > 8");
+
+        let rows = index_font_paths_blocking(vec![fig_path.to_string_lossy().into()]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].family, "Figtree");
+        assert!(rows[0].version.is_some() || rows[0].license_text.is_some() || rows[0].copyright.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

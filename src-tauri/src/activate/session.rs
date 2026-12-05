@@ -195,6 +195,27 @@ pub fn font_cache_toast_needed(still_locked: usize, _access_denied: bool) -> boo
     still_locked > 0
 }
 
+/// Only warn when external apps (Word, Adobe) or real user library files remain locked.
+/// If every held file is inside Fonths' own `gdi-maps` cache and only Fonths' embedded WebView2
+/// UI still holds an in-process DirectWrite reference right after Deactivate, suppress the noisy
+/// self-referential toast — it releases on eviction/quit and never locks user font files.
+pub fn is_self_webview_lock_on_stage_only(still_paths: &[PathBuf], holders: &[String]) -> bool {
+    if still_paths.is_empty() || holders.is_empty() {
+        return false;
+    }
+    let all_stage = still_paths.iter().all(|p| super::is_gdi_maps_dir_name(p));
+    if !all_stage {
+        return false;
+    }
+    holders.iter().all(|h| {
+        let lower = h.trim().to_ascii_lowercase();
+        lower.contains("microsoft edge webview2")
+            || lower.contains("msedgewebview2")
+            || lower == "fonths"
+            || lower.starts_with("fonths ")
+    })
+}
+
 #[allow(dead_code)] // unload_now Windows path
 pub fn emit_font_cache_held_toast(
     app: &AppHandle,
@@ -209,6 +230,13 @@ pub fn emit_font_cache_held_toast(
     let holders = winfont::query_file_lock_holders(still_paths);
     #[cfg(not(windows))]
     let holders: Vec<String> = Vec::new();
+    if is_self_webview_lock_on_stage_only(still_paths, &holders) {
+        eprintln!(
+            "Fonths: ignoring transient self WebView2 DirectWrite hold on {} gdi-maps stage file(s)",
+            still_paths.len()
+        );
+        return;
+    }
     let base = font_cache_held_message(locked_n);
     let message = if holders.is_empty() {
         base

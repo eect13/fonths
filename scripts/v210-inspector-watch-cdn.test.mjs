@@ -90,7 +90,8 @@ test("Watched Folder multi-cut static Activate All + incomplete cancel resume + 
   assert.match(osAct, /const matchingLocals = localList\.filter/);
 
   // Cancelled/incomplete watched import does not poison un-imported files
-  assert.match(store, /processedPaths\.push\(\.\.\.wave\)/);
+  assert.match(store, /processedPaths\.push\(p\)/);
+  assert.match(store, /failedPaths\.push\(p\)/);
   assert.match(watch, /if \(result\.cancelled\)/);
   assert.match(watch, /export async function rescanWatchedFolder/);
 

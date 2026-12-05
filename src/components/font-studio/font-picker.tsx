@@ -151,7 +151,7 @@ export function FontPicker({
       <PopoverTrigger asChild>
         <Button variant="outline" className="h-11 w-full justify-between font-normal">
           <span className="truncate" style={{ fontFamily: selected ? cssFamilyStack(selected) : undefined }}>
-            {selected?.fullName || selected?.family || label}
+            {selected ? fontDisplayName(selected) : label}
           </span>
           <ChevronsUpDown className="size-4 text-muted-foreground" />
         </Button>

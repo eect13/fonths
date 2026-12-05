@@ -4,6 +4,7 @@ import { inDesktopShell } from "@/lib/desktop/open-fonts";
 import { isGoogleCatalog } from "./catalog";
 import { firstSettledAllowlistedFamily } from "./gdi-incapable";
 import { idbGet } from "./idb";
+import { evictFamilyPreview, unloadLocalFont } from "./loader";
 import type { FontRecord } from "./types";
 import { docsVfSyncOwnsJob } from "./docs-vf-sync-ownership.mjs";
 import { absorbReadyNames } from "./ready-batch";
@@ -80,6 +81,12 @@ const EMPTY: DownloadJobState = {
 let job: DownloadJobState = { ...EMPTY };
 const listeners = new Set<() => void>();
 
+let lastRemoveProgressAt = 0;
+
+export function getLastRemoveProgressAt(): number {
+  return lastRemoveProgressAt;
+}
+
 /** Begin a progress-owned job. Never steal another owner's sticky current/totals. */
 function beginOwnedJob(
   owner: Exclude<ProgressOwner, "idle">,
@@ -92,6 +99,7 @@ function beginOwnedJob(
   }
   // 1.0.206k: download failures must not gate Deactivate Cancel (stale lastFailedNames).
   if (owner === "remove") lastFailedNames = [];
+  if (owner === "remove") lastRemoveProgressAt = Date.now();
   job = {
     running: true,
     paused: false,
@@ -355,13 +363,14 @@ function commitReadyFamilies(names: string[]): Promise<void> {
 }
 
 let activeGoogleDispatchCount = 0;
+let activeLocalRegisterCount = 0;
 
 /** Flush ready marks (await markLiveActivated) then clear pending — never clear first.
  * Pass familyNames to scope the clear (mixed Activate All: google on-disk finish must not wipe local install-queue pending).
  * With no names, clear pending Google fonts only — never a nuclear clearPendingActivate(). */
 async function finalizeReadyAndClearPending(familyNames?: string[]) {
   await flushReadyFamilies();
-  if (activeGoogleDispatchCount > 0) return;
+  if (activeGoogleDispatchCount > 0 || activeLocalRegisterCount > 0) return;
   resetReadyBatching();
   if (familyNames?.length) {
     await clearPendingForFamilyNames(familyNames);
@@ -931,7 +940,7 @@ async function writeAndRegister(
   bytes: Uint8Array,
   source: "google" | "local" = "local",
   register = true,
-) {
+): Promise<string> {
   // Card 36: non-ASCII families get their own u-<hash> folder (same as Rust).
   // FontBase-style separation: Google Fonts under Google/, uploaded/added files under Uploads/.
   const fam = documentsFamilyFolder(family);
@@ -967,6 +976,7 @@ async function writeAndRegister(
     await tauriInvoke("register_font_path", { path: abs, family });
     installedCache.add(family.toLowerCase());
   }
+  return abs;
 }
 
 async function fetchBytes(url: string): Promise<Uint8Array | null> {
@@ -1132,44 +1142,63 @@ function drainInstallQueue(ok = false) {
 /** Bulk Deactivate batch — Off only after unload prefix (1.0.206j). Not all at spawn. */
 let removeBatchIds: string[] = [];
 let removeBatchFamilies: string[] = [];
+let removeBatchTokens: string[] = [];
 const removeBatchConfirmed = new Set<string>();
+
+function removeTokenForFont(font: FontRecord): string {
+  return font.source === "local" && (font.originPath || font.fileName)
+    ? `id:${font.id}`
+    : font.family;
+}
 
 function beginRemoveBatch(fonts: FontRecord[]) {
   removeBatchIds = fonts.map((f) => f.id);
   removeBatchFamilies = fonts.map((f) => f.family);
+  removeBatchTokens = fonts.map(removeTokenForFont);
   removeBatchConfirmed.clear();
 }
 
 function clearRemoveBatch() {
   removeBatchIds = [];
   removeBatchFamilies = [];
+  removeBatchTokens = [];
   removeBatchConfirmed.clear();
 }
 
-/** Confirm Off for unloaded family names (ready_names / done prefix). */
+/** Confirm Off for unloaded family names or exact per-cut tokens (ready_names / done prefix). */
 async function confirmRemoveUnloaded(names: string[]) {
   if (!names.length || !removeBatchIds.length) return;
   const want = new Set(names.map((n) => n.trim().toLowerCase()).filter(Boolean));
   const ids: string[] = [];
-  for (let i = 0; i < removeBatchFamilies.length; i += 1) {
+  const fams: string[] = [];
+  for (let i = 0; i < removeBatchIds.length; i += 1) {
     const fam = removeBatchFamilies[i]!;
     const id = removeBatchIds[i]!;
-    if (!want.has(fam.trim().toLowerCase())) continue;
+    const tok = removeBatchTokens[i] ?? fam;
+    if (!want.has(tok.trim().toLowerCase()) && !want.has(fam.trim().toLowerCase())) continue;
     if (removeBatchConfirmed.has(id)) continue;
     removeBatchConfirmed.add(id);
     ids.push(id);
-    installedCache.delete(fam.toLowerCase());
+    fams.push(fam);
   }
   if (!ids.length) return;
   const { useFontStore } = await import("./store");
   useFontStore.getState().confirmDeactivated(ids);
+  const st = useFontStore.getState();
+  for (const fam of fams) {
+    const key = fam.trim().toLowerCase();
+    const stillActive = [...st.localFonts, ...st.googleFonts].some(
+      (f) => f.family.trim().toLowerCase() === key && st.activatedSet.has(f.id),
+    );
+    if (!stillActive) installedCache.delete(key);
+  }
 }
 
-/** Index fallback when ready_names empty (older path): first `done` families. */
+/** Index fallback when ready_names empty (older path): first `done` families/cuts. */
 async function confirmRemovePrefixByDone(done: number) {
   if (!removeBatchIds.length || done <= 0) return;
-  const n = Math.min(done, removeBatchFamilies.length);
-  await confirmRemoveUnloaded(removeBatchFamilies.slice(0, n));
+  const n = Math.min(done, removeBatchTokens.length);
+  await confirmRemoveUnloaded(removeBatchTokens.slice(0, n));
 }
 
 /** Never-unloaded: clear pending-off so chrome stays Live (matches Cancel toast). */
@@ -1361,6 +1390,10 @@ function applyPayload(p: {
     return;
   }
   if (expectKind && !payloadKind && !p.running && !p.paused) return;
+  if (payloadKind === "remove" && p.running) {
+    // Heartbeat even across unchanged payloads ("Updating Windows…") so 8s stuck timer stays accurate.
+    lastRemoveProgressAt = Date.now();
+  }
   const kind: ProgressOwner =
     payloadKind === "remove" || expectKind === "remove" || job.mode === "remove"
       ? "remove"
@@ -1453,6 +1486,9 @@ function applyPayload(p: {
     }
   }
   // 1.0.206j: remove ready_names = unloaded prefix — confirm Off progressively (not all at spawn).
+  if (kind === "remove") {
+    lastRemoveProgressAt = Date.now();
+  }
   if (kind === "remove" && removeBatchIds.length) {
     if (readyLen) void confirmRemoveUnloaded(p.ready_names ?? []);
     else if (p.done > 0) void confirmRemovePrefixByDone(p.done);
@@ -1475,7 +1511,7 @@ function applyPayload(p: {
     if (kind === "remove") {
       const cancelled =
         (p.total > 0 && p.done < p.total) || /cancel/i.test(String(p.current ?? ""));
-      const unloaded = (p.ready_names?.length ? p.ready_names : removeBatchFamilies.slice(0, p.done)).slice();
+      const unloaded = (p.ready_names?.length ? p.ready_names : removeBatchTokens.slice(0, p.done)).slice();
       void (async () => {
         await confirmRemoveUnloaded(unloaded);
         if (cancelled) {
@@ -1483,7 +1519,7 @@ function applyPayload(p: {
           // Cancel toast owned by cancelDownloadQueue when user clicked Cancel.
         } else {
           // Full finish — confirm any stragglers in batch, then clear.
-          if (removeBatchFamilies.length) await confirmRemoveUnloaded(removeBatchFamilies);
+          if (removeBatchTokens.length) await confirmRemoveUnloaded(removeBatchTokens);
           const n = Math.max(unloaded.length, p.done, removeBatchConfirmed.size);
           clearRemoveBatch();
           if (n > 0) {
@@ -1634,8 +1670,11 @@ function paint(force = false) {
   emit();
 }
 
+let removeWorkerActive = false;
+let removePumpOwnsBar = false;
+
 function finishIfIdle() {
-  if (installQueue.length || removeQueue.length || workers > 0) return;
+  if (installQueue.length || removeQueue.length || workers > 0 || removeWorkerActive) return;
   const wasRemove = job.mode === "remove" || job.owner === "remove";
   const snapshot = { ...job, running: false, mode: "idle" as const, owner: "idle" as const, current: "" };
   job = snapshot;
@@ -1734,41 +1773,101 @@ function kickInstall() {
   for (let i = 0; i < need; i += 1) void pumpInstall(myBatch);
 }
 
-async function pumpRemove(myBatch: number) {
-  workers += 1;
-  while (myBatch === batchId) {
-    while (job.paused && myBatch === batchId) {
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 200));
-    }
-    if (myBatch !== batchId) break;
-    const font = removeQueue.shift();
-    if (!font) break;
-    // Only paint remove chrome when remove owns the bar (split owners).
-    if (!(job.running && job.owner !== "remove" && job.owner !== "idle")) {
-      beginOwnedJob("remove", {
-        total: Math.max(1, job.owner === "remove" ? job.total : removeQueue.length + 1),
-        current: font.family,
-      });
-    } else {
-      job = { ...job, current: font.family };
-      paint();
-    }
-    try {
-      await tauriInvoke("unload_font_family", { family: font.family });
-      installedCache.delete(font.family.toLowerCase());
-      job = { ...job, done: job.done + 1 };
-      const { useFontStore } = await import("./store");
-      useFontStore.getState().confirmDeactivated([font.id]);
-    } catch {
-      job = { ...job, failed: job.failed + 1 };
-      const { useFontStore } = await import("./store");
-      // Unload failed — clear pending-off so user can retry; keep Live honest.
-      useFontStore.getState().clearPendingDeactivate([font.id]);
-    }
-    await yieldUi();
+async function unloadSingleFontDirect(font: FontRecord): Promise<void> {
+  const { useFontStore } = await import("./store");
+  const st = useFontStore.getState();
+  const famKey = font.family.trim().toLowerCase();
+  const queuedSameFam = removeQueue.some((q) => q.family.trim().toLowerCase() === famKey);
+  const hasSiblingLive =
+    !queuedSameFam &&
+    [...st.localFonts, ...st.googleFonts].some(
+      (f) => f.id !== font.id && f.family.trim().toLowerCase() === famKey && st.activatedSet.has(f.id),
+    );
+  if (!hasSiblingLive) evictFamilyPreview(font.family);
+  if (font.source === "local") await unloadLocalFont(font.id).catch(() => undefined);
+  if (font.source === "local" && (font.originPath || font.fileName)) {
+    await tauriInvoke("unload_font_cut", {
+      family: font.family,
+      originPath: font.originPath ?? null,
+      fileName: font.fileName ?? null,
+    });
+  } else {
+    await tauriInvoke("unload_font_family", { family: font.family });
   }
-  workers -= 1;
-  if (myBatch === batchId) finishIfIdle();
+  if (!hasSiblingLive) installedCache.delete(famKey);
+  st.confirmDeactivated([font.id]);
+}
+
+export async function unloadFontsSyncOnSystem(fonts: FontRecord[]): Promise<void> {
+  const targets = fonts.filter((f) => f.source !== "system");
+  if (!targets.length) return;
+  const { useFontStore } = await import("./store");
+  if (!(await inDesktopShell())) {
+    useFontStore.getState().confirmDeactivated(targets.map((f) => f.id));
+    return;
+  }
+  await dropDownloadFamilies(Array.from(new Set(targets.map((f) => f.family))));
+  for (const font of targets) {
+    await unloadSingleFontDirect(font);
+  }
+}
+
+async function pumpRemove(myBatch: number) {
+  if (removeWorkerActive) return;
+  removeWorkerActive = true;
+  const ownsBar =
+    !job.running && !job.paused && job.owner === "idle" && removeBatchIds.length === 0;
+  removePumpOwnsBar = ownsBar;
+  if (ownsBar && removeQueue.length) {
+    beginOwnedJob("remove", {
+      total: removeQueue.length,
+      current: removeQueue[0]?.family ?? "",
+    });
+  }
+  try {
+    while (myBatch === batchId) {
+      while (job.paused && myBatch === batchId) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 200));
+      }
+      if (myBatch !== batchId) break;
+      const font = removeQueue.shift();
+      if (!font) break;
+      if (removePumpOwnsBar) {
+        const neededTotal = job.done + job.failed + removeQueue.length + 1;
+        job = {
+          ...job,
+          running: true,
+          mode: "remove",
+          owner: "remove",
+          total: Math.max(job.total, neededTotal),
+          current: font.family,
+        };
+        paint(true);
+      }
+      lastRemoveProgressAt = Date.now();
+      try {
+        await unloadSingleFontDirect(font);
+        lastRemoveProgressAt = Date.now();
+        if (removePumpOwnsBar) {
+          job = { ...job, done: job.done + 1 };
+        }
+      } catch {
+        lastRemoveProgressAt = Date.now();
+        if (removePumpOwnsBar) {
+          job = { ...job, failed: job.failed + 1 };
+        }
+        const { useFontStore } = await import("./store");
+        // Unload failed — clear pending-off so user can retry; keep Live honest.
+        useFontStore.getState().clearPendingDeactivate([font.id]);
+      }
+      await yieldUi();
+    }
+  } finally {
+    const wasOwner = removePumpOwnsBar;
+    removeWorkerActive = false;
+    removePumpOwnsBar = false;
+    if (wasOwner && myBatch === batchId) finishIfIdle();
+  }
 }
 
 /**
@@ -2214,8 +2313,9 @@ export async function uninstallFontOnSystem(font: FontRecord): Promise<void> {
     await syncFontsOnSystem([font], false);
     return;
   }
-  // P1: Deactivate while download/register running — drop that family's slot, then Remove.
-  if (job.running && (job.mode === "download" || job.mode === "register" || job.owner === "download" || job.owner === "register")) {
+  // If any download/register/remove job is already active, serialize through removeQueue +
+  // pumpRemove so rapid clicks never clobber an active batch or race against progress.
+  if (job.running || job.paused) {
     await dropDownloadFamilies([font.family]);
     removeQueue.push(font);
     void pumpRemove(batchId);
@@ -2439,6 +2539,180 @@ export async function removeUploadsBatchFromDisk(
   return { deleted, failed, failedFamilies };
 }
 
+type RegisterBatchResult = {
+  registeredIds?: string[];
+  registered_ids?: string[];
+  failedIds?: string[];
+  failed_ids?: string[];
+  failedDetails?: string[];
+  failed_details?: string[];
+};
+
+const LOCAL_REGISTER_WAVE = 64;
+
+/**
+ * Activate a batch of local/watched fonts in grouped Rust `register_font_paths` calls
+ * (single HKCU sync, single session write, single WM_FONTCHANGE broadcast per wave of 64).
+ */
+export async function registerLocalBatchOnSystem(
+  fonts: FontRecord[],
+  opts?: { manageJob?: boolean; batchEpoch?: number },
+): Promise<{ registeredIds: string[]; failedIds: string[]; failedDetails: string[] }> {
+  const registeredIds: string[] = [];
+  const failedIds: string[] = [];
+  const failedDetails: string[] = [];
+  if (!fonts.length) return { registeredIds, failedIds, failedDetails };
+  if (!(await inDesktopShell())) {
+    const ids = fonts.map((f) => f.id);
+    await markPreviewLive(ids);
+    return { registeredIds: ids, failedIds, failedDetails };
+  }
+
+  const manageJob = opts?.manageJob !== false;
+  const startBatch = opts?.batchEpoch ?? batchId;
+  activeLocalRegisterCount += 1;
+  try {
+    const { useFontStore } = await import("./store");
+    const readyItems: Array<{ id: string; path: string; family: string; font: FontRecord }> = [];
+    for (const font of fonts) {
+      if (batchId !== startBatch) break;
+      if (font.originPath) {
+        readyItems.push({ id: font.id, path: font.originPath, family: font.family, font });
+        continue;
+      }
+      try {
+        const files = await localFiles(font);
+        if (!files.length) {
+          failedIds.push(font.id);
+          failedDetails.push(`${font.family} — Uploaded file is not in the library yet.`);
+          continue;
+        }
+        const diskPath = await writeAndRegister(font.family, files[0]!.fileName, files[0]!.data, "local", false);
+        readyItems.push({ id: font.id, path: diskPath, family: font.family, font });
+      } catch (err) {
+        failedIds.push(font.id);
+        const msg = err instanceof Error ? err.message : String(err ?? "staging failed");
+        failedDetails.push(`${font.family} — ${msg}`);
+      }
+    }
+
+    if (failedIds.length) {
+      useFontStore.getState().clearPendingActivate(failedIds);
+      if (manageJob) {
+        const failedNames = Array.from(
+          new Set(fonts.filter((f) => failedIds.includes(f.id)).map((f) => f.family)),
+        );
+        job = {
+          ...job,
+          failed: job.failed + failedIds.length,
+          failedNames: Array.from(new Set([...job.failedNames, ...failedNames])),
+          failedDetails: [...job.failedDetails, ...failedDetails],
+        };
+        lastFailedNames = job.failedNames.slice();
+        paint();
+      }
+    }
+
+    for (let i = 0; i < readyItems.length; i += LOCAL_REGISTER_WAVE) {
+      while (job.paused && batchId === startBatch) {
+        await new Promise<void>((r) => window.setTimeout(r, 200));
+      }
+      if (batchId !== startBatch) break;
+      const wave = readyItems.slice(i, i + LOCAL_REGISTER_WAVE);
+      const lastName = wave.at(-1)?.family ?? "";
+      if (manageJob) {
+        job = { ...job, running: true, mode: "register", current: lastName };
+        paint();
+      }
+      try {
+        const res = await tauriInvoke<RegisterBatchResult>("register_font_paths", {
+          items: wave.map((w) => ({ id: w.id, path: w.path, family: w.family })),
+        });
+        const regIds = res.registeredIds ?? res.registered_ids ?? [];
+        const waveFailIds = res.failedIds ?? res.failed_ids ?? [];
+        const waveFailDetails = res.failedDetails ?? res.failed_details ?? [];
+        if (regIds.length) {
+          const regSet = new Set(regIds);
+          for (const w of wave) {
+            if (regSet.has(w.id)) installedCache.add(w.family.toLowerCase());
+          }
+          registeredIds.push(...regIds);
+          useFontStore.getState().markLiveActivated(regIds);
+        }
+        if (waveFailIds.length) {
+          const failSet = new Set(waveFailIds);
+          failedIds.push(...waveFailIds);
+          failedDetails.push(...waveFailDetails);
+          useFontStore.getState().clearPendingActivate(waveFailIds);
+          const waveFailNames = Array.from(
+            new Set(wave.filter((w) => failSet.has(w.id)).map((w) => w.family)),
+          );
+          if (manageJob) {
+            job = {
+              ...job,
+              failed: job.failed + waveFailIds.length,
+              failedNames: Array.from(new Set([...job.failedNames, ...waveFailNames])),
+              failedDetails: [...job.failedDetails, ...waveFailDetails],
+            };
+            lastFailedNames = job.failedNames.slice();
+          }
+        }
+        if (manageJob) {
+          job = { ...job, done: job.done + regIds.length };
+          paint(true);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err ?? "registration failed");
+        const waveIds = wave.map((w) => w.id);
+        const waveNames = Array.from(new Set(wave.map((w) => w.family)));
+        const waveDetails = wave.map((w) => `${w.family} — ${msg}`);
+        failedIds.push(...waveIds);
+        failedDetails.push(...waveDetails);
+        useFontStore.getState().clearPendingActivate(waveIds);
+        if (manageJob) {
+          job = {
+            ...job,
+            failed: job.failed + waveIds.length,
+            failedNames: Array.from(new Set([...job.failedNames, ...waveNames])),
+            failedDetails: [...job.failedDetails, ...waveDetails],
+          };
+          lastFailedNames = job.failedNames.slice();
+          paint(true);
+        }
+      }
+      await yieldUi();
+    }
+    return { registeredIds, failedIds, failedDetails };
+  } finally {
+    activeLocalRegisterCount = Math.max(0, activeLocalRegisterCount - 1);
+  }
+}
+
+/** Tear down remove poll timer/ownership on synchronous completion or fallback. */
+function stopRemovePollAndFinish() {
+  if (pollTimer && expectKind === "remove") {
+    window.clearInterval(pollTimer);
+    pollTimer = 0;
+  }
+  rustSeenRunning = false;
+  expectKind = "";
+  finishOwnedJob("remove");
+}
+
+/** Settle a remove batch synchronously when Rust ran unload_now inside spawn_blocking. */
+async function settleSyncUnloadedBatch() {
+  const tokens = removeBatchTokens.slice();
+  await confirmRemoveUnloaded(tokens);
+  const n = Math.max(tokens.length, removeBatchConfirmed.size);
+  clearRemoveBatch();
+  stopRemovePollAndFinish();
+  if (n > 0) {
+    toast.success(`Deactivated ${n.toLocaleString()} — files kept in Documents`, {
+      id: "fm-deactivate-summary",
+    });
+  }
+}
+
 export async function syncFontOnSystem(font: FontRecord, on: boolean): Promise<void> {
   if (on) await installFontOnSystem(font);
   else await uninstallFontOnSystem(font);
@@ -2459,28 +2733,83 @@ export async function syncFontsOnSystem(fonts: FontRecord[], on: boolean): Promi
   }
   unlockUi();
   if (!on) {
-    const names = fonts.map((font) => font.family);
+    const localCuts = fonts.filter((f) => f.source === "local" && (f.originPath || f.fileName));
+    const wholeFonts = fonts.filter((f) => !(f.source === "local" && (f.originPath || f.fileName)));
+    const names = Array.from(
+      new Set(wholeFonts.map((f) => f.family.trim()).filter(Boolean)),
+    );
+    const cuts = localCuts.map((f) => ({
+      token: `id:${f.id}`,
+      family: f.family,
+      originPath: f.originPath ?? null,
+      fileName: f.fileName ?? null,
+    }));
+    const offIdSet = new Set(fonts.map((f) => f.id));
+    const { useFontStore } = await import("./store");
+    const storeSnap = useFontStore.getState();
+    const evicted = new Set<string>();
+    for (const font of fonts) {
+      const famKey = font.family.trim().toLowerCase();
+      if (famKey && !evicted.has(famKey)) {
+        const siblingRemains = [...storeSnap.localFonts, ...storeSnap.googleFonts].some(
+          (f) => !offIdSet.has(f.id) && f.family.trim().toLowerCase() === famKey && storeSnap.activatedSet.has(f.id),
+        );
+        if (!siblingRemains) {
+          evicted.add(famKey);
+          evictFamilyPreview(font.family);
+        }
+      }
+      if (font.source === "local") {
+        void unloadLocalFont(font.id);
+      }
+    }
     // Drop any in-flight download slots for these families first.
-    await dropDownloadFamilies(names);
-    // Never steal download/register bar — split progress owners.
-    const canOwn = beginOwnedJob("remove", { total: names.length, current: names[0] ?? "" });
-    // 1.0.206j: when another owner holds the bar, per-family pumpRemove confirms each Remove
-    // complete (never confirmDeactivated(all) at spawn).
+    await dropDownloadFamilies(Array.from(new Set(fonts.map((f) => f.family))));
+    const totalOff = names.length + cuts.length;
+    // Never steal any running bar (including an active remove batch or queued single removes).
+    const busyAny = job.running || job.paused || removeBatchIds.length > 0 || removeWorkerActive;
+    const canOwn =
+      !busyAny &&
+      beginOwnedJob("remove", {
+        total: totalOff,
+        current: names[0] ?? cuts[0]?.family ?? "",
+      });
+    // When any job/batch already holds the bar, serialize through removeQueue so batches never clobber.
     if (!canOwn) {
-      for (const font of fonts) removeQueue.push(font);
+      for (const font of fonts) {
+        if (!removeQueue.some((q) => q.id === font.id)) removeQueue.push(font);
+      }
       void pumpRemove(batchId);
       unlockUi();
       return;
     }
     beginRemoveBatch(fonts);
+    // Prepare listener filter before spawning Rust work, but only start polling AFTER
+    // unload_font_families returns so pollRustProgress never reads a pre-invoke idle snapshot.
+    expectKind = "remove";
+    lastPayloadSig = "";
+    rustSeenRunning = false;
+    ignoreProgress = false;
+    void bindDownloadEvents();
     try {
       // unload_font_families returns at spawn — GDI runs on a worker. Do NOT confirm all Off here.
-      await tauriInvoke<number>("unload_font_families", { families: names });
-      startGooglePoll("remove");
-      // Poll / ready_names drive prefix confirmDeactivated; Cancel restores remainder Live.
+      const started = await tauriInvoke<number>("unload_font_families", {
+        families: names,
+        ...(cuts.length ? { cuts } : {}),
+      });
+      if (started === 0) {
+        // Bulk download/register owned Rust bulk().progress, so unload_now ran synchronously.
+        await settleSyncUnloadedBatch();
+      } else {
+        startGooglePoll("remove");
+      }
+      // Otherwise poll / ready_names drive prefix confirmDeactivated; Cancel restores remainder Live.
     } catch {
+      stopRemovePollAndFinish();
       clearRemoveBatch();
-      for (const font of fonts) removeQueue.push(font);
+      for (const font of fonts) {
+        if (!removeQueue.some((q) => q.id === font.id)) removeQueue.push(font);
+      }
       void pumpRemove(batchId);
     }
     unlockUi();
@@ -2489,6 +2818,21 @@ export async function syncFontsOnSystem(fonts: FontRecord[], on: boolean): Promi
   const google = fonts.filter((font) => font.source === "google");
   const local = fonts.filter((font) => font.source === "local");
   const myBatch = batchId;
+  let localPromise: Promise<{ registeredIds: string[]; failedIds: string[]; failedDetails: string[] }> | null =
+    null;
+  if (local.length) {
+    if (!google.length && !(job.running && (job.mode === "download" || job.owner === "download"))) {
+      const mergeRegister = job.running && (job.mode === "register" || job.owner === "register");
+      beginOwnedJob("register", {
+        total: (mergeRegister ? job.total : 0) + local.length,
+        current: local[0]?.family ?? "",
+      });
+    }
+    localPromise = registerLocalBatchOnSystem(local, {
+      manageJob: !google.length,
+      batchEpoch: myBatch,
+    });
+  }
   if (google.length) {
     const names = google.map((font) => font.family);
     const intents = google.map((font) => fetchIntentFor(font));
@@ -2565,31 +2909,13 @@ export async function syncFontsOnSystem(fonts: FontRecord[], on: boolean): Promi
       }
     }
   }
-  if (myBatch !== batchId) return;
-  if (local.length) {
-    if (!(job.running && (job.mode === "download" || job.owner === "download") && google.length)) {
-      const mergeDownload = job.running && (job.mode === "download" || job.owner === "download");
-      const mergeRegister = job.running && (job.mode === "register" || job.owner === "register");
-      const jobMode = mergeDownload ? "download" : "register";
-      beginOwnedJob(jobMode, {
-        total: (mergeDownload || mergeRegister ? job.total : 0) + local.length,
-        current: local[0]?.family ?? "",
-      });
-      if (mergeDownload || mergeRegister) {
-        job = {
-          ...job,
-          done: job.done,
-          failed: job.failed,
-          skipped: job.skipped,
-          failedNames: job.failedNames,
-          failedDetails: job.failedDetails,
-          total: job.total,
-        };
-        emit();
-      }
+  if (localPromise) {
+    await localPromise;
+    if (myBatch === batchId && !google.length && !pollTimer) {
+      finishIfIdle();
+    } else if (myBatch === batchId && google.length && !pollTimer && activeGoogleDispatchCount === 0) {
+      await finalizeReadyAndClearPending();
     }
-    for (const font of local) installQueue.push({ font, lean: false });
-    kickInstall();
   }
 }
 

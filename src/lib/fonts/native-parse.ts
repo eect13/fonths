@@ -132,6 +132,11 @@ export type NativeIndexFace = {
   otFeatures: string[];
   /** Face in a TTC/OTC (0 for single fonts). */
   faceIndex?: number;
+  version?: string;
+  foundry?: string;
+  designer?: string;
+  copyright?: string;
+  licenseText?: string;
 };
 
 /** Desktop watch/20k: ttf-parser on disk. No File buffers in JS. WOFF2 omitted. */
@@ -403,6 +408,49 @@ export async function cleanFontCaches(
   scope: CacheCleanScope = "standard",
 ): Promise<FontCacheCleanResult | null> {
   return invoke<FontCacheCleanResult>("clean_font_caches", { scope });
+}
+
+export interface WebFontMetadataHit {
+  queryFamily: string;
+  matchedFamily: string;
+  category?: string;
+  license?: string;
+  licenseName?: string;
+  foundry?: string;
+  designer?: string;
+  tags: string[];
+  provider: string;
+  verifiedAt: string;
+}
+
+export async function lookupWebFontMetadataNative(
+  families: string[],
+): Promise<WebFontMetadataHit[]> {
+  if (!families.length) return [];
+  const res = await invoke<WebFontMetadataHit[]>("lookup_web_font_metadata", { families });
+  return Array.isArray(res) ? res : [];
+}
+
+const TRUSTED_WEB_URLS: Record<string, (enc: string) => string> = {
+  fontsinuse: (enc) => `https://fontsinuse.com/search?terms=${enc}`,
+  google: (enc) => `https://fonts.google.com/?query=${enc}`,
+  fontshare: (enc) => `https://www.fontshare.com/?q=${enc}`,
+  adobe: (enc) => `https://fonts.adobe.com/search?query=${enc}`,
+  myfonts: (enc) => `https://www.myfonts.com/search?query=${enc}`,
+};
+
+export async function openTrustedFontSearch(
+  provider: "fontsinuse" | "google" | "fontshare" | "adobe" | "myfonts",
+  query: string,
+): Promise<void> {
+  const clean = query.trim();
+  if (!clean) return;
+  const nativeUrl = await invoke<string>("open_trusted_web_search", { provider, query: clean });
+  if (nativeUrl) return;
+  const builder = TRUSTED_WEB_URLS[provider];
+  if (builder && typeof window !== "undefined") {
+    window.open(builder(encodeURIComponent(clean)), "_blank", "noopener,noreferrer");
+  }
 }
 
 export async function getDiagnosticsSnapshot(

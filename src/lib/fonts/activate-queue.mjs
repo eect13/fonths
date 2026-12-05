@@ -8,38 +8,62 @@
  */
 
 import { isKnownGdiSessionIncapable } from "./gdi-incapable.ts";
+import { localSlotsCollide } from "./cut-slot.ts";
 
 /**
  * @param {string} id
- * @param {{ id: string, family: string, source: string }[]} local
- * @param {{ id: string, family: string, source: string }[]} google
+ * @param {any[]} local
+ * @param {any[]} google
+ * @returns {any}
  */
 function findFontRecord(id, local, google) {
   return local.find((f) => f.id === id) ?? google.find((f) => f.id === id);
 }
 
 /**
- * Same filter as activateSet queue — Settled + hard Gidugu + pending-off skipped.
+ * Same filter as activateSet queue — Settled + hard Gidugu + pending-off + hidden duplicates + live rival collisions skipped.
  * @param {string[]} ids
  * @param {{
  *   activatedSet: Set<string>,
  *   pendingSet: Set<string>,
  *   pendingDeactivateSet: Set<string>,
  *   settledFamilySet: Set<string>,
- *   localFonts: { id: string, family: string, source: string }[],
- *   googleFonts: { id: string, family: string, source: string }[],
+ *   autoHideDuplicates?: boolean,
+ *   duplicateHideIds?: string[],
+ *   localFonts: any[],
+ *   googleFonts: any[],
  * }} state
  * @returns {string[]}
  */
 export function activateQueueIds(ids, state) {
+  const locals = state.localFonts ?? [];
+  const googles = state.googleFonts ?? [];
+  const hiddenSet =
+    state.autoHideDuplicates && Array.isArray(state.duplicateHideIds) && state.duplicateHideIds.length
+      ? new Set(state.duplicateHideIds)
+      : null;
+  /** @type {Map<string, any[]>} */
+  const activeByFamily = new Map();
+  for (const font of [...locals, ...googles]) {
+    if (!state.activatedSet.has(font.id) && !state.pendingSet.has(font.id)) continue;
+    const key = font.family.trim().toLowerCase();
+    if (!key) continue;
+    const bucket = activeByFamily.get(key);
+    if (bucket) bucket.push(font);
+    else activeByFamily.set(key, [font]);
+  }
   const usable = [];
   for (const id of ids) {
     if (state.activatedSet.has(id) || state.pendingSet.has(id)) continue;
     if (state.pendingDeactivateSet.has(id)) continue;
-    const font = findFontRecord(id, state.localFonts, state.googleFonts);
+    if (hiddenSet?.has(id)) continue;
+    const font = findFontRecord(id, locals, googles);
     if (!font || font.source === "system") continue;
-    if (state.settledFamilySet.has(font.family.trim().toLowerCase())) continue;
+    const famKey = font.family.trim().toLowerCase();
+    if (state.settledFamilySet.has(famKey)) continue;
     if (isKnownGdiSessionIncapable(font.family)) continue;
+    const rivals = activeByFamily.get(famKey);
+    if (rivals?.some((other) => localSlotsCollide(font, other))) continue;
     usable.push(id);
   }
   return usable;

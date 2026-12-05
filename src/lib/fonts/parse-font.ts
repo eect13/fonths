@@ -464,21 +464,25 @@ async function parseFontFileFromBuffer(
           sCapHeight?: number;
         }
       | undefined;
-    const head = font.tables.head as { unitsPerEm?: number } | undefined;
+    const head = font.tables.head as { unitsPerEm?: number; macStyle?: number } | undefined;
+    const axes = readFvar(font);
+    const hasItalicAxis = axes.some((a) => a.tag === "ital" || a.tag === "slnt");
+    const fullName =
+      englishName(font, "fullName") ||
+      (subfamily && !family.toLowerCase().includes(subfamily.toLowerCase()) ? `${family} ${subfamily}` : family);
     const italic =
-      Boolean(os2?.fsSelection && os2.fsSelection & 0x01) ||
-      /italic|oblique/i.test(subfamily);
+      Boolean(os2?.fsSelection && (os2.fsSelection & 0x01 || os2.fsSelection & 0x200)) ||
+      Boolean(head?.macStyle && head.macStyle & 0x02) ||
+      (!hasItalicAxis &&
+        (/italic|oblique/i.test(`${subfamily} ${fullName} ${fileName}`) ||
+          /(?:^|[-_])[1-9]00i(?:$|[-_.])/i.test(fileName)));
     const { license, licenseName } = licenseFromFont(font);
     const gsub = font.tables.gsub as { features?: Array<{ tag?: string }> } | undefined;
     const gpos = font.tables.gpos as { features?: Array<{ tag?: string }> } | undefined;
     const post = font.tables.post as { isFixedPitch?: number } | undefined;
     const otFeatures = tagsFromLayoutTables(gsub, gpos);
     const hasLigatures = otFeatures.includes("liga") || otFeatures.includes("rlig");
-    const axes = readFvar(font);
     const isFixedPitch = typeof post?.isFixedPitch === "number" ? post.isFixedPitch !== 0 : undefined;
-    const fullName =
-      englishName(font, "fullName") ||
-      (subfamily && !family.toLowerCase().includes(subfamily.toLowerCase()) ? `${family} ${subfamily}` : family);
     const style = inferLocalStyle({
       family,
       subfamily,

@@ -1,6 +1,6 @@
 /** Non-Latin preview: detect the writing system from the family name, then
  *  sample / subset / direction / system fallbacks. Small-caps “SC” is Latin. */
-import { catalogPrimaryScript } from "./primary-script.ts";
+import { catalogIsNotoRtl, catalogNotoSample, catalogPrimaryScript } from "./primary-script.ts";
 
 /**
  * FORM-S12 §4 Arabic pangram (en.wikipedia "Pangram" §Arabic): all 28 base
@@ -46,6 +46,20 @@ export type ScriptKind =
   | "mongolian"
   | "cyrillic"
   | "greek"
+  | "symbols"
+  | "symbols2"
+  | "math"
+  | "music"
+  | "balinese"
+  | "javanese"
+  | "tagalog"
+  | "syriac"
+  | "coptic"
+  | "tifinagh"
+  | "canadian"
+  | "runic"
+  | "hieroglyphs"
+  | "cuneiform"
   | "other";
 
 interface ScriptMeta {
@@ -92,6 +106,20 @@ const META: Record<Exclude<ScriptKind, "latin" | "other">, ScriptMeta> = {
   // Card 36: only chosen from a cmap with no Latin (Latin fonts carry these too).
   cyrillic: { sample: "Привет, мир", subset: "cyrillic", probe: "П", lang: "ru", stack: '"Segoe UI", sans-serif' },
   greek: { sample: "Γειά σου Κόσμε", subset: "greek", probe: "Γ", lang: "el", stack: '"Segoe UI", sans-serif' },
+  symbols: { sample: "★ ♠ ♥ ♦ ♣ ☀ ☁ ✈ ✉ ⚙ ⚡ ✓ → ← ↑ ↓", subset: "symbols", probe: "★", stack: '"Segoe UI Symbol", sans-serif' },
+  symbols2: { sample: "♔ ♕ ♖ ♗ ♘ ♙ ⚀ ⚁ ⚂ ⚃ ⚄ ⚅ ⣿ ⠿ ⯀ ⯁", subset: "symbols", probe: "♔", stack: '"Segoe UI Symbol", sans-serif' },
+  math: { sample: "∑ ∫ ∂ √ ∞ ≈ ≠ ≤ ≥ ± × ÷ ∀ ∃ π Ω", subset: "math", probe: "∑", stack: '"Cambria Math", "Segoe UI Symbol", sans-serif' },
+  music: { sample: "𝄞 𝄢 ♩ ♪ ♫ ♬ ♭ ♮ ♯ 𝄐", subset: "music", probe: "𝄞", stack: '"Segoe UI Symbol", sans-serif' },
+  balinese: { sample: "ᬅᬓ᭄ᬱᬭ ᬩᬮᬶ", subset: "balinese", probe: "ᬅ", stack: "sans-serif" },
+  javanese: { sample: "ꦲꦏ꧀ꦱꦫ ꦗꦮ", subset: "javanese", probe: "ꦲ", stack: '"Javanese Text", sans-serif' },
+  tagalog: { sample: "ᜊᜌ᜔ᜊᜌᜒᜈ᜔", subset: "tagalog", probe: "ᜊ", stack: "sans-serif" },
+  syriac: { sample: "ܫܠܡܐ ܥܠܡܐ", subset: "syriac", probe: "ܫ", rtl: true, stack: '"Estrangelo Edessa", sans-serif' },
+  coptic: { sample: "ⲀⲂⲄⲆⲈ Ⲥⲱⲧⲏⲣ", subset: "coptic", probe: "Ⲁ", stack: "sans-serif" },
+  tifinagh: { sample: "ⵜⵉⴼⵉⵏⴰⵖ ⴰⵣⵓⵍ", subset: "tifinagh", probe: "ⵜ", stack: '"Ebrima", sans-serif' },
+  canadian: { sample: "ᐁᐃᐅᐊ ᑲᓇᑕ", subset: "canadian-aboriginal", probe: "ᐁ", stack: '"Gadugi", sans-serif' },
+  runic: { sample: "ᚠᚢᚦᚨᚱᚲ ᚷᚹᚺᚾ", subset: "runic", probe: "ᚠ", stack: '"Segoe UI Historic", sans-serif' },
+  hieroglyphs: { sample: "𓀀 𓀁 𓁐 𓂀 𓃀 𓄿 𓅓 𓆣", subset: "egyptian-hieroglyphs", probe: "𓂀", stack: '"Segoe UI Historic", sans-serif' },
+  cuneiform: { sample: "𒀀 𒀭 𒂗 𒆠 𒈗 𒌓", subset: "cuneiform", probe: "𒀭", stack: '"Segoe UI Historic", sans-serif' },
 };
 
 /** Scripts with a sample, in priority order (cmap detection walks this list). */
@@ -156,9 +184,19 @@ const NOTO_TAIL: Record<string, ScriptKind> = {
   adlam: "adlam",
   cherokee: "cherokee",
   mongolian: "mongolian",
-  balinese: "other",
-  javanese: "other",
-  tagalog: "other",
+  symbols: "symbols",
+  "symbols 2": "symbols2",
+  math: "math",
+  balinese: "balinese",
+  javanese: "javanese",
+  tagalog: "tagalog",
+  syriac: "syriac",
+  coptic: "coptic",
+  tifinagh: "tifinagh",
+  "canadian aboriginal": "canadian",
+  runic: "runic",
+  "egyptian hieroglyphs": "hieroglyphs",
+  cuneiform: "cuneiform",
   lycian: "other",
   "phags pa": "other",
 };
@@ -222,15 +260,34 @@ const FAMILY: Record<string, ScriptKind> = {
 };
 
 function notoKind(family: string): ScriptKind | null {
+  if (/^Noto\s+Music$/i.test(family)) return "music";
+  if (/^Noto\s+Rashi\s+Hebrew$/i.test(family)) return "hebrew";
+  if (/^Noto\s+Znamenny\s+Musical\s+Notation$/i.test(family)) return "other";
+  if (/^Noto\s+(?:Sans|Serif)\s+(?:Display|Mono|Condensed|UI)$/i.test(family)) return "latin";
   if (/^Noto (Naskh Arabic|Kufi Arabic|Nastaliq Urdu)$/i.test(family)) return "arabic";
   const m = family.match(/^Noto\s+(?:Sans|Serif|Traditional|Fangsong)\s+(.+)$/i);
   if (!m) return null;
-  const tail = m[1]!.toLowerCase().replace(/\s+(ui|looped|display|mono|condensed|new)$/g, "").trim();
+  const rawTail = m[1]!.toLowerCase().trim();
+  if (NOTO_TAIL[rawTail]) return NOTO_TAIL[rawTail]!;
+  let tail = rawTail;
+  while (true) {
+    const next = tail
+      .replace(
+        /\s+(ui|looped|display|mono|condensed|new|unjoined|eastern|western|historical|modern|simplified|traditional)$/i,
+        "",
+      )
+      .trim();
+    if (next === tail) break;
+    tail = next;
+  }
   if (NOTO_TAIL[tail]) return NOTO_TAIL[tail]!;
   const code = tail.match(/\b(jp|kr|sc|tc|hk)\b/);
   if (code) return code[1]!.toLowerCase() as ScriptKind;
-  const last = tail.split(" ").pop() ?? "";
+  const parts = tail.split(/\s+/);
+  const last = parts[parts.length - 1] ?? "";
   if (NOTO_TAIL[last]) return NOTO_TAIL[last]!;
+  const first = parts[0] ?? "";
+  if (NOTO_TAIL[first]) return NOTO_TAIL[first]!;
   return "other";
 }
 
@@ -287,20 +344,35 @@ function metaFor(t: ScriptTarget): ScriptMeta | null {
 export function scriptSampleText(t: ScriptTarget): string | null {
   const meta = metaFor(t);
   if (meta) return meta.sample;
+  const noto = catalogNotoSample(familyOf(t));
+  if (noto) return noto;
   if (scriptKindOf(t) === "other") return familyOf(t);
   return null;
 }
 
 export function scriptProbe(t: ScriptTarget): string {
-  return metaFor(t)?.probe ?? "A";
+  const meta = metaFor(t);
+  if (meta) return meta.probe;
+  const noto = catalogNotoSample(familyOf(t));
+  if (noto) {
+    const ch = Array.from(noto.replace(/\s+/g, ""))[0];
+    if (ch) return ch;
+  }
+  return "A";
 }
 
 export function scriptSubset(t: ScriptTarget): string {
-  return metaFor(t)?.subset ?? "latin";
+  const meta = metaFor(t);
+  if (meta) return meta.subset;
+  if (scriptKindOf(t) === "other") return "other";
+  return "latin";
 }
 
 export function scriptDir(t: ScriptTarget): "rtl" | "ltr" {
-  return metaFor(t)?.rtl ? "rtl" : "ltr";
+  const kind = scriptKindOf(t);
+  if (metaFor(t)?.rtl) return "rtl";
+  if (kind === "other" && catalogIsNotoRtl(familyOf(t))) return "rtl";
+  return "ltr";
 }
 
 export function scriptLang(t: ScriptTarget): string | undefined {

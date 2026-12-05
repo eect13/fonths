@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
-import { Code2, Copy, Eye, EyeOff, FolderOpen, GripVertical, Heart, Italic, Layers, Power, Trash2 } from "lucide-react";
+import { Code2, Copy, Eye, EyeOff, FolderOpen, GripVertical, Heart, Italic, Layers, Power, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -646,6 +646,21 @@ export const FontCard = memo(function FontCard({
       const watched = Boolean(font.originPath);
       items.push(
         { kind: "separator" },
+        {
+          kind: "item",
+          label: "Lookup metadata",
+          icon: <Sparkles className="size-3.5" />,
+          onSelect: () => {
+            const res = useFontStore.getState().lookupFontMetadataOne(font.id);
+            if (res.changed) {
+              toast.success(`Updated ${displayName}`, {
+                description: res.reason || "Applied non-destructive metadata correction. Original metadata kept.",
+              });
+            } else {
+              toast.message(`No metadata changes needed for ${displayName}`);
+            }
+          },
+        },
         {
           kind: "item",
           label: watched

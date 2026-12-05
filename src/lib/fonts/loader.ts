@@ -1,7 +1,7 @@
 import type { FontRecord } from "./types";
 import { idbGet, idbPutPreview, previewCacheId } from "./idb";
 import { isEmojiFamily } from "./emoji";
-import { axesForFont, vfStyleDescriptor } from "./axes";
+import { axesForFont, isItalicOnlyFace, vfStyleDescriptor } from "./axes";
 import { isSpecialPreviewFont, notifyIfUnusual } from "./color-font";
 import { cssFamilyStack as stackFor } from "./fallback";
 import { scriptProbe, scriptSampleText, scriptSubset, type ScriptTarget } from "./scripts";
@@ -524,10 +524,18 @@ export function googlePreviewCssHref(
         ? `family=${family}:ital,wght@1,${Math.round(span.min)}..${Math.round(span.max)}`
         : `family=${family}:ital@1`
       : span
-        ? `family=${family}:wght@${Math.round(span.min)}..${Math.round(span.max)}`
+        ? font.italic
+          ? `family=${family}:ital,wght@0,${Math.round(span.min)}..${Math.round(span.max)}`
+          : `family=${family}:wght@${Math.round(span.min)}..${Math.round(span.max)}`
         : variable
           ? `family=${family}`
           : `family=${family}:wght@400`;
+  if (scriptSubset(font) === "other") {
+    const sample = scriptSampleText(font);
+    if (!sample || sample === font.family) {
+      return `https://fonts.googleapis.com/css2?${face}&display=swap`;
+    }
+  }
   return `https://fonts.googleapis.com/css2?${face}&text=${googlePreviewTextQuery(font)}&display=swap`;
 }
 
@@ -1037,8 +1045,9 @@ export async function loadLocalFont(font: FontRecord): Promise<void> {
   const promise = (async () => {
     const family = font.cssFamily || font.family;
     const isVf = Boolean(font.variable || font.axes?.length);
+    const localItalic = Boolean(font.italic || isItalicOnlyFace(font));
     const weight = isVf ? vfWeight(font) : String(font.weights[0] ?? 400);
-    const style = isVf ? vfStyleDescriptor(font) : font.italic ? "italic" : "normal";
+    const style = isVf ? vfStyleDescriptor({ ...font, italic: localItalic }) : localItalic ? "italic" : "normal";
     const opts: FontFaceDescriptors = {
       weight,
       style,
@@ -1052,7 +1061,7 @@ export async function loadLocalFont(font: FontRecord): Promise<void> {
           font.originPath ||
           (await invoke<string>("read_family_font", {
             family: font.family,
-            ...(font.italic ? { italic: true } : {}),
+            ...(localItalic ? { italic: true } : {}),
           }).catch(() => ""));
         if (diskPath) {
           const url = convertFileSrc(diskPath, "font");
@@ -1074,7 +1083,7 @@ export async function loadLocalFont(font: FontRecord): Promise<void> {
     const resolvedVf = probed === true || (probed === null && font.variable);
     const resolvedOpts: FontFaceDescriptors = {
       weight: resolvedVf ? vfWeight(font) : String(font.weights[0] ?? 400),
-      style: resolvedVf ? vfStyleDescriptor(font) : font.italic ? "italic" : "normal",
+      style: resolvedVf ? vfStyleDescriptor({ ...font, italic: localItalic }) : localItalic ? "italic" : "normal",
       display: "swap",
       ...(resolvedVf ? { stretch: "50% 200%" } : {}),
     };
@@ -1134,9 +1143,10 @@ async function loadPathFont(font: FontRecord): Promise<void> {
     const url = convertFileSrc(font.originPath!, "font");
     const family = font.cssFamily || font.family;
     const isVf = Boolean(font.variable || font.axes?.length);
+    const localItalic = Boolean(font.italic || isItalicOnlyFace(font));
     const face = new FontFace(family, `url(${JSON.stringify(url)})`, {
       display: isSpecialPreviewFont(font) ? "block" : "swap",
-      style: isVf ? vfStyleDescriptor(font) : font.italic ? "italic" : "normal",
+      style: isVf ? vfStyleDescriptor({ ...font, italic: localItalic }) : localItalic ? "italic" : "normal",
       weight: isVf ? vfWeight(font) : String(font.weights[0] ?? 400),
       ...(isVf ? { stretch: "50% 200%" } : {}),
     });

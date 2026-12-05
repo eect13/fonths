@@ -11,6 +11,7 @@ import {
   Library,
   Power,
   RefreshCw,
+  Sparkles,
   Tag,
   Type,
   User,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import { useDeferredValue, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { Switch } from "@/components/ui/switch";
 import { LibraryGroups } from "./folder-tree";
 import { GfontsActivateMenuItem, LibraryActivateMenuItem, ActivatedDeactivateMenuItem } from "./activate-toggle";
 import { SidebarRow } from "./sidebar-row";
@@ -26,6 +28,12 @@ import { HelpTip } from "./help-tip";
 import { GOOGLE_DIRECTORY, isVariableCatalogFamily } from "@/lib/fonts/catalog";
 import { getCatalogSyncState, subscribeCatalogSync, syncFontCatalog } from "@/lib/fonts/google-api";
 import { fontLicense } from "@/lib/fonts/license";
+import { openMetadataLookupPreview } from "./metadata-lookup-dialog";
+import {
+  hasFieldCorrection,
+  METADATA_LOOKUP_GUIDE_TIP,
+  resolveFontsWithCorrections,
+} from "@/lib/fonts/metadata-lookup";
 import { UNTRUSTED_FONT_SOURCES } from "@/lib/fonts/style-tags";
 import { filterLibrary, poolForScope, tagsFor, useFontStore } from "@/lib/fonts/store";
 import { openSystemFontsFolder } from "@/lib/fonts/system-fonts";
@@ -71,8 +79,7 @@ const STYLE_TIP =
 const LICENSE_TIP =
   "Open (OFL, Apache, UFL, MIT, CC0, Unlicense), Freeware, Personal, Commercial, or Unknown. Read from the font’s license name/URL (OpenType name IDs 13–14), then the file path. Dafont-style packs are personal-use until you confirm. Not legal advice — override in the inspector.";
 
-const TAGS_TIP =
-  "One list: geometric, humanist, grotesque, neo-grotesque, editorial, condensed, slab, didone, rounded, coding, script, technical, accessible, noto, emoji, color, symbols, ligatures. Guessed from the family name and real OS/2 data when it looks filled in. Dummy PANOSE from free-font sites is ignored. Add your own in the inspector.";
+const TAGS_TIP = `Canonical tags: ${TAG_ORDER.join(", ")}. Sourced from official Google Fonts typographic metadata for catalog fonts, and inferred for local files from family name + valid OS/2 tables (dummy PANOSE from free-font sites is ignored). Add your own in the inspector.`;
 
 function SidebarHint({
   label,
@@ -153,10 +160,23 @@ export function Sidebar({
   const [styleOpen, setStyleOpen] = useState(true);
   const [licenseOpen, setLicenseOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
-  const localFonts = useFontStore((s) => s.localFonts);
+  const rawLocalFonts = useFontStore((s) => s.localFonts);
+  const metadataCorrections = useFontStore((s) => s.metadataCorrections);
+  const useCorrectedMetadata = useFontStore((s) => s.useCorrectedMetadata);
+  const onlyCorrectedMetadata = useFontStore((s) => s.onlyCorrectedMetadata);
+  const setUseCorrectedMetadata = useFontStore((s) => s.setUseCorrectedMetadata);
+  const setOnlyCorrectedMetadata = useFontStore((s) => s.setOnlyCorrectedMetadata);
   const googleFonts = useFontStore((s) => s.googleFonts);
   const systemFonts = useFontStore((s) => s.systemFonts);
   const systemCount = systemFonts.length;
+  const correctedCount = useMemo(
+    () => rawLocalFonts.filter((f) => hasFieldCorrection(metadataCorrections[f.id], f)).length,
+    [rawLocalFonts, metadataCorrections],
+  );
+  const localFonts = useMemo(
+    () => resolveFontsWithCorrections(rawLocalFonts, metadataCorrections, useCorrectedMetadata),
+    [rawLocalFonts, metadataCorrections, useCorrectedMetadata],
+  );
   // Activated scope/badge = live activated[] only (never pendingActivate, never freeze).
   const liveIds = scope === "activated" ? activated : EMPTY_IDS;
   const providerCounts = useMemo(() => {
@@ -165,10 +185,15 @@ export function Sidebar({
   const facetCounts = useMemo(() => {
     const skipLocals = scope === "gfonts" || scope === "google" || scope === "system";
     const pool = poolForScope(scope, skipLocals ? [] : localFonts, googleFonts, systemFonts, liveIds);
-    const scoped = filterLibrary(pool, scope, deferredQuery, favorites, liveIds, collections, customTags, "", recentIds);
-    const viewed = facet
+    const rawById = new Map(rawLocalFonts.map((f) => [f.id, f] as const));
+    let scoped = filterLibrary(pool, scope, deferredQuery, favorites, liveIds, collections, customTags, "", recentIds);
+    let viewed = facet
       ? filterLibrary(pool, scope, deferredQuery, favorites, liveIds, collections, customTags, facet, recentIds)
       : scoped;
+    if (onlyCorrectedMetadata) {
+      scoped = scoped.filter((f) => hasFieldCorrection(metadataCorrections[f.id], rawById.get(f.id) ?? f));
+      viewed = viewed.filter((f) => hasFieldCorrection(metadataCorrections[f.id], rawById.get(f.id) ?? f));
+    }
     const licenses = tallyFonts(facet.startsWith("license:") ? scoped : viewed, customTags);
     const styles = tallyFonts(facet.startsWith("category:") ? scoped : viewed, customTags);
     const tagged = tallyFonts(facet.startsWith("tag:") ? scoped : viewed, customTags);
@@ -180,7 +205,22 @@ export function Sidebar({
       variable: current.variable,
       italic: current.italic,
     };
-  }, [localFonts, googleFonts, systemFonts, scope, deferredQuery, facet, favorites, liveIds, collections, customTags, recentIds]);
+  }, [
+    rawLocalFonts,
+    localFonts,
+    googleFonts,
+    systemFonts,
+    scope,
+    deferredQuery,
+    facet,
+    favorites,
+    liveIds,
+    collections,
+    customTags,
+    recentIds,
+    onlyCorrectedMetadata,
+    metadataCorrections,
+  ]);
   const counts = {
     ...facetCounts,
     ...providerCounts,
@@ -289,6 +329,62 @@ export function Sidebar({
               count={localFonts.length}
               mainProps={{ "aria-label": "Local Files" }}
             />
+            {localFonts.length > 0 ? (
+              <div className="mt-2 space-y-1.5 rounded-md border border-border/60 bg-secondary/40 px-2.5 py-2">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <span>Metadata</span>
+                  <SidebarHint
+                    label={METADATA_LOOKUP_GUIDE_TIP}
+                    ariaLabel="About non-destructive metadata lookup and untrusted font sources"
+                    icon={<CircleHelp className="size-3" />}
+                  />
+                </div>
+                <button
+                  type="button"
+                  data-testid="sidebar-lookup-metadata-btn"
+                  onClick={() => openMetadataLookupPreview({ title: "Lookup all local metadata" })}
+                  className="flex h-7 w-full items-center justify-center gap-1.5 rounded bg-secondary px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                >
+                  <Sparkles className="size-3 shrink-0" />
+                  <span>Lookup all local</span>
+                </button>
+                <label
+                  className="flex h-7 cursor-pointer items-center justify-between gap-2 text-xs text-foreground"
+                  title="Overlay non-destructive metadata corrections in library views (toggle OFF to show 100% original parsed metadata)"
+                >
+                  <span className="truncate">
+                    Use corrected
+                    {correctedCount > 0 ? (
+                      <span className="ml-1 tabular-nums text-[10px] text-muted-foreground">
+                        ({correctedCount.toLocaleString()})
+                      </span>
+                    ) : null}
+                  </span>
+                  <Switch
+                    data-testid="sidebar-use-corrected-switch"
+                    checked={useCorrectedMetadata}
+                    onCheckedChange={setUseCorrectedMetadata}
+                  />
+                </label>
+                {correctedCount > 0 ? (
+                  <button
+                    type="button"
+                    data-testid="sidebar-only-corrected-btn"
+                    aria-pressed={onlyCorrectedMetadata}
+                    onClick={() => setOnlyCorrectedMetadata(!onlyCorrectedMetadata)}
+                    className={cn(
+                      "flex h-7 w-full items-center justify-between gap-2 rounded px-2 text-xs transition-colors",
+                      onlyCorrectedMetadata
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )}
+                  >
+                    <span className="truncate">Only corrected</span>
+                    <span className="tabular-nums text-[11px]">{correctedCount.toLocaleString()}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </section>
 
           <LibraryGroups onNewCollection={onNewCollection} />

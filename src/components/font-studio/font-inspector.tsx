@@ -2,13 +2,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   ChevronDown,
+  CircleHelp,
   Copy,
+  ExternalLink,
   EyeOff,
   FolderOpen,
+  Globe,
   Grid3x3,
   Heart,
   Power,
   RotateCcw,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -35,7 +39,16 @@ import { findFont, folderTree, collectionIsWatched, tagsFor, useFontStore } from
 import { useLiveAxes } from "@/lib/fonts/live-axes";
 import { fontLicense } from "@/lib/fonts/license";
 import { contrastLabel, formatXh, metricsFor, queryHasToken, toggleSearchToken, widthClassLabel } from "@/lib/fonts/metrics";
-import { LICENSE_HINT, LICENSE_LABEL, LICENSE_OPTIONS } from "@/lib/fonts/types";
+import { CATEGORY_LABEL, CATEGORY_ORDER, LICENSE_HINT, LICENSE_LABEL, LICENSE_OPTIONS } from "@/lib/fonts/types";
+import {
+  applyMetadataCorrection,
+  computeMetadataDiff,
+  hasFieldCorrection,
+  hasVisibleCorrection,
+  METADATA_LOOKUP_GUIDE_TIP,
+  TRUSTED_WEB_PROVIDERS,
+} from "@/lib/fonts/metadata-lookup";
+import { openTrustedFontSearch } from "@/lib/fonts/native-parse";
 import {
   axesForFont,
   defaultAxisValues,
@@ -130,9 +143,20 @@ export function FontInspector() {
   const setFeaturePref = useFontStore((s) => s.setFeaturePref);
   const query = useFontStore((s) => s.query);
   const setQuery = useFontStore((s) => s.setQuery);
+  const metadataCorrections = useFontStore((s) => s.metadataCorrections);
+  const useCorrectedMetadata = useFontStore((s) => s.useCorrectedMetadata);
+  const setUseCorrectedMetadata = useFontStore((s) => s.setUseCorrectedMetadata);
+  const lookupFontMetadataOne = useFontStore((s) => s.lookupFontMetadataOne);
+  const lookupWebMetadataForIds = useFontStore((s) => s.lookupWebMetadataForIds);
+  const setMetadataCorrection = useFontStore((s) => s.setMetadataCorrection);
+  const resetMetadataCorrections = useFontStore((s) => s.resetMetadataCorrections);
 
-  const font = selectedId ? findFont(selectedId, localFonts, googleFonts) : undefined;
+  const rawFont = selectedId ? findFont(selectedId, localFonts, googleFonts) : undefined;
+  const correction = rawFont ? metadataCorrections[rawFont.id] : undefined;
+  const font = rawFont ? applyMetadataCorrection(rawFont, metadataCorrections, useCorrectedMetadata) : undefined;
   const [tagDraft, setTagDraft] = useState("");
+  const [noteDraft, setNoteDraft] = useState(correction?.note ?? "");
+  const [webBusy, setWebBusy] = useState(false);
   const [features, setFeatures] = useState<Record<string, boolean>>({});
   const [previewMode, setPreviewMode] = useState<PreviewMode>("sample");
   const [customSample, setCustomSample] = useState("");
@@ -150,6 +174,10 @@ export function FontInspector() {
   previewItalicRef.current = Boolean(preview.italic);
   const activeFontId = font?.id;
   const diskHasFamily = font ? diskFamilySet.has(font.family.trim().toLowerCase()) : false;
+
+  useEffect(() => {
+    setNoteDraft(correction?.note ?? "");
+  }, [activeFontId, correction?.note]);
 
   useEffect(() => {
     const cur = fontRef.current;
@@ -1313,6 +1341,272 @@ export function FontInspector() {
                   </p>
                 )}
               </section>
+
+              {rawFont && rawFont.source === "local" ? (
+                <section
+                  className="space-y-2 rounded-md border border-border/70 bg-secondary/40 px-3 py-2.5"
+                  data-testid="inspector-metadata-lookup"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1">
+                      <Label className="text-xs">Metadata lookup &amp; notes</Label>
+                      <HelpTip label={METADATA_LOOKUP_GUIDE_TIP} side="left" wide>
+                        <button
+                          type="button"
+                          className="inline-flex size-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                          aria-label="About non-destructive metadata lookup and untrusted sources"
+                        >
+                          <CircleHelp className="size-3.5" />
+                        </button>
+                      </HelpTip>
+                    </div>
+                    {hasVisibleCorrection(correction) ? (
+                      <div className="flex items-center gap-1">
+                        <Badge variant={useCorrectedMetadata ? "on" : "outline"} className="text-[10px]">
+                          {correction?.source === "google-catalog"
+                            ? "Google match"
+                            : correction?.source === "curated-catalog"
+                              ? "Curated catalog"
+                              : correction?.source === "trusted-web"
+                                ? "Trusted web"
+                                : correction?.source === "manual"
+                                  ? "Manual override"
+                                  : "Auto-corrected"}
+                        </Badge>
+                        <button
+                          type="button"
+                          data-testid="inspector-toggle-corrected-btn"
+                          onClick={() => setUseCorrectedMetadata(!useCorrectedMetadata)}
+                          title="Toggle between corrected and 100% original parsed metadata"
+                          className={cn(
+                            "rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                            useCorrectedMetadata
+                              ? "border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
+                              : "border-border bg-background/70 text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {useCorrectedMetadata ? "Corrected" : "Original"}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 px-2.5 text-xs"
+                      data-testid="inspector-lookup-metadata-btn"
+                      onClick={() => {
+                        const res = lookupFontMetadataOne(rawFont.id);
+                        if (res.changed) {
+                          toast.success(`Updated ${displayName}`, {
+                            description:
+                              res.reason ||
+                              "Applied non-destructive metadata correction. Original metadata kept.",
+                          });
+                        } else {
+                          toast.message(`No offline changes needed for ${displayName}`);
+                        }
+                      }}
+                    >
+                      <Sparkles className="size-3" />
+                      Lookup metadata
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2.5 text-xs"
+                      disabled={webBusy}
+                      data-testid="inspector-web-lookup-btn"
+                      onClick={() => {
+                        setWebBusy(true);
+                        void lookupWebMetadataForIds([rawFont.id])
+                          .then((res) => {
+                            if (res.corrected > 0) {
+                              toast.success(`Verified ${displayName} online`, {
+                                description: "Applied non-destructive trusted web metadata. Original metadata kept.",
+                              });
+                            } else {
+                              toast.message(`No verified live web match for ${displayName}`, {
+                                description: "Use the trusted source links below to inspect foundry & license directly.",
+                              });
+                            }
+                          })
+                          .finally(() => setWebBusy(false));
+                      }}
+                    >
+                      <Globe className="size-3" />
+                      {webBusy ? "Checking…" : "Check live web"}
+                    </Button>
+                    {hasFieldCorrection(correction, rawFont) || correction?.untrustedSource ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                        data-testid="inspector-reset-metadata-btn"
+                        onClick={() => {
+                          resetMetadataCorrections([rawFont.id]);
+                          toast.success(
+                            correction?.note
+                              ? `Restored original metadata for ${displayName} (personal note kept)`
+                              : `Restored original metadata for ${displayName}`,
+                          );
+                        }}
+                      >
+                        <RotateCcw className="size-3" />
+                        Reset to original
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  <div className="space-y-1 pt-0.5">
+                    <span className="text-[10px] font-medium text-muted-foreground">
+                      Verify on trusted web sources
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {TRUSTED_WEB_PROVIDERS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => void openTrustedFontSearch(p.id, rawFont.family)}
+                          className="inline-flex h-6 items-center gap-1 rounded border border-border/80 bg-background/60 px-2 text-[10px] text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+                        >
+                          <span>{p.label}</span>
+                          <ExternalLink className="size-2.5 opacity-70" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {correction?.reason ? (
+                    <p className="text-[11px] leading-snug text-muted-foreground">{correction.reason}</p>
+                  ) : null}
+
+                  {(() => {
+                    const diffRows = computeMetadataDiff(rawFont, correction);
+                    if (!diffRows.length) return null;
+                    return (
+                      <div
+                        className="space-y-1 rounded border border-border/60 bg-background/50 px-2 py-1.5"
+                        data-testid="inspector-metadata-diff"
+                      >
+                        <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                          Original → Corrected
+                        </p>
+                        {diffRows.map((row) => (
+                          <div
+                            key={row.field}
+                            className="flex flex-wrap items-center gap-1.5 text-[11px]"
+                          >
+                            <span className="w-12 shrink-0 text-muted-foreground">{row.label}</span>
+                            {row.field === "tags" ? (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {(row.addedTags ?? []).map((t) => (
+                                  <span
+                                    key={`+${t}`}
+                                    className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300"
+                                  >
+                                    +{t}
+                                  </span>
+                                ))}
+                                {(row.removedTags ?? []).map((t) => (
+                                  <span
+                                    key={`-${t}`}
+                                    className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground line-through"
+                                  >
+                                    -{t}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-muted-foreground">{row.before}</span>
+                                <span className="text-muted-foreground/70">→</span>
+                                <span className="font-medium text-foreground">{row.after}</span>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
+
+                  {correction?.untrustedSource ? (
+                    <p className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-700 dark:text-amber-300">
+                      Source warning: {correction.untrustedSource} packs often ship dummy PANOSE or
+                      personal-use licenses — avoid relying on embedded file metadata without checking.
+                    </p>
+                  ) : null}
+
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-medium text-muted-foreground">
+                      Style category (non-destructive)
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {CATEGORY_ORDER.map((cat) => {
+                        const currentCat = useCorrectedMetadata
+                          ? (correction?.category ?? rawFont.category)
+                          : rawFont.category;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() =>
+                              setMetadataCorrection(rawFont.id, {
+                                category: cat === rawFont.category ? undefined : cat,
+                                source: "manual",
+                              })
+                            }
+                            className={cn(
+                              "h-6 rounded border px-2 text-[11px] transition-colors",
+                              currentCat === cat
+                                ? "border-ring bg-accent font-medium text-foreground"
+                                : "border-border bg-background/60 text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {CATEGORY_LABEL[cat]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <form
+                    className="flex gap-1.5 pt-0.5"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      setMetadataCorrection(rawFont.id, { note: noteDraft, source: "manual" });
+                      toast.success("Note saved");
+                    }}
+                  >
+                    <Input
+                      value={noteDraft}
+                      onChange={(e) => setNoteDraft(e.target.value)}
+                      onBlur={() => {
+                        if ((correction?.note ?? "") !== noteDraft.trim()) {
+                          setMetadataCorrection(rawFont.id, { note: noteDraft, source: "manual" });
+                        }
+                      }}
+                      data-testid="inspector-metadata-note-input"
+                      placeholder="Personal note (e.g. avoid re-download site, foundry)…"
+                      className="h-7 text-xs"
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 px-2 text-xs"
+                      disabled={(correction?.note ?? "") === noteDraft.trim()}
+                    >
+                      Save
+                    </Button>
+                  </form>
+                </section>
+              ) : null}
             </div>
 
             <Separator />
@@ -1372,6 +1666,15 @@ export function FontInspector() {
                       <p className="break-words">Name · {font.fullName}</p>
                     ) : null}
                     <p className="break-words">Family · {font.family}</p>
+                    {font.foundry ? <p className="break-words">Foundry · {font.foundry}</p> : null}
+                    {font.designer && font.designer !== font.foundry ? (
+                      <p className="break-words">Designer · {font.designer}</p>
+                    ) : null}
+                    {font.copyright ? (
+                      <p className="line-clamp-2 break-words" title={font.copyright}>
+                        Copyright · {font.copyright}
+                      </p>
+                    ) : null}
                     {font.originPath ? (
                       <p className="truncate" title={font.originPath}>
                         Path · {font.originPath}

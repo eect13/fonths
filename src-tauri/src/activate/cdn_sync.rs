@@ -31,8 +31,30 @@ pub fn family_cdn_revision_marker(dir: &Path) -> PathBuf {
     crate::google_cdn::family_cdn_revision_marker(dir)
 }
 
+pub(super) fn bundled_google_revisions() -> &'static HashMap<String, String> {
+    static BUNDLED: OnceLock<HashMap<String, String>> = OnceLock::new();
+    BUNDLED.get_or_init(|| {
+        let raw = include_str!("../../../src/lib/fonts/google-catalog.json");
+        let mut out = HashMap::new();
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw)
+            && let Some(obj) = v.get("revisions").and_then(|r| r.as_object())
+        {
+            for (k, val) in obj {
+                if let Some(rev) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    out.insert(k.to_ascii_lowercase(), rev.to_string());
+                }
+            }
+        }
+        out
+    })
+}
+
 pub fn load_cached_google_revisions() -> HashMap<String, String> {
-    crate::google_cdn::load_cached_revisions(local_app_data())
+    let mut merged = bundled_google_revisions().clone();
+    for (k, v) in crate::google_cdn::load_cached_revisions(local_app_data()) {
+        merged.insert(k, v);
+    }
+    merged
 }
 
 pub fn stamp_cdn_revision_if_known(dir: &Path, family: &str) {
@@ -174,6 +196,11 @@ pub fn find_google_families_needing_cdn_update_in(
             if family.is_empty() || family.starts_with('.') {
                 return None;
             }
+            if family_known_gdi_session_incapable(&family)
+                || family_settled_add_zero_marker(dir).is_file()
+            {
+                return Some(CdnDirStatus::UpToDate);
+            }
             if !dir_is_complete(dir) || !dir_has_any_intact_font(dir) {
                 return Some(CdnDirStatus::Incomplete(family));
             }
@@ -186,10 +213,17 @@ pub fn find_google_families_needing_cdn_update_in(
                 .ok()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
-            if let Some(live) = live_rev
-                && local_rev.as_deref() != Some(live) {
-                    return Some(CdnDirStatus::Outdated(family));
+            if let Some(live) = live_rev {
+                match local_rev.as_deref() {
+                    Some(existing) if existing == live => {}
+                    Some(_) => return Some(CdnDirStatus::Outdated(family)),
+                    None => {
+                        // Legacy `.complete` folders before `.cdn-revision`: baseline-stamp once
+                        // instead of spuriously prompting as Outdated after fresh installs.
+                        write_marker_if_changed(&family_cdn_revision_marker(dir), live);
+                    }
                 }
+            }
             Some(CdnDirStatus::UpToDate)
         })
         .collect();
@@ -272,15 +306,14 @@ pub fn sync_google_cdn_updates_blocking(
     let active_before = load_session_families(&app);
     for family in &to_queue {
         let locs = family_locations_in(&docs_root, family);
-        for d in &locs {
-            clear_complete_marker(d);
-        }
-        // Keep inactive families inactive on disk while refreshing their font files.
+        // Keep inactive families inactive on disk while refreshing their font files,
+        // and never pre-wipe `.complete` up front so cancelling mid-sync won't orphan remaining folders.
         if !active_before.iter().any(|a| a.eq_ignore_ascii_case(family)) {
             mark_repair_files_only(family, &locs);
         }
         forget_queued(family);
     }
+    mark_cdn_refresh_pending(&to_queue);
     let queued = start_google_downloads_blocking(app, to_queue.clone(), None)?;
     Ok(GoogleCdnSyncResult {
         checked,

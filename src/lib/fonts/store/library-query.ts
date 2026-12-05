@@ -66,20 +66,35 @@ export function poolForScope(
   return allFonts(localFonts, googleFonts);
 }
 
+const googleIndexCache = new WeakMap<readonly FontRecord[], Map<string, FontRecord>>();
+
+function lookupInListById(list: readonly FontRecord[], id: string): FontRecord | undefined {
+  if (!list.length) return undefined;
+  let index = googleIndexCache.get(list);
+  if (!index) {
+    index = new Map<string, FontRecord>();
+    for (const f of list) index.set(f.id, f);
+    googleIndexCache.set(list, index);
+  }
+  return index.get(id);
+}
+
 export function findFont(
   id: string,
   localFonts: FontRecord[],
   googleFonts: FontRecord[] = GOOGLE_FONTS,
 ): FontRecord | undefined {
   if (id.startsWith("g:")) {
-    return FONT_BY_ID.get(id) ?? googleFonts.find((f) => f.id === id);
+    // Prefer live Zustand `googleFonts` (contains patched `axes`, `variable`, `otFeatures`, `metrics`)
+    // over the static initial `FONT_BY_ID` map.
+    return lookupInListById(googleFonts, id) ?? FONT_BY_ID.get(id);
   }
   if (id.startsWith("s:")) {
     return systemFontProvider().find((f) => f.id === id);
   }
   return (
     localFonts.find((f) => f.id === id) ??
-    googleFonts.find((f) => f.id === id) ??
+    lookupInListById(googleFonts, id) ??
     FONT_BY_ID.get(id)
   );
 }

@@ -256,17 +256,44 @@ export function variationStyle(
   };
 }
 
-/** Primary display name: Variable fonts use bare family name (stripping redundant trailing `Variable`/`VF`); static fonts preserve full cut name. */
-export function fontDisplayName(font: Pick<FontRecord, "family" | "fullName" | "variable">): string {
+/** Primary display name: Variable fonts use bare family name (stripping redundant trailing `Variable`/`VF`); only local single-file italic cuts append `Italic` so Amulya + Amulya Italic never collide, while Google/System families stay upright by default. */
+export function fontDisplayName(
+  font: Pick<FontRecord, "family" | "fullName" | "variable"> &
+    Partial<Pick<FontRecord, "source" | "italic" | "fileName" | "axes">>,
+): string {
+  const italicOnly =
+    font.source === "local"
+      ? isItalicOnlyFace({
+          source: font.source,
+          variable: font.variable,
+          italic: Boolean(font.italic),
+          fileName: font.fileName,
+          fullName: font.fullName,
+          axes: font.axes,
+        })
+      : false;
   if (font.variable) {
-    const stripped = font.family.replace(/\s+(?:Variable|VF)$/i, "").trim();
-    return stripped || font.family;
+    const stripped = font.family.replace(/\s+(?:Variable|VF)$/i, "").trim() || font.family;
+    if (italicOnly && !/italic|oblique/i.test(stripped)) {
+      return `${stripped.replace(/\s+Regular$/i, "").trim()} Italic`;
+    }
+    return stripped;
   }
-  return font.fullName?.trim() || font.family;
+  const base = font.fullName?.trim() || font.family;
+  if (italicOnly && !/italic|oblique/i.test(base)) {
+    if (/\s+Regular$/i.test(base)) {
+      return base.replace(/\s+Regular$/i, " Italic");
+    }
+    return `${base} Italic`;
+  }
+  return base;
 }
 
-/** FontFace `style` descriptor covering the full `slnt` axis degree span when variable, or `italic` for italic-only VFs. */
-export function vfStyleDescriptor(font: Pick<FontRecord, "variable" | "italic" | "axes">): string {
+/** FontFace `style` descriptor covering the full `slnt` axis degree span when variable, or `italic` for local italic-only VFs. */
+export function vfStyleDescriptor(
+  font: Pick<FontRecord, "variable" | "italic" | "axes"> &
+    Partial<Pick<FontRecord, "source" | "fileName" | "fullName">>,
+): string {
   const slnt = (font.axes ?? []).find((a) => a.tag === "slnt");
   if (slnt && slnt.max > slnt.min) {
     const degA = Math.max(-90, Math.min(90, Number((-slnt.max).toFixed(1))));
@@ -275,6 +302,9 @@ export function vfStyleDescriptor(font: Pick<FontRecord, "variable" | "italic" |
     const hi = Math.max(degA, degB) || 0;
     if (hi > lo) return `oblique ${lo}deg ${hi}deg`;
     return `oblique ${lo}deg`;
+  }
+  if (font.source === "google" || font.source === "system") {
+    return "normal";
   }
   const hasItalAxis = (font.axes ?? []).some((a) => a.tag === "ital");
   if (font.italic && (!font.variable || !hasItalAxis)) return "italic";
@@ -380,22 +410,43 @@ export function realItalicAxes(font: Pick<FontRecord, "axes">) {
 }
 
 /** True ital/slnt from the file’s fvar, or a real italic face (not browser slant). */
-export function hasRealItalic(font: Pick<FontRecord, "italic" | "axes">) {
+export function hasRealItalic(
+  font: Pick<FontRecord, "italic" | "axes"> &
+    Partial<Pick<FontRecord, "source" | "variable" | "fileName" | "fullName">>,
+) {
   const { ital, slnt } = realItalicAxes(font);
-  return Boolean(ital || slnt || font.italic);
+  return Boolean(
+    ital ||
+      slnt ||
+      font.italic ||
+      (font.source === "local" &&
+        isItalicOnlyFace({
+          source: font.source,
+          variable: Boolean(font.variable),
+          italic: Boolean(font.italic),
+          fileName: font.fileName,
+          fullName: font.fullName,
+          axes: font.axes,
+        })),
+  );
 }
 
-/** Uploaded italic-only file (e.g. Inter-Italic.ttf or Inter-Italic[opsz,wght].ttf without ital/slnt axis).
+/** Uploaded italic-only file (e.g. Inter-Italic.ttf or Amulya-VariableItalic.ttf without ital/slnt axis).
  *  Catalog `italic: true` means the family *has* an italic cut, not that this row is italic-only. */
 export function isItalicOnlyFace(
-  font: Pick<FontRecord, "source" | "variable" | "italic" | "fileName" | "fullName" | "axes">,
+  font: Pick<FontRecord, "source" | "variable" | "fileName" | "fullName" | "axes"> & {
+    italic?: boolean;
+  },
 ) {
-  if (!font.italic || font.source !== "local") return false;
+  if (font.source !== "local") return false;
   if (font.variable) {
     const { ital, slnt } = realItalicAxes(font);
-    return !ital && !slnt;
+    if (ital || slnt) return false;
   }
-  return /italic|oblique/i.test(`${font.fileName ?? ""} ${font.fullName ?? ""}`);
+  const nameHint =
+    /italic|oblique/i.test(`${font.fileName ?? ""} ${font.fullName ?? ""}`) ||
+    /(?:^|[-_])[1-9]00i(?:$|[-_.])/i.test(font.fileName ?? "");
+  return Boolean(font.italic || nameHint);
 }
 
 /** Library-card italic: real ital/slnt or a real italic cut. Never synthesize a slant

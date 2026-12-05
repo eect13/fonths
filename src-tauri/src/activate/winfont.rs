@@ -156,6 +156,12 @@ pub mod winfont {
         M.get_or_init(|| Mutex::new(HashMap::new()))
     }
 
+    fn path_eq_win(a: &Path, b: &Path) -> bool {
+        a == b
+            || crate::session_stage::normalize_path_key(a)
+                == crate::session_stage::normalize_path_key(b)
+    }
+
     fn remember_map(src: &Path, gdi: &Path) {
         if src == gdi {
             return;
@@ -165,14 +171,20 @@ pub mod winfont {
         }
     }
 
-    fn gdi_path_for(src: &Path) -> PathBuf {
-        if let Ok(m) = maps().lock()
-            && let Some(p) = m.get(src) {
-                return p.clone();
+    pub fn stage_path_for(src: &Path) -> Option<PathBuf> {
+        if let Ok(m) = maps().lock() {
+            if let Some(p) = m.get(src) {
+                return Some(p.clone());
             }
-        super::gdi_map_dest_for(src)
-            .filter(|p| p.is_file())
-            .unwrap_or_else(|| src.to_path_buf())
+            if let Some((_, p)) = m.iter().find(|(k, _)| path_eq_win(k, src)) {
+                return Some(p.clone());
+            }
+        }
+        super::gdi_map_dest_for(src).filter(|p| p.is_file())
+    }
+
+    fn gdi_path_for(src: &Path) -> PathBuf {
+        stage_path_for(src).unwrap_or_else(|| src.to_path_buf())
     }
 
     fn drop_map_file(gdi: &Path) {
@@ -250,12 +262,22 @@ pub mod winfont {
         crate::session_stage::hkcu_session::prune_stale_entries(dry_run, super::sandbox_active())
     }
 
+    fn forget_map_keep_file(path: &Path) {
+        let gdi = gdi_path_for(path);
+        if let Ok(mut m) = maps().lock() {
+            m.remove(path);
+            m.remove(&gdi);
+            m.retain(|k, v| !path_eq_win(k, path) && !path_eq_win(v, &gdi));
+        }
+    }
+
     fn forget_map(path: &Path) {
         let gdi = gdi_path_for(path);
         drop_map_file(&gdi);
         if let Ok(mut m) = maps().lock() {
             m.remove(path);
             m.remove(&gdi);
+            m.retain(|k, v| !path_eq_win(k, path) && !path_eq_win(v, &gdi));
         }
     }
 
@@ -364,12 +386,22 @@ pub mod winfont {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         if let Ok(m) = maps().lock() {
+            let norm_map: HashMap<String, &PathBuf> = m
+                .iter()
+                .map(|(k, v)| (crate::session_stage::normalize_path_key(k), v))
+                .collect();
             for src in &loaded {
-                if let Some(gdi) = m.get(src) {
+                let gdi_opt = m.get(src).or_else(|| {
+                    norm_map
+                        .get(&crate::session_stage::normalize_path_key(src))
+                        .copied()
+                });
+                if let Some(gdi) = gdi_opt {
                     if crate::session_stage::must_not_register_as_gdi_path(gdi) {
                         continue;
                     }
-                    if seen.insert(gdi.clone()) {
+                    let key = crate::session_stage::normalize_path_key(gdi);
+                    if seen.insert(key) {
                         out.push(gdi.clone());
                     }
                     continue;
@@ -377,9 +409,11 @@ pub mod winfont {
                 // Already a stage path (re-Add of gdi-maps file).
                 if super::is_gdi_maps_dir_name(src)
                     && !crate::session_stage::must_not_register_as_gdi_path(src)
-                    && seen.insert(src.clone())
                 {
-                    out.push(src.clone());
+                    let key = crate::session_stage::normalize_path_key(src);
+                    if seen.insert(key) {
+                        out.push(src.clone());
+                    }
                 }
             }
         }
@@ -388,12 +422,12 @@ pub mod winfont {
 
     /// Persistable FaceMap rows for `.session-maps.json`.
     pub fn snapshot_face_maps() -> Vec<crate::session_stage::FaceMap> {
-        let mut path_to_family: HashMap<PathBuf, String> = HashMap::new();
+        let mut path_to_family: HashMap<String, String> = HashMap::new();
         if let Ok(bf) = by_family().lock() {
             for (fam, paths) in bf.iter() {
                 for p in paths {
                     path_to_family
-                        .entry(p.clone())
+                        .entry(crate::session_stage::normalize_path_key(p))
                         .or_insert_with(|| fam.clone());
                 }
             }
@@ -404,9 +438,11 @@ pub mod winfont {
                 if crate::session_stage::must_not_register_as_gdi_path(gdi) {
                     continue;
                 }
+                let src_key = crate::session_stage::normalize_path_key(src);
+                let gdi_key = crate::session_stage::normalize_path_key(gdi);
                 let family = path_to_family
-                    .get(src)
-                    .or_else(|| path_to_family.get(gdi))
+                    .get(&src_key)
+                    .or_else(|| path_to_family.get(&gdi_key))
                     .cloned()
                     .or_else(|| super::resolve_register_font_family(gdi, None))
                     .unwrap_or_default();
@@ -891,10 +927,20 @@ pub mod winfont {
         n
     }
 
+    fn remove_loaded_path(path: &Path) {
+        if let Ok(mut g) = loaded().lock()
+            && !g.remove(path)
+        {
+            g.retain(|p| !path_eq_win(p, path));
+        }
+    }
+
     fn prune_path_from_by_family(path: &Path) {
         if let Ok(mut g) = by_family().lock() {
             g.retain(|_, paths| {
-                paths.remove(path);
+                if !paths.remove(path) {
+                    paths.retain(|p| !path_eq_win(p, path));
+                }
                 !paths.is_empty()
             });
         }
@@ -934,9 +980,7 @@ pub mod winfont {
         if is_windows_fonts_path(path) {
             return;
         }
-        if let Ok(mut g) = loaded().lock() {
-            g.remove(path);
-        }
+        remove_loaded_path(path);
         prune_path_from_by_family(path);
         // Drain the LocalAppData map AND the Documents original (1.0.156 in-place
         // Adds). Then drop the map file so Documents can be rewritten/deleted.
@@ -951,11 +995,10 @@ pub mod winfont {
         if is_windows_fonts_path(path) {
             return;
         }
-        if let Ok(mut g) = loaded().lock() {
-            g.remove(path);
-        }
+        remove_loaded_path(path);
         prune_path_from_by_family(path);
         let _ = remove_mapped_keep_file(path);
+        forget_map_keep_file(path);
         dirty().store(true, Ordering::SeqCst);
     }
 

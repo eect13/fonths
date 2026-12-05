@@ -3,7 +3,6 @@ import { toast } from "sonner";
 import { GOOGLE_FONTS } from "./catalog";
 import { loadCachedCatalog, scheduleCatalogSync } from "./google-api";
 import { idbGet, persistStorageOnGesture, requestPersistentStorage } from "./idb";
-import { refineLicense } from "./license";
 import { isKnownGdiSessionIncapable, KNOWN_GDI_SESSION_INCAPABLE } from "./gdi-incapable";
 import {
   blockPersistWrites,
@@ -17,7 +16,6 @@ import {
 } from "./store";
 import { loadFont, noteDiskFamilies, primeGooglePreview } from "./loader";
 import { indexDownloadedMetadata } from "./native-parse";
-import { inferLocalStyle } from "./style-tags";
 import { visibleFamilyNames } from "./visible-families";
 import { orderPreferKeys, PREFER_FIRST_PAGE } from "./prefer-order.mjs";
 import {
@@ -26,7 +24,7 @@ import {
   waitSessionBoot,
   syncManagedDocumentsRoot,
   bindDownloadEvents,
-  installFontOnSystem,
+  registerLocalBatchOnSystem,
 } from "./os-activate";
 import { inDesktopShell } from "@/lib/desktop/open-fonts";
 import { applyDesktopPrefs } from "@/lib/desktop/prefs";
@@ -38,15 +36,17 @@ import { loadLocalFontsMeta, pickLocalFontsPersist, saveLocalFontsMeta } from ".
 import type { FontRecord } from "./types";
 
 async function reclassifyStoredLocalFonts(cancelled: () => boolean) {
-  const { localFonts, collections } = useFontStore.getState();
-  const targets = localFonts.filter((font) => !font.licenseUserSet);
-  if (!targets.length) return;
-
-  const namesFor = (id: string) =>
-    collections.filter((collection) => collection.fontIds.includes(id)).map((collection) => collection.name);
-
+  const { localFonts } = useFontStore.getState();
   const next = localFonts.slice();
   const indexOf = new Map(next.map((font, index) => [font.id, index]));
+
+  // Only backfill missing binary layout fields (metrics, kerningKey, glyphCount, axes, otFeatures)
+  // without mutating user/original license, category, tags, or family metadata on startup.
+  const targets = localFonts.filter((font) => {
+    const missingMeta = font.metrics && font.metrics.sFamilyClass === undefined && font.metrics.isFixedPitch === undefined;
+    return !font.kerningKey || !font.metrics || Boolean(missingMeta);
+  });
+  if (!targets.length) return;
 
   let cursor = 0;
   async function worker() {
@@ -55,89 +55,27 @@ async function reclassifyStoredLocalFonts(cancelled: () => boolean) {
       cursor += 1;
       const font = targets[index]!;
       if (cancelled()) return;
-      let refined = refineLicense(
-        {
-          license: font.license ?? "unknown",
-          licenseName: font.licenseName,
-          fileName: font.fileName,
-        },
-        { collectionNames: namesFor(font.id), fileName: font.fileName },
-      );
-      let family = font.family;
-      let cssFamily = font.cssFamily;
-      let kerningKey = font.kerningKey;
-      let glyphCount = font.glyphCount;
-      let category = font.category;
-      let tags = font.tags;
-      let metrics = font.metrics;
-      let axes = font.axes;
-      let otFeatures = font.otFeatures;
-      const thinTags = !tags.length || (tags.length === 1 && tags[0] === "uploaded");
-      const missingMeta = metrics && metrics.sFamilyClass === undefined && metrics.isFixedPitch === undefined;
-      const needsMeta =
-        !font.kerningKey || font.license === "unknown" || thinTags || Boolean(missingMeta);
-      const needsParse =
-        needsMeta && (!font.metrics || !font.kerningKey || font.license === "unknown");
-      if (!needsMeta) continue;
-      if (needsParse) {
-        const blob = await idbGet(font.id);
-        if (blob) {
-          try {
-            const { parseFontFile } = await import("./parse-font");
-            const parsed = await parseFontFile(new File([blob], font.fileName || "font.ttf"));
-            refined = refineLicense(parsed, {
-              fileName: font.fileName,
-              collectionNames: namesFor(font.id),
-            });
-            const fallback = (font.fileName ?? "").replace(/\.[^.]+$/, "").replace(/[-_]/g, " ");
-            if (parsed.family && font.family === fallback) {
-              family = parsed.family;
-              cssFamily = parsed.family;
-            }
-            if (parsed.kerningKey) kerningKey = parsed.kerningKey;
-            if (parsed.glyphCount) glyphCount = parsed.glyphCount;
-            if (parsed.category) category = parsed.category;
-            if (parsed.tags.length) tags = parsed.tags;
-            if (parsed.metrics) metrics = parsed.metrics;
-            if (parsed.axes.length) axes = parsed.axes;
-            if (parsed.otFeatures.length) otFeatures = parsed.otFeatures;
-          } catch {
-            /* keep hint-based result */
-          }
-        }
+      const blob = await idbGet(font.id);
+      if (!blob) continue;
+      try {
+        const { parseFontFile } = await import("./parse-font");
+        const parsed = await parseFontFile(new File([blob], font.fileName || "font.ttf"));
+        const at = indexOf.get(font.id);
+        if (at === undefined) continue;
+        const current = next[at] as FontRecord;
+        next[at] = {
+          ...current,
+          ...(parsed.kerningKey && !current.kerningKey ? { kerningKey: parsed.kerningKey } : {}),
+          ...(parsed.glyphCount && !current.glyphCount ? { glyphCount: parsed.glyphCount } : {}),
+          ...(parsed.metrics && (!current.metrics || current.metrics.sFamilyClass === undefined)
+            ? { metrics: parsed.metrics }
+            : {}),
+          ...(parsed.axes.length && !current.axes?.length ? { axes: parsed.axes } : {}),
+          ...(parsed.otFeatures.length && !current.otFeatures?.length ? { otFeatures: parsed.otFeatures } : {}),
+        };
+      } catch {
+        /* keep original record intact */
       }
-      const inferred = inferLocalStyle({
-        family,
-        fullName: font.fullName,
-        fileName: `${font.fileName ?? ""} ${namesFor(font.id).join(" ")}`,
-        sFamilyClass: metrics?.sFamilyClass,
-        panose: metrics?.panose,
-        widthClass: metrics?.widthClass,
-        isFixedPitch: metrics?.isFixedPitch,
-        hasLigatures: otFeatures?.includes("liga") || otFeatures?.includes("rlig"),
-        axes,
-      });
-      if (inferred.fromName || (!font.metrics && metrics)) category = inferred.category;
-      if (inferred.tags.length) {
-        tags = Array.from(new Set([...inferred.tags, ...tags.filter((t) => t !== "uploaded")]));
-      }
-      const at = indexOf.get(font.id);
-      if (at === undefined) continue;
-      const current = next[at] as FontRecord;
-      next[at] = {
-        ...current,
-        license: refined.license,
-        licenseName: refined.licenseName || current.licenseName,
-        family,
-        cssFamily,
-        kerningKey,
-        glyphCount,
-        category,
-        tags,
-        metrics,
-        axes,
-        otFeatures,
-      };
     }
   }
 
@@ -470,17 +408,28 @@ export function useHydrateFonts() {
             const live = liveIdsFromReadyNames(allowNames).filter(
               (id) => !stBefore.pendingDeactivateSet.has(id),
             );
-            // Re-activate persisted local / watched-folder fonts that weren't found under Documents/.
-            // State honesty: await OS activation confirmation before marking Live (never guess).
+            // Re-activate persisted local / watched-folder fonts in one batched pass when missed by Documents/.
+            const cur = useFontStore.getState();
+            const liveSet = new Set(live);
+            const missingLocalFonts: FontRecord[] = [];
             for (const id of wantIds) {
-              if (cancelled) return;
-              const cur = useFontStore.getState();
-              if (cur.pendingDeactivateSet.has(id) || (!cur.activatedSet.has(id) && !cur.pendingSet.has(id))) continue;
+              if (cur.pendingDeactivateSet.has(id) || (!cur.activatedSet.has(id) && !cur.pendingSet.has(id))) {
+                continue;
+              }
               const localFont = localById.get(id);
-              if (localFont && !live.includes(id)) {
-                const ok = await installFontOnSystem(localFont).catch(() => false);
-                if (ok && !useFontStore.getState().pendingDeactivateSet.has(id)) {
-                  live.push(id);
+              if (localFont && !liveSet.has(id)) {
+                missingLocalFonts.push(localFont);
+              }
+            }
+            if (missingLocalFonts.length > 0 && !cancelled) {
+              const batchRes = await registerLocalBatchOnSystem(missingLocalFonts, { manageJob: false }).catch(
+                () => ({ registeredIds: [] as string[], failedIds: [] as string[], failedDetails: [] as string[] }),
+              );
+              const afterBatch = useFontStore.getState();
+              for (const regId of batchRes.registeredIds) {
+                if (!afterBatch.pendingDeactivateSet.has(regId) && !liveSet.has(regId)) {
+                  live.push(regId);
+                  liveSet.add(regId);
                 }
               }
             }

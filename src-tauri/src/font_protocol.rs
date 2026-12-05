@@ -1,29 +1,73 @@
-//! Zero-copy asynchronous `font://` Tauri custom URI scheme protocol backed by an LRU `memmap2`
-//! cache and `rayon` background I/O pool.
+//! Zero-copy asynchronous `font://` Tauri custom URI scheme protocol backed by an in-RAM LRU
+//! byte cache and `rayon` background I/O pool (immediate OS handle release, zero mmap file locks).
 //!
 //! Serves local `.ttf`, `.otf`, `.ttc`, `.otc`, `.woff`, and `.woff2` files directly to WebView2
 //! CSS `@font-face` / `FontFace` without base64 or JSON IPC serialization overhead.
 
 use lru::LruCache;
-use memmap2::Mmap;
+use std::io::Read;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::UriSchemeResponder;
 
-const MMAP_CACHE_CAPACITY: usize = 128;
+const FONT_CACHE_CAPACITY: usize = 128;
+const MAX_CACHE_BYTES: usize = 96 * 1024 * 1024;
+const MAX_CACHEABLE_FILE_BYTES: usize = 16 * 1024 * 1024;
 
-fn mmap_cache() -> &'static Mutex<LruCache<PathBuf, Arc<Mmap>>> {
-    static CACHE: LazyLock<Mutex<LruCache<PathBuf, Arc<Mmap>>>> = LazyLock::new(|| {
-        Mutex::new(LruCache::new(NonZeroUsize::new(MMAP_CACHE_CAPACITY).unwrap()))
-    });
+struct BytesCache {
+    entries: LruCache<PathBuf, Arc<Vec<u8>>>,
+    total_bytes: usize,
+}
+
+impl BytesCache {
+    fn new() -> Self {
+        Self {
+            entries: LruCache::new(NonZeroUsize::new(FONT_CACHE_CAPACITY).unwrap()),
+            total_bytes: 0,
+        }
+    }
+
+    fn get(&mut self, path: &Path) -> Option<Arc<Vec<u8>>> {
+        self.entries.get(path).cloned()
+    }
+
+    fn put(&mut self, path: PathBuf, bytes: Arc<Vec<u8>>) {
+        if bytes.len() > MAX_CACHEABLE_FILE_BYTES {
+            return;
+        }
+        if let Some(old) = self.entries.pop(&path) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.len());
+        }
+        while self.entries.len() >= FONT_CACHE_CAPACITY
+            || (self.total_bytes + bytes.len() > MAX_CACHE_BYTES && !self.entries.is_empty())
+        {
+            if let Some((_, evicted)) = self.entries.pop_lru() {
+                self.total_bytes = self.total_bytes.saturating_sub(evicted.len());
+            } else {
+                break;
+            }
+        }
+        self.total_bytes += bytes.len();
+        self.entries.put(path, bytes);
+    }
+
+    fn remove_key(&mut self, path: &Path) {
+        if let Some(old) = self.entries.pop(path) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.len());
+        }
+    }
+}
+
+fn byte_cache() -> &'static Mutex<BytesCache> {
+    static CACHE: LazyLock<Mutex<BytesCache>> = LazyLock::new(|| Mutex::new(BytesCache::new()));
     &CACHE
 }
 
-/// Number of mapped font files currently cached by the `font://` protocol handler.
+/// Number of cached font payloads currently held in RAM by the `font://` protocol handler.
 pub fn cache_len() -> usize {
-    mmap_cache().lock().map(|g| g.len()).unwrap_or(0)
+    byte_cache().lock().map(|g| g.entries.len()).unwrap_or(0)
 }
 
 /// Percent-decode a URI path segment (UTF-8 safe).
@@ -109,12 +153,12 @@ fn mime_for_font(path: &Path) -> &'static str {
     }
 }
 
-/// Evict a file from the mmap cache (call before deleting/replacing a font file on disk
-/// so Windows releases the memory-mapped section handle and never hits ERROR_SHARING_VIOLATION).
+/// Evict a file from the RAM cache.
 pub fn evict_path(path: &Path) {
     let target = path.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
-    if let Ok(mut guard) = mmap_cache().lock() {
+    if let Ok(mut guard) = byte_cache().lock() {
         let keys: Vec<PathBuf> = guard
+            .entries
             .iter()
             .filter_map(|(k, _)| {
                 let norm = k.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
@@ -122,19 +166,20 @@ pub fn evict_path(path: &Path) {
             })
             .collect();
         for k in keys {
-            guard.pop(&k);
+            guard.remove_key(&k);
         }
     }
 }
 
-/// Evict every cached mmap under `dir` before deleting/recycling a family folder.
+/// Evict every cached font payload under `dir`.
 pub fn evict_dir(dir: &Path) {
     let mut prefix = dir.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
     if !prefix.ends_with('\\') {
         prefix.push('\\');
     }
-    if let Ok(mut guard) = mmap_cache().lock() {
+    if let Ok(mut guard) = byte_cache().lock() {
         let keys: Vec<PathBuf> = guard
+            .entries
             .iter()
             .filter_map(|(k, _)| {
                 let norm = k.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
@@ -142,28 +187,31 @@ pub fn evict_dir(dir: &Path) {
             })
             .collect();
         for k in keys {
-            guard.pop(&k);
+            guard.remove_key(&k);
         }
     }
 }
 
 fn read_cached_font_bytes(path: &Path) -> Result<Vec<u8>, String> {
-    if let Ok(mut cache) = mmap_cache().lock()
-        && let Some(mapped) = cache.get(path) {
-            return Ok(mapped.as_ref().to_vec());
-        }
-    let file = crate::fast_parse::open_shared_read(path).map_err(|e| format!("open failed: {e}"))?;
+    if let Ok(mut cache) = byte_cache().lock()
+        && let Some(cached) = cache.get(path)
+    {
+        return Ok(cached.as_ref().clone());
+    }
+    let mut file = crate::fast_parse::open_shared_read(path).map_err(|e| format!("open failed: {e}"))?;
     let len = file.metadata().map_err(|e| e.to_string())?.len();
     if !(12..=128 * 1024 * 1024).contains(&len) {
         return Err("font file size out of bounds".into());
     }
-    // SAFETY: read-only mapping of an immutable font file; cache is bounded and evictable.
-    let mmap = Arc::new(unsafe { Mmap::map(&file) }.map_err(|e| format!("mmap failed: {e}"))?);
-    let bytes = mmap.as_ref().to_vec();
-    if let Ok(mut cache) = mmap_cache().lock() {
-        cache.put(path.to_path_buf(), mmap);
+    let mut raw = Vec::with_capacity(len as usize);
+    file.read_to_end(&mut raw).map_err(|e| format!("read failed: {e}"))?;
+    drop(file);
+    let arc = Arc::new(raw);
+    let out = arc.as_ref().clone();
+    if let Ok(mut cache) = byte_cache().lock() {
+        cache.put(path.to_path_buf(), arc);
     }
-    Ok(bytes)
+    Ok(out)
 }
 
 fn build_error(status: StatusCode, msg: &str) -> Response<Vec<u8>> {
@@ -242,11 +290,20 @@ mod tests {
         assert!(cache_len() >= 1);
         evict_path(&fixture);
         let target = fixture.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
-        let still_present = mmap_cache()
+        let still_present = byte_cache()
             .lock()
             .unwrap()
+            .entries
             .iter()
             .any(|(k, _)| k.to_string_lossy().replace('/', "\\").to_ascii_lowercase() == target);
-        assert!(!still_present, "evict_path must drop fixture from mmap cache");
+        assert!(!still_present, "evict_path must drop fixture from cache");
+
+        // Verify zero OS file-mapping lock on a temporary copy right after caching.
+        let tmp = std::env::temp_dir().join(format!("fm-proto-nolock-{}.ttf", std::process::id()));
+        std::fs::copy(&fixture, &tmp).expect("copy fixture");
+        let served = read_cached_font_bytes(&tmp).expect("serve temp copy");
+        assert_eq!(served.len(), a.len());
+        std::fs::remove_file(&tmp).expect("served file must have no open kernel mmap lock");
+        evict_path(&tmp);
     }
 }

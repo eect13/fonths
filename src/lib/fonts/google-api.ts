@@ -13,6 +13,7 @@ import {
 } from "./catalog";
 import { CATALOG_CACHE_VERSION, healCachedCatalogFont } from "./heal-catalog";
 import { idbGet, idbPut } from "./idb";
+import { tagsForGoogleFamily } from "./style-tags";
 import type { FontRecord } from "./types";
 import { APP_VERSION } from "../../version";
 
@@ -34,7 +35,7 @@ export type CatalogSyncResult = {
 };
 
 type CatalogCache = {
-  v: 1 | typeof CATALOG_CACHE_VERSION;
+  v: 1 | 2 | typeof CATALOG_CACHE_VERSION;
   savedAt: number;
   fonts: FontRecord[];
   directory?: string[];
@@ -120,7 +121,7 @@ export async function loadCachedCatalog(): Promise<boolean> {
     const blob = await idbGet(CATALOG_CACHE_ID);
     if (!blob || typeof blob.text !== "function") return false;
     const parsed = JSON.parse(await blob.text()) as Partial<CatalogCache>;
-    if (parsed.v !== 1 && parsed.v !== CATALOG_CACHE_VERSION) return false;
+    if (parsed.v !== 1 && parsed.v !== 2 && parsed.v !== CATALOG_CACHE_VERSION) return false;
     if (!validCachedFonts(parsed.fonts)) return false;
     if (Array.isArray(parsed.directory) && parsed.directory.length >= BUNDLED_COUNT) {
       replaceGoogleDirectory(parsed.directory.filter((s): s is string => typeof s === "string"));
@@ -131,11 +132,15 @@ export async function loadCachedCatalog(): Promise<boolean> {
       .map((font) => {
         const bundled = bundledVar.get(font.family.toLowerCase());
         const healed = healCachedCatalogFont(font, bundled);
+        const category = bundled?.category ?? font.category;
+        const tags = bundled?.tags ?? tagsForGoogleFamily(font.family, category, font.tags ?? []);
         return {
           ...font,
           source: "google" as const,
           id: font.id.startsWith("g:") ? font.id : googleFontId(font.family),
           catalog: "google" as const,
+          category,
+          tags,
           weights: font.weights?.length ? font.weights : [400],
           catalogVariable: healed.catalogVariable,
           variable: false,

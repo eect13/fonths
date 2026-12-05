@@ -11,31 +11,44 @@ import { inferLocalStyle } from "./style-tags";
 import { bindAxesPersist, deleteLiveAxes, setLiveAxis } from "./live-axes";
 import {
   cancelDownloadQueue,
+  cancelSingleQueuedFamily,
   clearSessionGdiRefused,
+  getDownloadJob,
+  getLastRemoveProgressAt,
   removeUploadFromDisk,
   removeUploadsBatchFromDisk,
   saveUploadToDisk,
   syncFontOnSystem,
   syncFontsOnSystem,
   uninstallFontOnSystem,
+  unloadFontsSyncOnSystem,
 } from "./os-activate";
 import { saveLocalFontsMeta, scheduleSaveLocalFontsMeta } from "./persist-local";
 import type {
   Collection,
   FontLicense,
+  FontMetadataCorrection,
   FontMetrics,
   FontRecord,
   LibraryFacet,
   LibraryScope,
   PreviewSettings,
 } from "./types";
+import {
+  applyWebMetadataHits,
+  hasFieldCorrection,
+  hasVisibleCorrection,
+  lookupAllLocalMetadata as computeBatchMetadataLookup,
+  lookupFontMetadata,
+} from "./metadata-lookup";
 import { DEFAULT_PREVIEW, isFacetScope } from "./types";
 import { refineLicense, coerceLicense } from "./license";
 import { fontMime } from "./fs-drop";
 import { coerceDesktopPrefs, DEFAULT_DESKTOP_PREFS, type DesktopPrefs } from "@/lib/desktop/prefs";
 import { isDesktopShellSync } from "@/lib/desktop/open-fonts";
 import { mergeMetrics } from "./metrics";
-import { fontMetricsFromLayout, type IndexedFamilyMeta } from "./native-parse";
+import { computeLocalCutSlot, localSlotsCollide } from "./cut-slot";
+import { fontMetricsFromLayout, lookupWebFontMetadataNative, type IndexedFamilyMeta } from "./native-parse";
 import { snapAxes } from "./axes";
 import {
   familyDuplicateHideIds,
@@ -140,6 +153,9 @@ interface PersistedSlice {
   recentIds: string[];
   featurePrefs: Record<string, Record<string, boolean>>;
   desktopPrefs: DesktopPrefs;
+  metadataCorrections: Record<string, FontMetadataCorrection>;
+  useCorrectedMetadata: boolean;
+  onlyCorrectedMetadata: boolean;
 }
 
 export interface UploadJobState {
@@ -251,6 +267,17 @@ interface FontState extends PersistedSlice {
   toggleInCollection: (collectionId: string, fontId: string) => void;
   addToCollection: (collectionId: string, fontId: string) => void;
   setLicense: (id: string, license: FontLicense) => void;
+  setUseCorrectedMetadata: (on: boolean) => void;
+  setOnlyCorrectedMetadata: (on: boolean) => void;
+  setMetadataCorrection: (fontId: string, patch: Partial<FontMetadataCorrection> | null) => void;
+  lookupFontMetadataOne: (fontId: string) => { changed: boolean; reason?: string; untrustedSource?: string };
+  lookupLocalMetadataForIds: (ids?: readonly string[]) => { scanned: number; corrected: number; untrusted: number };
+  lookupAllLocalMetadata: () => { scanned: number; corrected: number; untrusted: number };
+  lookupWebMetadataForIds: (ids?: readonly string[]) => Promise<{ checked: number; corrected: number }>;
+  applyMetadataCorrectionsBatch: (entries: Record<string, FontMetadataCorrection>) => number;
+  resetMetadataCorrections: (ids?: readonly string[]) => number;
+  clearMetadataCorrection: (fontId: string) => void;
+  clearAllMetadataCorrections: () => void;
   addTag: (fontId: string, tag: string) => void;
   removeTag: (fontId: string, tag: string) => void;
   importFiles: (
@@ -261,7 +288,7 @@ interface FontState extends PersistedSlice {
       originPaths?: string[];
       autoActivate?: boolean;
     },
-  ) => Promise<{ added: number; duplicates: number; failed: number; collectionId?: string }>;
+  ) => Promise<{ added: number; duplicates: number; failed: number; collectionId?: string; newIds?: string[] }>;
   importOriginPaths: (
     paths: string[],
     opts?: { collectionName?: string; collectionId?: string; focusCollection?: boolean },
@@ -271,7 +298,9 @@ interface FontState extends PersistedSlice {
     failed: number;
     cancelled?: boolean;
     processedPaths?: string[];
+    failedPaths?: string[];
     collectionId?: string;
+    newIds?: string[];
   }>;
   removeLocalFont: (id: string) => Promise<void>;
   removeLocalFontsBatch: (ids: string[], opts?: { deleteFromDisk?: boolean }) => Promise<number>;
@@ -421,6 +450,17 @@ function armPendingOffTimeout(ids: string[], get: () => any, set: (fn: any) => v
       pendingOffTimers.delete(id);
       const s = get();
       if (!s.pendingDeactivateSet.has(id)) return;
+      const activeJob = getDownloadJob();
+      const removeProgressRecent = Date.now() - getLastRemoveProgressAt() < PENDING_OFF_TIMEOUT_MS;
+      if (
+        activeJob.running &&
+        !activeJob.paused &&
+        (activeJob.mode === "remove" || activeJob.owner === "remove") &&
+        removeProgressRecent
+      ) {
+        armPendingOffTimeout([id], get, set);
+        return;
+      }
       // Still pending-off — surface stuck; keep Live honest.
       set((st: any) => ({
         ...withUnloadStuck(Array.from(new Set([...st.unloadStuckIds, id]))),
@@ -498,27 +538,13 @@ function indexByFamily(fonts: FontRecord[]): Map<string, FontRecord[]> {
   return map;
 }
 
-function localCutSlot(font: FontRecord): string {
-  if (font.variable) {
-    const hasDualSlantAxis = Boolean(font.axes?.some((a) => a.tag === "ital" || a.tag === "slnt"));
-    if (hasDualSlantAxis) return "vf:all";
-    return `vf:${font.italic ? "i" : "n"}`;
-  }
-  const w = font.weights?.[0] ?? 400;
-  return `st:${w}:${font.italic ? "i" : "n"}`;
+export function localCutSlot(font: FontRecord): string {
+  return computeLocalCutSlot(font);
 }
 
-/** Competing card IDs in the same family slot: Google↔Local always compete, while distinct static cuts (e.g. 400 vs 700 vs Italic) of one local family are siblings, not rivals. */
+/** Competing card IDs in the same family slot: Google↔Local always compete, while distinct static cuts (e.g. 400 vs 700 vs Narrow vs Book vs Italic) of one local family are siblings, not rivals. */
 function areRivalFonts(a: FontRecord, b: FontRecord): boolean {
-  if (a.id === b.id) return false;
-  if (familyKey(a.family) !== familyKey(b.family)) return false;
-  if (a.source !== "local" || b.source !== "local") return true;
-  if (a.variable || b.variable) {
-    const slotA = localCutSlot(a);
-    const slotB = localCutSlot(b);
-    return slotA === "vf:all" || slotB === "vf:all" || slotA === slotB;
-  }
-  return localCutSlot(a) === localCutSlot(b);
+  return localSlotsCollide(a, b);
 }
 
 function liveRivalFonts(
@@ -669,6 +695,9 @@ export const useFontStore = create<FontState>()(
       recentIds: [],
       featurePrefs: {},
       desktopPrefs: { ...DEFAULT_DESKTOP_PREFS },
+      metadataCorrections: {},
+      useCorrectedMetadata: true,
+      onlyCorrectedMetadata: false,
       setHydrated: (value) => {
         // Flip before set() so the hydrated write itself persists.
         if (value && !persistBlocked) persistReady = true;
@@ -872,7 +901,12 @@ export const useFontStore = create<FontState>()(
         if (font?.source === "system") {
           return;
         }
-        if (pending || pendingOff) {
+        if (pendingOff) {
+          return;
+        }
+        if (pending && !live) {
+          set((s) => ({ ...withPending(s.pendingActivate.filter((x) => x !== id)) }));
+          if (font) void cancelSingleQueuedFamily(font.family);
           return;
         }
         // Settled Power: hard Gidugu = no-op; soft emoji = explicit Retry Add (one try/process).
@@ -924,16 +958,27 @@ export const useFontStore = create<FontState>()(
           return;
         }
         if (font) {
-          // Family already Live from any source → Activate = no-op (no Remove→Add thrash).
-          if (
-            familyAlreadyLiveOrPending(
-              font,
-              get().localFonts,
-              get().googleFonts,
-              get().activatedSet,
-              get().pendingSet,
-            )
-          ) {
+          // Family slot already Live/pending from a competing source → offer 1-click swap instead of silent no-op.
+          const rivals = liveRivalFonts(
+            font,
+            get().localFonts,
+            get().googleFonts,
+            get().activatedSet,
+            get().pendingSet,
+          );
+          if (rivals.length > 0) {
+            const rivalLabel = rivals
+              .map((r) => r.fullName || r.family)
+              .slice(0, 2)
+              .join(", ");
+            toast.message(`${font.family} is already active (${rivalLabel})`, {
+              id: `rival-slot-${font.family.trim().toLowerCase()}`,
+              description: "Windows allows one active copy per family slot at a time.",
+              action: {
+                label: "Swap active copy",
+                onClick: () => get().swapActivateFont(id),
+              },
+            });
             return;
           }
         }
@@ -1040,7 +1085,7 @@ export const useFontStore = create<FontState>()(
           ...withPendingDeactivate(cur.pendingDeactivate.filter((x) => x !== id)),
         }));
         void (async () => {
-          await syncFontsOnSystem(rivals, false).catch(() => undefined);
+          await unloadFontsSyncOnSystem(rivals).catch(() => undefined);
           if (!get().pendingSet.has(id)) return;
           notifyIfUnusual(font, "activate");
           await syncFontOnSystem(font, true);
@@ -1378,14 +1423,17 @@ export const useFontStore = create<FontState>()(
           customTags: nextTags,
           scope: nextScope,
         });
+        const activeDoomed = doomed.filter(
+          (f) => s.activatedSet.has(f.id) || s.pendingSet.has(f.id),
+        );
         if (doomed.length) {
           void (async () => {
             await cleanupLocalFacesChunked(doomed, keepFamilies);
             await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
             if (opts?.deleteFromDisk) {
               await removeUploadsBatchFromDisk(doomed, { keepFamilies });
-            } else {
-              await syncFontsOnSystem(doomed, false);
+            } else if (activeDoomed.length) {
+              await syncFontsOnSystem(activeDoomed, false);
             }
           })();
         }
@@ -1437,6 +1485,179 @@ export const useFontStore = create<FontState>()(
           googleFonts[gi] = patch(googleFonts[gi]!);
           return { googleFonts };
         }),
+      setUseCorrectedMetadata: (on) => set({ useCorrectedMetadata: Boolean(on) }),
+      setOnlyCorrectedMetadata: (on) => set({ onlyCorrectedMetadata: Boolean(on) }),
+      setMetadataCorrection: (fontId, patch) =>
+        set((s) => {
+          const next = { ...s.metadataCorrections };
+          if (!patch) {
+            delete next[fontId];
+            return {
+              metadataCorrections: next,
+              ...(Object.keys(next).length === 0 ? { onlyCorrectedMetadata: false } : {}),
+            };
+          }
+          const prev = next[fontId];
+          const merged: FontMetadataCorrection = {
+            ...(prev ?? { source: "manual", updatedAt: Date.now() }),
+            ...patch,
+            source: patch.source ?? "manual",
+            updatedAt: Date.now(),
+          };
+          if (patch.note !== undefined && !patch.note.trim()) {
+            delete merged.note;
+          } else if (merged.note !== undefined) {
+            merged.note = merged.note.trim();
+          }
+          if (!hasVisibleCorrection(merged)) {
+            delete next[fontId];
+          } else {
+            next[fontId] = merged;
+          }
+          return {
+            metadataCorrections: next,
+            ...(Object.keys(next).length === 0 ? { onlyCorrectedMetadata: false } : {}),
+          };
+        }),
+      lookupFontMetadataOne: (fontId) => {
+        const s = get();
+        const font = s.localFonts.find((f) => f.id === fontId);
+        if (!font) return { changed: false };
+        const res = lookupFontMetadata(font, s.googleFonts);
+        const next = { ...s.metadataCorrections };
+        const prev = next[fontId];
+        if (res.correction) {
+          next[fontId] = {
+            ...res.correction,
+            ...(prev?.note ? { note: prev.note } : {}),
+          };
+          set({ metadataCorrections: next, useCorrectedMetadata: true });
+          return {
+            changed: true,
+            reason: res.correction.reason,
+            untrustedSource: res.untrustedSource,
+          };
+        }
+        if (prev?.note) {
+          next[fontId] = {
+            note: prev.note,
+            source: "manual",
+            updatedAt: prev.updatedAt,
+          };
+          set({ metadataCorrections: next });
+        } else if (prev && !prev.note) {
+          delete next[fontId];
+          set({
+            metadataCorrections: next,
+            ...(Object.keys(next).length === 0 ? { onlyCorrectedMetadata: false } : {}),
+          });
+        }
+        return { changed: false, untrustedSource: res.untrustedSource };
+      },
+      lookupLocalMetadataForIds: (ids) => {
+        const s = get();
+        const onlyIds = ids && ids.length > 0 ? new Set(ids) : undefined;
+        const res = computeBatchMetadataLookup(
+          s.localFonts,
+          s.googleFonts,
+          s.metadataCorrections,
+          onlyIds,
+        );
+        set({
+          metadataCorrections: res.nextCorrections,
+          useCorrectedMetadata: true,
+          ...(Object.keys(res.nextCorrections).length === 0 ? { onlyCorrectedMetadata: false } : {}),
+        });
+        return { scanned: res.scanned, corrected: res.corrected, untrusted: res.untrusted };
+      },
+      lookupAllLocalMetadata: () => get().lookupLocalMetadataForIds(),
+      lookupWebMetadataForIds: async (ids) => {
+        const s = get();
+        const onlyIds = ids && ids.length > 0 ? new Set(ids) : undefined;
+        const targets = onlyIds ? s.localFonts.filter((f) => onlyIds.has(f.id)) : s.localFonts;
+        const families = Array.from(new Set(targets.map((f) => f.family.trim()).filter(Boolean)));
+        if (!families.length) return { checked: 0, corrected: 0 };
+        const hits = await lookupWebFontMetadataNative(families).catch(() => []);
+        if (!hits.length) return { checked: targets.length, corrected: 0 };
+        const cur = get();
+        const merged = applyWebMetadataHits(cur.localFonts, cur.metadataCorrections, hits, onlyIds);
+        set({
+          metadataCorrections: merged.nextCorrections,
+          ...(merged.corrected > 0 ? { useCorrectedMetadata: true } : {}),
+        });
+        return { checked: merged.checked, corrected: merged.corrected };
+      },
+      applyMetadataCorrectionsBatch: (entries) => {
+        const keys = Object.keys(entries);
+        if (!keys.length) return 0;
+        let applied = 0;
+        set((s) => {
+          const next = { ...s.metadataCorrections };
+          for (const [id, entry] of Object.entries(entries)) {
+            if (!id || !entry || !hasVisibleCorrection(entry)) continue;
+            const prevNote = next[id]?.note;
+            next[id] = {
+              ...entry,
+              ...(prevNote && !entry.note ? { note: prevNote } : {}),
+            };
+            applied += 1;
+          }
+          if (!applied) return s;
+          return {
+            metadataCorrections: next,
+            useCorrectedMetadata: true,
+          };
+        });
+        return applied;
+      },
+      resetMetadataCorrections: (ids) => {
+        const scope = ids && ids.length > 0 ? new Set(ids) : null;
+        let resetCount = 0;
+        set((s) => {
+          const next = { ...s.metadataCorrections };
+          const targetKeys = scope ? Array.from(scope) : Object.keys(next);
+          for (const id of targetKeys) {
+            const prev = next[id];
+            if (!prev) continue;
+            if (prev.note && prev.note.trim().length > 0) {
+              const noteOnly: FontMetadataCorrection = {
+                note: prev.note.trim(),
+                source: "manual",
+                updatedAt: prev.updatedAt,
+              };
+              const hadFields =
+                prev.category !== undefined ||
+                prev.license !== undefined ||
+                prev.licenseName !== undefined ||
+                prev.foundry !== undefined ||
+                prev.designer !== undefined ||
+                prev.italic !== undefined ||
+                (prev.tags && prev.tags.length > 0) ||
+                Boolean(prev.untrustedSource);
+              if (hadFields) {
+                next[id] = noteOnly;
+                resetCount += 1;
+              }
+            } else {
+              delete next[id];
+              resetCount += 1;
+            }
+          }
+          if (!resetCount) return s;
+          const anyFieldLeft = Object.values(next).some((c) => hasFieldCorrection(c));
+          return {
+            metadataCorrections: next,
+            ...(!anyFieldLeft ? { onlyCorrectedMetadata: false } : {}),
+          };
+        });
+        return resetCount;
+      },
+      clearMetadataCorrection: (fontId) => {
+        get().resetMetadataCorrections([fontId]);
+      },
+      clearAllMetadataCorrections: () => {
+        get().resetMetadataCorrections();
+      },
       addTag: (fontId, tag) => {
         // Dynamically normalize & split comma/semicolon tags without importing circular helpers.
         const parsed = tag
@@ -1737,7 +1958,7 @@ export const useFontStore = create<FontState>()(
             await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
           }
 
-          return { added, duplicates, failed, collectionId };
+          return { added, duplicates, failed, collectionId, newIds };
         } finally {
           set({ uploadBusy: false, uploadJob: { ...DEFAULT_UPLOAD_JOB } });
         }
@@ -1763,12 +1984,23 @@ export const useFontStore = create<FontState>()(
         let failed = 0;
         let cancelled = false;
         const processedPaths: string[] = [];
+        const failedPaths: string[] = [];
         const normOrigin = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
         const existingPathFaces = new Map<string, string>();
+        const existingByChecksum = new Map<string, FontRecord>();
         for (const f of get().localFonts) {
-          if (!f.originPath) continue;
-          existingPathFaces.set(`${normOrigin(f.originPath)}::${f.faceIndex || 0}`, f.id);
+          if (f.originPath) {
+            existingPathFaces.set(`${normOrigin(f.originPath)}::${f.faceIndex || 0}`, f.id);
+          }
+          if (f.checksum) {
+            const hashKey = f.checksum.trim();
+            if (hashKey && !existingByChecksum.has(hashKey)) existingByChecksum.set(hashKey, f);
+          }
         }
+        const targetCollection = opts?.collectionId
+          ? get().collections.find((c) => c.id === opts.collectionId)
+          : undefined;
+        const targetWatchRoot = targetCollection?.watchPath ? normOrigin(targetCollection.watchPath) : "";
         const newIds: string[] = [];
         try {
           const { indexFontPaths, fontMetricsFromLayout } = await import("./native-parse");
@@ -1787,10 +2019,14 @@ export const useFontStore = create<FontState>()(
               cancelled = true;
               break;
             }
-            processedPaths.push(...wave);
-            const seenPath = new Set(indexed.map((row) => row.path));
+            const seenPath = new Set(indexed.map((row) => normOrigin(row.path)));
             for (const p of wave) {
-              if (!seenPath.has(p)) failed += 1;
+              if (seenPath.has(normOrigin(p))) {
+                processedPaths.push(p);
+              } else {
+                failed += 1;
+                failedPaths.push(p);
+              }
             }
             const waveRecords: FontRecord[] = [];
             const waveIds: string[] = [];
@@ -1810,6 +2046,27 @@ export const useFontStore = create<FontState>()(
                   duplicates += 1;
                 }
                 continue;
+              }
+              const rowHash = row.checksum?.trim();
+              if (rowHash) {
+                const existingHashHit = existingByChecksum.get(rowHash);
+                if (existingHashHit) {
+                  const underSameWatch = Boolean(
+                    existingFolderIds &&
+                      targetWatchRoot &&
+                      existingHashHit.originPath &&
+                      (normOrigin(existingHashHit.originPath) === targetWatchRoot ||
+                        normOrigin(existingHashHit.originPath).startsWith(`${targetWatchRoot}/`)),
+                  );
+                  if (underSameWatch && !existingFolderIds!.has(existingHashHit.id)) {
+                    existingIdsToLink.push(existingHashHit.id);
+                    existingFolderIds!.add(existingHashHit.id);
+                    added += 1;
+                  } else {
+                    duplicates += 1;
+                  }
+                  continue;
+                }
               }
               const id = uid("l");
               existingPathFaces.set(pathFaceKey, id);
@@ -1845,7 +2102,19 @@ export const useFontStore = create<FontState>()(
                   )
                 : [];
               const weights = vfStops.length ? vfStops : [row.weight || 400];
-              waveRecords.push({
+              const refinedLic = refineLicense(
+                {
+                  license: "unknown",
+                  licenseName: [row.licenseText, row.copyright, row.foundry].filter(Boolean).join("\n"),
+                  fileName: row.fileName,
+                },
+                {
+                  fileName: row.fileName,
+                  relativePath: row.path,
+                  collectionName: opts?.collectionName,
+                },
+              );
+              const newRecord: FontRecord = {
                 id,
                 family: row.family,
                 fullName: rowVar
@@ -1865,14 +2134,21 @@ export const useFontStore = create<FontState>()(
                 fileName: row.fileName,
                 fileSize: row.fileSize,
                 checksum: row.checksum,
+                version: row.version,
+                foundry: row.foundry,
+                designer: row.designer,
+                copyright: row.copyright,
                 glyphCount: row.glyphCount,
                 cssFamily: row.family,
                 addedAt: Date.now(),
-                license: "unknown",
+                license: refinedLic.license,
+                licenseName: refinedLic.licenseName || undefined,
                 originPath: row.path,
                 faceIndex: row.faceIndex || undefined,
                 metrics: layoutMetrics,
-              });
+              };
+              waveRecords.push(newRecord);
+              if (rowHash) existingByChecksum.set(rowHash, newRecord);
               waveIds.push(id);
               newIds.push(id);
               added += 1;
@@ -1970,7 +2246,7 @@ export const useFontStore = create<FontState>()(
           if (newIds.length) {
             await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
           }
-          return { added, duplicates, failed, cancelled, processedPaths, collectionId };
+          return { added, duplicates, failed, cancelled, processedPaths, failedPaths, collectionId, newIds };
         } finally {
           set({ uploadBusy: false, uploadJob: { ...DEFAULT_UPLOAD_JOB } });
         }
@@ -2008,6 +2284,7 @@ export const useFontStore = create<FontState>()(
           customTags: omitKeys(s.customTags, drop),
           previewAxes: omitKeys(s.previewAxes, drop),
           featurePrefs: omitKeys(s.featurePrefs, drop),
+          metadataCorrections: omitKeys(s.metadataCorrections, drop),
         }));
         await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
       },
@@ -2017,6 +2294,9 @@ export const useFontStore = create<FontState>()(
         const s0 = get();
         const doomed = s0.localFonts.filter((f) => remove.has(f.id));
         if (!doomed.length) return 0;
+        const activeDoomed = doomed.filter(
+          (f) => s0.activatedSet.has(f.id) || s0.pendingSet.has(f.id),
+        );
         const remaining = s0.localFonts.filter((f) => !remove.has(f.id));
         const keepFamilies = new Set(remaining.map((f) => f.family.toLowerCase()));
         await cleanupLocalFacesChunked(doomed, keepFamilies);
@@ -2036,12 +2316,13 @@ export const useFontStore = create<FontState>()(
           customTags: omitKeys(s.customTags, remove),
           previewAxes: omitKeys(s.previewAxes, remove),
           featurePrefs: omitKeys(s.featurePrefs, remove),
+          metadataCorrections: omitKeys(s.metadataCorrections, remove),
         }));
         await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
         if (opts?.deleteFromDisk !== false) {
           await removeUploadsBatchFromDisk(doomed, { keepFamilies });
-        } else {
-          await syncFontsOnSystem(doomed, false);
+        } else if (activeDoomed.length) {
+          await syncFontsOnSystem(activeDoomed, false);
         }
         return doomed.length;
       },
@@ -2078,6 +2359,7 @@ export const useFontStore = create<FontState>()(
           customTags: omitKeys(s.customTags, drop),
           previewAxes: omitKeys(s.previewAxes, drop),
           featurePrefs: omitKeys(s.featurePrefs, drop),
+          metadataCorrections: omitKeys(s.metadataCorrections, drop),
         }));
         await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
       },
@@ -2112,6 +2394,7 @@ export const useFontStore = create<FontState>()(
           customTags: omitKeys(s.customTags, drop),
           previewAxes: omitKeys(s.previewAxes, drop),
           featurePrefs: omitKeys(s.featurePrefs, drop),
+          metadataCorrections: omitKeys(s.metadataCorrections, drop),
         }));
         await saveLocalFontsMeta(get().localFonts).catch(() => undefined);
         return doomed.length;
@@ -2149,6 +2432,8 @@ export const useFontStore = create<FontState>()(
           customTags: omitKeys(s.customTags, remove),
           previewAxes: omitKeys(s.previewAxes, remove),
           featurePrefs: omitKeys(s.featurePrefs, remove),
+          metadataCorrections: omitKeys(s.metadataCorrections, remove),
+          onlyCorrectedMetadata: false,
           scope: s.scope === "uploaded" ? "all" : s.scope,
         }));
         await saveLocalFontsMeta([]).catch(() => undefined);
@@ -2184,6 +2469,9 @@ export const useFontStore = create<FontState>()(
           customTags: {},
           previewAxes: {},
           featurePrefs: {},
+          metadataCorrections: {},
+          useCorrectedMetadata: true,
+          onlyCorrectedMetadata: false,
         });
         const remainingNonLocal = prev.filter(
           (f) => f.source !== "local" && f.source !== "system",
@@ -2225,6 +2513,12 @@ export const useFontStore = create<FontState>()(
           featurePrefs:
             p.featurePrefs && typeof p.featurePrefs === "object" ? p.featurePrefs : {},
           desktopPrefs: coerceDesktopPrefs(p.desktopPrefs),
+          metadataCorrections:
+            p.metadataCorrections && typeof p.metadataCorrections === "object"
+              ? (p.metadataCorrections as Record<string, FontMetadataCorrection>)
+              : {},
+          useCorrectedMetadata: p.useCorrectedMetadata !== false,
+          onlyCorrectedMetadata: Boolean(p.onlyCorrectedMetadata),
         };
         if (from < 3 && isFacetScope(String(base.scope))) {
           base.facet = base.scope as LibraryFacet;
@@ -2307,6 +2601,18 @@ export const useFontStore = create<FontState>()(
           recentIds: Array.isArray(p.recentIds) ? p.recentIds.filter((id) => typeof id === "string").slice(0, 40) : current.recentIds,
           featurePrefs: p.featurePrefs && typeof p.featurePrefs === "object" ? p.featurePrefs : current.featurePrefs,
           desktopPrefs: coerceDesktopPrefs(p.desktopPrefs ?? current.desktopPrefs),
+          metadataCorrections:
+            p.metadataCorrections && typeof p.metadataCorrections === "object"
+              ? (p.metadataCorrections as Record<string, FontMetadataCorrection>)
+              : current.metadataCorrections,
+          useCorrectedMetadata:
+            typeof p.useCorrectedMetadata === "boolean"
+              ? p.useCorrectedMetadata
+              : current.useCorrectedMetadata,
+          onlyCorrectedMetadata:
+            typeof p.onlyCorrectedMetadata === "boolean"
+              ? p.onlyCorrectedMetadata
+              : current.onlyCorrectedMetadata,
         };
       },
       partialize: (s): PersistedSlice => ({
@@ -2334,6 +2640,9 @@ export const useFontStore = create<FontState>()(
         recentIds: s.recentIds,
         featurePrefs: s.featurePrefs,
         desktopPrefs: s.desktopPrefs,
+        metadataCorrections: s.metadataCorrections,
+        useCorrectedMetadata: s.useCorrectedMetadata,
+        onlyCorrectedMetadata: s.onlyCorrectedMetadata,
       }),
     },
   ),

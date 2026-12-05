@@ -1537,6 +1537,25 @@ mod install_path_tests {
             !names[2].contains("-variable-") && !names[3].contains("-variable-"),
             "statics after: {names:?}"
         );
+        assert_eq!(names[0], "nunito-variable-wght.ttf", "upright VF must sort ahead of italic VF");
+        assert_eq!(names[1], "nunito-variable-wght-italic.ttf");
+    }
+
+    #[test]
+    fn sort_faces_var_first_orders_upright_ahead_of_italic() {
+        let mut crimson = vec![
+            PathBuf::from("crimson-pro-variable-wght-italic.ttf"),
+            PathBuf::from("crimson-pro-variable-wght.ttf"),
+        ];
+        sort_faces_var_first(&mut crimson);
+        assert_eq!(crimson[0], PathBuf::from("crimson-pro-variable-wght.ttf"));
+
+        let mut advent = vec![
+            PathBuf::from("advent-pro-variable-wdth-wght-italic.ttf"),
+            PathBuf::from("advent-pro-variable-wdth-wght.ttf"),
+        ];
+        sort_faces_var_first(&mut advent);
+        assert_eq!(advent[0], PathBuf::from("advent-pro-variable-wdth-wght.ttf"));
     }
 
     #[test]
@@ -4827,7 +4846,7 @@ mod c263_tests {
         assert_eq!(rows[0][4], true);
         assert_eq!(rows[0][6], serde_json::json!(["coding"]));
         assert_eq!(rows[1][6], serde_json::json!(["noto"]));
-        assert_eq!(rows[2][6], serde_json::json!(["script"]));
+        assert_eq!(rows[2][6], serde_json::json!([]));
     }
 
     #[test]
@@ -4836,9 +4855,13 @@ mod c263_tests {
         let _ = fs::remove_dir_all(&root);
         let g = google_container_path(&root);
         let up_to_date_dir = g.join("Figtree");
+        let baseline_dir = g.join("Alegreya");
+        let gidugu_dir = g.join("Gidugu");
         let stale_dir = g.join("Inter");
         let incomplete_dir = g.join("Roboto");
         fs::create_dir_all(&up_to_date_dir).unwrap();
+        fs::create_dir_all(&baseline_dir).unwrap();
+        fs::create_dir_all(&gidugu_dir).unwrap();
         fs::create_dir_all(&stale_dir).unwrap();
         fs::create_dir_all(&incomplete_dir).unwrap();
 
@@ -4849,6 +4872,15 @@ mod c263_tests {
         mark_family_complete(&up_to_date_dir, 1);
         fs::write(family_cdn_revision_marker(&up_to_date_dir), "2025-05-01").unwrap();
 
+        // Intact `.complete` folder missing `.cdn-revision` must be auto-baselined (not Outdated).
+        fs::write(baseline_dir.join("Alegreya-Variable.ttf"), fig_bytes).unwrap();
+        mark_family_complete(&baseline_dir, 1);
+        let _ = fs::remove_file(family_cdn_revision_marker(&baseline_dir));
+
+        // Settled / known-incapable Gidugu folder must never flag Incomplete.
+        fs::write(gidugu_dir.join("gidugu-400-normal.ttf"), fig_bytes).unwrap();
+        fs::write(family_settled_add_zero_marker(&gidugu_dir), "0").unwrap();
+
         fs::write(stale_dir.join("Inter-Variable.ttf"), inter_bytes).unwrap();
         mark_family_complete(&stale_dir, 1);
         fs::write(family_cdn_revision_marker(&stale_dir), "2024-01-01").unwrap();
@@ -4856,14 +4888,21 @@ mod c263_tests {
         // Incomplete family has no font files / no .complete marker
         let mut revs = HashMap::new();
         revs.insert("figtree".to_string(), "2025-05-01".to_string());
+        revs.insert("alegreya".to_string(), "2025-05-02".to_string());
+        revs.insert("gidugu".to_string(), "2025-05-02".to_string());
         revs.insert("inter".to_string(), "2025-06-15".to_string());
         revs.insert("roboto".to_string(), "2025-06-15".to_string());
 
         let (checked, outdated, incomplete) =
             find_google_families_needing_cdn_update_in(&root, &revs, false);
-        assert_eq!(checked, 3);
+        assert_eq!(checked, 5);
         assert_eq!(outdated, vec!["Inter".to_string()]);
         assert_eq!(incomplete, vec!["Roboto".to_string()]);
+        assert_eq!(
+            fs::read_to_string(family_cdn_revision_marker(&baseline_dir)).unwrap().trim(),
+            "2025-05-02",
+        );
+        assert!(!bundled_google_revisions().is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -5102,6 +5141,135 @@ mod c263_tests {
                 winfont::RegisterOutcome::AddReturnedZero
             );
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn self_webview_lock_on_stage_only_ignores_webview2_stage_and_warns_external_or_docs() {
+        let stage_only = vec![
+            PathBuf::from(r"C:\Users\Eric\AppData\Local\Fonths\gdi-maps\abc.ttf"),
+            PathBuf::from(r"C:\Users\Eric\AppData\Local\Fonths\gdi-maps\def.otf"),
+        ];
+        assert!(is_self_webview_lock_on_stage_only(
+            &stage_only,
+            &["Microsoft Edge WebView2".to_string()]
+        ));
+        assert!(is_self_webview_lock_on_stage_only(
+            &stage_only,
+            &["msedgewebview2.exe".to_string(), "Fonths".to_string()]
+        ));
+        // External app holding gdi-maps must STILL warn
+        assert!(!is_self_webview_lock_on_stage_only(
+            &stage_only,
+            &["Microsoft Edge WebView2".to_string(), "Microsoft Word".to_string()]
+        ));
+        // Documents or user watched folder path held by anything must STILL warn
+        let docs_and_stage = vec![
+            stage_only[0].clone(),
+            PathBuf::from(r"C:\Users\Eric\Documents\Fonths\Providers\Google\Inter\Inter.ttf"),
+        ];
+        assert!(!is_self_webview_lock_on_stage_only(
+            &docs_and_stage,
+            &["Microsoft Edge WebView2".to_string()]
+        ));
+    }
+
+    #[test]
+    fn per_cut_and_batch_register_paths_honesty_contracts() {
+        let mod_rs = include_str!("mod.rs").replace('\r', "");
+        let reg_single = &mod_rs[mod_rs.find("pub fn register_font_path(").unwrap()..];
+        let reg_single_end = reg_single.find("\n}\n").unwrap();
+        let single_body = &reg_single[..reg_single_end];
+        assert!(
+            single_body.contains("if !registered"),
+            "register_font_path must error when AddFontResourceExW refuses"
+        );
+        assert!(
+            mod_rs.contains("pub async fn register_font_paths(")
+                && mod_rs.contains("pub fn unload_font_cut("),
+            "batched register_font_paths and per-cut unload_font_cut commands must exist"
+        );
+        let root = temp_v2_dir("per-cut-register-honesty");
+        let corrupt = root.join("Corrupt.ttf");
+        fs::write(&corrupt, b"not-a-font").unwrap();
+        let err = register_font_path_in(&corrupt, Some("Corrupt")).unwrap_err();
+        assert!(err.contains("intact font"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lock_check_never_mutates_mtime_and_excludes_watched_originals() {
+        let root = temp_v2_dir("non-mutating-lock-check");
+        let watched_dir = root.join("MyWatchedFonts");
+        let docs_dir = root.join("Documents").join("Fonths").join("Inter");
+        fs::create_dir_all(&watched_dir).unwrap();
+        fs::create_dir_all(&docs_dir).unwrap();
+
+        let watched_ttf = watched_dir.join("WatchedCut.ttf");
+        let docs_ttf = docs_dir.join("Inter-Regular.ttf");
+        fs::write(&watched_ttf, vec![0x41u8; 512]).unwrap();
+        fs::write(&docs_ttf, vec![0x42u8; 512]).unwrap();
+
+        let before_mtime = fs::metadata(&watched_ttf).unwrap().modified().unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+
+        // Unlocked file must report false and leave LastWriteTime/mtime completely untouched.
+        assert!(!path_still_write_locked(&watched_ttf));
+        let after_mtime = fs::metadata(&watched_ttf).unwrap().modified().unwrap();
+        assert_eq!(
+            before_mtime, after_mtime,
+            "path_still_write_locked must never mutate file mtime"
+        );
+
+        // Simulated open handle (like FontCache/Word) must be detected as locked via share_mode(0).
+        let held = fs::File::open(&docs_ttf).unwrap();
+        assert!(path_still_write_locked(&docs_ttf));
+        drop(held);
+        assert!(!path_still_write_locked(&docs_ttf));
+
+        // filter_managed_lock_check_paths never includes external watched-folder paths directly.
+        let targets = filter_managed_lock_check_paths(&[watched_ttf.clone(), docs_ttf.clone()]);
+        assert!(!targets.contains(&watched_ttf));
+        assert!(targets.contains(&docs_ttf));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn winfont_case_insensitive_unregister_drops_map_entry() {
+        let root = temp_v2_dir("winfont-case-unregister");
+        let watched_upper = root.join("FontsFolder").join("CaseTestFont.TTF");
+        let watched_lower = PathBuf::from(watched_upper.to_string_lossy().to_ascii_lowercase());
+        let stage_dir = root.join("LocalAppData").join("Fonths").join("gdi-maps");
+        fs::create_dir_all(watched_upper.parent().unwrap()).unwrap();
+        fs::create_dir_all(&stage_dir).unwrap();
+        let stage_file = stage_dir.join("case-test.ttf");
+        fs::write(&watched_upper, vec![0x41u8; 512]).unwrap();
+        fs::write(&stage_file, vec![0x41u8; 512]).unwrap();
+
+        winfont::remember_face_map(crate::session_stage::FaceMap {
+            source: watched_upper.to_string_lossy().into_owned(),
+            stage: stage_file.to_string_lossy().into_owned(),
+            registry_name: String::new(),
+            family: "Case Test Font".into(),
+        });
+        assert!(
+            winfont::snapshot_face_maps()
+                .iter()
+                .any(|m| m.family.eq_ignore_ascii_case("Case Test Font"))
+        );
+
+        winfont::unregister_keep_stage(&watched_lower);
+        assert!(
+            !winfont::snapshot_face_maps()
+                .iter()
+                .any(|m| m.source.eq_ignore_ascii_case(&watched_upper.to_string_lossy())),
+            "unregister_keep_stage must drop deactivated entry case-insensitively"
+        );
+        assert!(stage_file.is_file(), "stage file must remain warm on disk");
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -57,7 +57,7 @@ test("no-wght variable family: no fake wght range in any css2 URL", () => {
 
 test("real wght range and static families keep their URLs", () => {
   assert.match(previewFamilyParam(inter), /ital,wght@0,100\.\.900/);
-  assert.match(googlePreviewCssHref(inter), /wght@100\.\.900/);
+  assert.match(googlePreviewCssHref(inter), /ital,wght@0,100\.\.900/);
   assert.equal(previewFamilyParam(lora), "family=Lora:ital,wght@0,400");
   assert.match(googlePreviewCssHref(lora), /family=Lora:wght@400&/);
 });

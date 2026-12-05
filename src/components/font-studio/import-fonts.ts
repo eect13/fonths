@@ -29,6 +29,7 @@ export async function runFontImport(
 
   const st = useFontStore.getState();
   let autoActivate: boolean | undefined = undefined;
+  let autoLookupMetadata = false;
   let replaceLocalIds: string[] = [];
 
   const analysis = analyzeImportBatch(files, st.localFonts);
@@ -41,6 +42,7 @@ export async function runFontImport(
     const filtered = filterImportFiles(files, analysis, selection);
     files = filtered.files;
     autoActivate = selection.autoActivate;
+    autoLookupMetadata = Boolean(selection.autoLookupMetadata);
     replaceLocalIds = filtered.replaceExistingLocalIds;
     if (!files.length) {
       toast.message("No font files matched your import options");
@@ -106,6 +108,14 @@ export async function runFontImport(
           : `Added ${result.added} typeface${result.added === 1 ? "" : "s"}`,
       );
       notifyWoffUnpack(files.map((f) => f.name));
+      if (autoLookupMetadata && result.newIds?.length) {
+        const lookupRes = useFontStore.getState().lookupLocalMetadataForIds(result.newIds);
+        if (lookupRes.corrected > 0 || lookupRes.untrusted > 0) {
+          toast.info(`Metadata checked for ${lookupRes.scanned} imported fonts`, {
+            description: `${lookupRes.corrected} non-destructive correction${lookupRes.corrected === 1 ? "" : "s"}${lookupRes.untrusted ? ` · ${lookupRes.untrusted} untrusted source warning${lookupRes.untrusted === 1 ? "" : "s"}` : ""}. Original metadata kept.`,
+          });
+        }
+      }
     }
     if (result.duplicates) {
       toast.message(

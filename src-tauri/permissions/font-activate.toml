@@ -10,12 +10,14 @@ commands.allow = [
   "activation_folder",
   "install_font_file",
   "unload_font_family",
+  "unload_font_cut",
   "unload_font_families",
   "uninstall_font_family",
   "font_family_installed",
   "list_activated_families",
   "open_activation_folder",
   "register_font_path",
+  "register_font_paths",
   "flush_font_cache",
   "save_library_file",
   "remove_library_file",
@@ -75,5 +77,7 @@ commands.allow = [
   "dwrite_engine_info",
   "dwrite_inspect_font",
   "index_downloaded_metadata",
-  "read_family_preview_info"
+  "read_family_preview_info",
+  "lookup_web_font_metadata",
+  "open_trusted_web_search"
 ]

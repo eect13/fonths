@@ -297,7 +297,11 @@ try {
 
   // Duplicates tab detects uploaded Figtree & Inter matching Google catalog
   await p1.getByRole("link", { name: "Duplicates" }).click();
-  await p1.waitForFunction(() => document.body.innerText.includes("Figtree") && document.body.innerText.includes("Same family"), { timeout: 10_000 });
+  await p1.waitForFunction(
+    () => document.body.innerText.includes("Figtree") && /same family/i.test(document.body.innerText),
+    undefined,
+    { timeout: 10_000 },
+  );
   await p1.waitForSelector('[data-testid="auto-hide-duplicates-switch"]', { timeout: 5_000 });
   await p1.getByRole("link", { name: "Library" }).click();
   await p1.locator('[aria-label="Local Files"]').click();

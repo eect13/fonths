@@ -29,6 +29,7 @@ import { HelpTip } from "./help-tip";
 import { ActivateConfirmDialog, DeactivateConfirmDialog } from "./activate-confirm-dialog";
 import { ImportCollisionDialog } from "./import-collision-dialog";
 import { ImportOptionsDialog } from "./import-options-dialog";
+import { MetadataLookupDialog } from "./metadata-lookup-dialog";
 import { runFontImport } from "./import-fonts";
 import { useHydrateFonts } from "@/lib/fonts/hydrate";
 import { useFontStore } from "@/lib/fonts/store";
@@ -350,6 +351,7 @@ export function AppShell({ children: _children }: { children: ReactNode }) {
         <ActivateConfirmDialog />
         <DeactivateConfirmDialog />
         <ImportOptionsDialog />
+        <MetadataLookupDialog />
         <ImportCollisionDialog />
         <AppContextMenu />
         <CollectionDialog open={collectionOpen} onOpenChange={setCollectionOpen} />

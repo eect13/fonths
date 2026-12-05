@@ -1,6 +1,8 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, FolderSearch, Layers, Search, Sparkles, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleHelp, FolderSearch, Layers, Search, Sparkles, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HelpTip } from "./help-tip";
+import { METADATA_LOOKUP_GUIDE_TIP } from "@/lib/fonts/metadata-lookup";
 import {
   Dialog,
   DialogContent,
@@ -424,43 +426,55 @@ export function ImportOptionsDialog() {
             </section>
           ) : null}
 
-          {hasFormatConflicts ? (
+          {hasFormatConflicts || isWatch ? (
             <section
               data-testid="import-format-conflicts"
               className="space-y-2 rounded-lg border border-border bg-secondary/40 p-3"
             >
               <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                 <Layers className="size-3.5 text-primary" />
-                Duplicate formats detected ({analysis.formatConflicts.length.toLocaleString()}{" "}
-                {analysis.formatConflicts.length === 1 ? "family" : "families"})
+                {hasFormatConflicts ? (
+                  <>
+                    Duplicate formats detected ({analysis.formatConflicts.length.toLocaleString()}{" "}
+                    {analysis.formatConflicts.length === 1 ? "family" : "families"})
+                  </>
+                ) : (
+                  "Format priority (same typeface cut)"
+                )}
               </div>
-              <div
-                data-testid="import-format-conflicts-list"
-                className="max-h-32 space-y-1 overflow-y-auto pr-1 text-[11px] text-muted-foreground"
-              >
-                {(showAllFormatConflicts
-                  ? analysis.formatConflicts
-                  : analysis.formatConflicts.slice(0, 80)
-                ).map((c) => (
-                  <div key={c.familyKey} className="flex items-baseline justify-between gap-2">
-                    <span className="truncate font-medium text-foreground">{c.familyLabel}</span>
-                    <span className="shrink-0 uppercase">
-                      {c.formats.join(" · ")}
-                      {c.duplicateFaceCount > 1 ? ` (${c.duplicateFaceCount} cuts)` : ""}
-                    </span>
-                  </div>
-                ))}
-                {analysis.formatConflicts.length > 80 && !showAllFormatConflicts ? (
-                  <button
-                    type="button"
-                    data-testid="import-format-conflicts-show-all"
-                    className="mt-1 w-full rounded border border-border py-1 text-center text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                    onClick={() => setShowAllFormatConflicts(true)}
-                  >
-                    Show all {analysis.formatConflicts.length.toLocaleString()} families
-                  </button>
-                ) : null}
-              </div>
+              {hasFormatConflicts ? (
+                <div
+                  data-testid="import-format-conflicts-list"
+                  className="max-h-32 space-y-1 overflow-y-auto pr-1 text-[11px] text-muted-foreground"
+                >
+                  {(showAllFormatConflicts
+                    ? analysis.formatConflicts
+                    : analysis.formatConflicts.slice(0, 80)
+                  ).map((c) => (
+                    <div key={c.familyKey} className="flex items-baseline justify-between gap-2">
+                      <span className="truncate font-medium text-foreground">{c.familyLabel}</span>
+                      <span className="shrink-0 uppercase">
+                        {c.formats.join(" · ")}
+                        {c.duplicateFaceCount > 1 ? ` (${c.duplicateFaceCount} cuts)` : ""}
+                      </span>
+                    </div>
+                  ))}
+                  {analysis.formatConflicts.length > 80 && !showAllFormatConflicts ? (
+                    <button
+                      type="button"
+                      data-testid="import-format-conflicts-show-all"
+                      className="mt-1 w-full rounded border border-border py-1 text-center text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                      onClick={() => setShowAllFormatConflicts(true)}
+                    >
+                      Show all {analysis.formatConflicts.length.toLocaleString()} families
+                    </button>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  If the same cut appears in multiple formats now or later, keep only the highest-priority format.
+                </p>
+              )}
 
               <div className="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-3">
                 {(
@@ -901,6 +915,33 @@ export function ImportOptionsDialog() {
                   : "Auto-activate imported fonts right away"}
               </span>
             </label>
+            <div className="flex items-center gap-1.5">
+              <label className="flex cursor-pointer items-center gap-2 text-foreground">
+                <input
+                  type="checkbox"
+                  data-testid="import-auto-lookup"
+                  className="size-3.5 accent-primary"
+                  checked={Boolean(selection.autoLookupMetadata)}
+                  onChange={(e) =>
+                    setSelection((prev) =>
+                      prev ? { ...prev, autoLookupMetadata: e.target.checked } : prev,
+                    )
+                  }
+                />
+                <span>
+                  Auto-lookup &amp; correct metadata (non-destructive)
+                </span>
+              </label>
+              <HelpTip label={METADATA_LOOKUP_GUIDE_TIP} side="top" wide>
+                <button
+                  type="button"
+                  className="inline-flex size-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                  aria-label="About non-destructive metadata lookup and untrusted sources"
+                >
+                  <CircleHelp className="size-3.5" />
+                </button>
+              </HelpTip>
+            </div>
             <label className="flex cursor-pointer items-center gap-2 text-muted-foreground">
               <input
                 type="checkbox"

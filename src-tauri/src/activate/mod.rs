@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use rayon::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[path = "winfont.rs"]
@@ -917,7 +917,7 @@ fn gdi_map_file_name(src: &Path) -> String {
     format!("{hex}.{ext}")
 }
 
-fn is_gdi_maps_dir_name(path: &Path) -> bool {
+pub(super) fn is_gdi_maps_dir_name(path: &Path) -> bool {
     let lower = path.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
     lower.contains("\\fonths\\gdi-maps") || lower.contains("\\font manager\\gdi-maps")
 }
@@ -2048,6 +2048,10 @@ fn persist_activation_sidecars(app: &AppHandle) {
     let stage_paths =
         crate::session_stage::filter_session_paths_refuse_documents(&stage_paths);
     if maps.is_empty() && stage_paths.is_empty() {
+        if winfont::loaded_is_empty() {
+            crate::session_stage::clear_session_maps_in(&root);
+            clear_session_paths_in(&root);
+        }
         return;
     }
     crate::session_stage::save_session_maps_in(&root, &maps);
@@ -2455,32 +2459,67 @@ fn save_session_families(app: &AppHandle, families: &[String]) {
     let _ = fs::write(path, body);
 }
 
-/// True when DeleteFile/rewrite would hit sharing violation (GDI/Adobe lock).
-/// Uses set_len(same) — does not truncate — so Heal-style rewrite locks surface
-/// without mutating font bytes.
+/// True when DeleteFile/rewrite would hit a sharing violation (GDI/Adobe/FontCache lock).
+/// Never mutates file timestamps (`mtime`) so watched folders never see false write events.
 fn path_still_write_locked(path: &Path) -> bool {
     if !path.exists() {
         return false;
     }
-    match fs::OpenOptions::new().write(true).read(true).open(path) {
-        Ok(f) => {
-            let Ok(meta) = f.metadata() else {
-                return false;
-            };
-            match f.set_len(meta.len()) {
-                Ok(()) => false,
-                Err(err) => is_lock_err(&err),
-            }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Requesting read access with share_mode(0) fails with ERROR_SHARING_VIOLATION (32)
+        // whenever another process holds any read/write/delete handle on the file,
+        // without opening for write or touching NTFS LastWriteTime (`mtime`).
+        match fs::OpenOptions::new().read(true).share_mode(0).open(path) {
+            Ok(_) => false,
+            Err(err) => matches!(err.raw_os_error(), Some(32) | Some(33)) || is_lock_err(&err),
         }
-        Err(err) => is_lock_err(&err),
+    }
+    #[cfg(not(windows))]
+    {
+        match fs::File::open(path) {
+            Ok(_) => false,
+            Err(err) => is_lock_err(&err),
+        }
     }
 }
 
+/// Restrict post-unload lock probing to managed stage/Documents files — never open user
+/// watched-folder originals during deactivate (map them to their GDI stage copy instead).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn filter_managed_lock_check_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for p in paths {
+        let target = if crate::session_stage::is_session_stage_path(p)
+            || crate::session_stage::is_documents_library_path(p)
+        {
+            Some(p.clone())
+        } else {
+            #[cfg(windows)]
+            {
+                winfont::stage_path_for(p).filter(|s| crate::session_stage::is_session_stage_path(s))
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
+        };
+        if let Some(t) = target {
+            let key = crate::session_stage::normalize_path_key(&t);
+            if seen.insert(key) {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
 fn filter_still_write_locked(paths: &[PathBuf]) -> Vec<PathBuf> {
-    paths
-        .iter()
+    filter_managed_lock_check_paths(paths)
+        .into_iter()
         .filter(|p| path_still_write_locked(p))
-        .cloned()
         .collect()
 }
 
@@ -6539,21 +6578,23 @@ fn pull_emoji_upstream_color_ttf(
 /// when VF-primary — sort still puts vars ahead for mixed folders / fallback.
 fn sort_faces_var_first(files: &mut [PathBuf]) {
     files.sort_by(|a, b| {
-        let av = a
+        let a_name = a
             .file_name()
             .and_then(|s| s.to_str())
-            .map(is_variable_face_filename)
-            .unwrap_or(false);
-        let bv = b
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let b_name = b
             .file_name()
             .and_then(|s| s.to_str())
-            .map(is_variable_face_filename)
-            .unwrap_or(false);
-        match (av, bv) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.cmp(b),
-        }
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let av = is_variable_face_filename(&a_name);
+        let bv = is_variable_face_filename(&b_name);
+        let a_italic = a_name.contains("italic") || a_name.contains("oblique");
+        let b_italic = b_name.contains("italic") || b_name.contains("oblique");
+        bv.cmp(&av)
+            .then_with(|| a_italic.cmp(&b_italic))
+            .then_with(|| a.cmp(b))
     });
 }
 
@@ -7951,6 +7992,31 @@ fn register_font_path_in(p: &Path, family_hint: Option<&str>) -> Result<(bool, O
     Ok((registered, resolved_family))
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterCutSpec {
+    pub id: String,
+    pub path: String,
+    pub family: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterBatchResult {
+    pub registered_ids: Vec<String>,
+    pub failed_ids: Vec<String>,
+    pub failed_details: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnloadCutSpec {
+    pub token: String,
+    pub family: String,
+    pub origin_path: Option<String>,
+    pub file_name: Option<String>,
+}
+
 #[tauri::command]
 pub fn register_font_path(app: AppHandle, path: String, family: Option<String>) -> Result<(), String> {
     let p = PathBuf::from(path);
@@ -7962,8 +8028,159 @@ pub fn register_font_path(app: AppHandle, path: String, family: Option<String>) 
         #[cfg(windows)]
         persist_activation_sidecars(&app);
         notify_fonts_changed_maybe();
+        return Ok(());
+    }
+    if !registered {
+        return Err("Windows GDI refused to load font (AddFontResourceExW returned 0)".into());
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn register_font_paths(app: AppHandle, items: Vec<RegisterCutSpec>) -> Result<RegisterBatchResult, String> {
+    tauri::async_runtime::spawn_blocking(move || register_font_paths_blocking(&app, &items))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub fn register_font_paths_blocking(app: &AppHandle, items: &[RegisterCutSpec]) -> RegisterBatchResult {
+    let mut out = RegisterBatchResult::default();
+    if items.is_empty() {
+        return out;
+    }
+    let mut resolved_families: Vec<String> = Vec::new();
+    let mut seen_fam: HashSet<String> = HashSet::new();
+    for item in items {
+        let label = item
+            .family
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&item.path);
+        match register_font_path_in(Path::new(&item.path), item.family.as_deref()) {
+            Ok((true, resolved)) => {
+                out.registered_ids.push(item.id.clone());
+                if let Some(fam) = resolved {
+                    let k = fam.trim().to_ascii_lowercase();
+                    if !k.is_empty() && seen_fam.insert(k) {
+                        resolved_families.push(fam);
+                    }
+                }
+            }
+            Ok((false, _)) => {
+                out.failed_ids.push(item.id.clone());
+                out.failed_details.push(format!(
+                    "{label} — Windows GDI refused to load font (AddFontResourceExW returned 0)"
+                ));
+            }
+            Err(err) => {
+                out.failed_ids.push(item.id.clone());
+                out.failed_details.push(format!("{label} — {err}"));
+            }
+        }
+    }
+    if !out.registered_ids.is_empty() {
+        if !resolved_families.is_empty() {
+            session_add(app, &resolved_families);
+        }
+        #[cfg(windows)]
+        {
+            winfont::sync_hkcu_all_active_stages();
+            persist_activation_sidecars(app);
+        }
+        notify_fonts_changed();
+    }
+    out
+}
+
+pub(super) fn resolve_cut_paths(app: &AppHandle, spec: &UnloadCutSpec) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if let Some(op) = spec.origin_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        paths.push(PathBuf::from(op));
+        return paths;
+    }
+    if let Some(raw_name) = spec.file_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let fname = sanitize(raw_name);
+        for dir in family_locations(app, &spec.family) {
+            let cand = dir.join(&fname);
+            if cand.exists() && !paths.contains(&cand) {
+                paths.push(cand);
+            }
+        }
+        #[cfg(windows)]
+        if let Some(bound) = winfont::family_bound_paths(&spec.family) {
+            for p in bound {
+                let matches_name = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.eq_ignore_ascii_case(&fname) || s.eq_ignore_ascii_case(raw_name))
+                    .unwrap_or(false);
+                if matches_name && !paths.contains(&p) {
+                    paths.push(p);
+                }
+            }
+        }
+        if paths.is_empty()
+            && let Ok(root) = documents_root(app)
+        {
+            let fallback = family_dir_for_source_in(&root, &spec.family, true).join(&fname);
+            paths.push(fallback);
+        }
+    }
+    paths
+}
+
+fn unload_single_cut_item(
+    app: &AppHandle,
+    cut: &UnloadCutSpec,
+    unloaded_paths: &mut Vec<PathBuf>,
+    fully_unloaded_cut_families: &mut Vec<String>,
+) -> u32 {
+    let target_paths = resolve_cut_paths(app, cut);
+    let mut k = 0u32;
+    #[cfg(windows)]
+    {
+        for p in &target_paths {
+            if winfont::is_windows_fonts_path(p) {
+                continue;
+            }
+            winfont::unregister_keep_stage(p);
+            unloaded_paths.push(p.clone());
+            k += 1;
+        }
+        let has_siblings = winfont::family_bound_paths(&cut.family)
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+        if !has_siblings {
+            let t = cut.family.trim();
+            if !t.is_empty() {
+                forget_queued(t);
+                if let Ok(mut denied) = bulk().denied.lock() {
+                    denied.insert(t.to_lowercase());
+                }
+                if !fully_unloaded_cut_families
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case(t))
+                {
+                    fully_unloaded_cut_families.push(t.to_string());
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (target_paths, unloaded_paths);
+        let t = cut.family.trim();
+        if !t.is_empty()
+            && !fully_unloaded_cut_families
+                .iter()
+                .any(|f| f.eq_ignore_ascii_case(t))
+        {
+            fully_unloaded_cut_families.push(t.to_string());
+        }
+        k = 1;
+    }
+    k
 }
 
 #[tauri::command]
@@ -8003,12 +8220,90 @@ fn sweep_family_leftovers(family: &str, unloaded_paths: &mut Vec<PathBuf>) -> u3
     k
 }
 
-fn unload_now(app: &AppHandle, families: &[String], report: bool) -> u32 {
+fn check_unload_gate(app: &AppHandle, report: bool) -> bool {
+    let state = bulk();
+    match on_disk_register_gate(
+        state.cancel.load(Ordering::SeqCst),
+        state.pause.load(Ordering::SeqCst),
+    ) {
+        OnDiskRegisterGate::StopCancelled => {
+            if report {
+                if let Ok(mut p) = state.progress.lock() {
+                    p.kind = "remove".into();
+                    p.running = false;
+                    p.paused = false;
+                    p.current = "Cancelled".into();
+                }
+                emit_progress(app);
+            }
+            true
+        }
+        OnDiskRegisterGate::WaitPaused => {
+            if report {
+                if let Ok(mut p) = state.progress.lock() {
+                    p.paused = true;
+                    p.running = true;
+                    p.kind = "remove".into();
+                }
+                emit_progress(app);
+            }
+            thread::sleep(Duration::from_millis(200));
+            let mut aborted = false;
+            loop {
+                let st = bulk();
+                match on_disk_register_gate(
+                    st.cancel.load(Ordering::SeqCst),
+                    st.pause.load(Ordering::SeqCst),
+                ) {
+                    OnDiskRegisterGate::StopCancelled => {
+                        aborted = true;
+                        break;
+                    }
+                    OnDiskRegisterGate::WaitPaused => {
+                        if report {
+                            if let Ok(mut p) = st.progress.lock() {
+                                p.paused = true;
+                                p.running = true;
+                                p.kind = "remove".into();
+                            }
+                            emit_progress(app);
+                        }
+                        thread::sleep(Duration::from_millis(200));
+                    }
+                    OnDiskRegisterGate::Run => {
+                        if report && let Ok(mut p) = st.progress.lock() {
+                            p.paused = false;
+                        }
+                        break;
+                    }
+                }
+            }
+            if aborted && report {
+                if let Ok(mut p) = bulk().progress.lock() {
+                    p.kind = "remove".into();
+                    p.running = false;
+                    p.paused = false;
+                    p.current = "Cancelled".into();
+                }
+                emit_progress(app);
+            }
+            aborted
+        }
+        OnDiskRegisterGate::Run => {
+            if report && let Ok(mut p) = state.progress.lock() {
+                p.paused = false;
+            }
+            false
+        }
+    }
+}
+
+fn unload_now(app: &AppHandle, families: &[String], cuts: &[UnloadCutSpec], report: bool) -> u32 {
     // Session HashSet only. Walking Documents here was the Deactivate hang:
     // thousands of RemoveFontResourceExW on files that were never Add'ed,
     // including anything that looked like a System family name.
     let mut n = 0u32;
-    let total_n = families.len() as u32;
+    let total_n = (families.len() + cuts.len()) as u32;
     if report {
         if let Ok(mut p) = bulk().progress.lock() {
             p.running = true;
@@ -8018,7 +8313,11 @@ fn unload_now(app: &AppHandle, families: &[String], report: bool) -> u32 {
             p.total = total_n;
             p.failed = 0;
             p.skipped = 0;
-            p.current = families.first().cloned().unwrap_or_default();
+            p.current = families
+                .first()
+                .cloned()
+                .or_else(|| cuts.first().map(|c| c.family.clone()))
+                .unwrap_or_default();
             p.ready_names.clear();
             p.failed_names.clear();
             p.failed_details.clear();
@@ -8028,92 +8327,33 @@ fn unload_now(app: &AppHandle, families: &[String], report: bool) -> u32 {
     }
     #[cfg(windows)]
     let loaded = winfont::snapshot_loaded();
-    #[cfg(windows)]
     let mut unloaded_paths: Vec<PathBuf> = Vec::new();
+    let mut fully_unloaded_cut_families: Vec<String> = Vec::new();
     let mut last_emit = Instant::now();
     let mut cancelled = false;
     for (i, family) in families.iter().enumerate() {
         // 1.0.206i: bulk Deactivate / unload_now honor Cancel + Pause (same gate as on-disk register).
         // Cancel → stop further Removes (already-unloaded stay Off). Pause → wait; Resume continues.
-        let state = bulk();
         match on_disk_register_gate(
-            state.cancel.load(Ordering::SeqCst),
-            state.pause.load(Ordering::SeqCst),
+            bulk().cancel.load(Ordering::SeqCst),
+            bulk().pause.load(Ordering::SeqCst),
         ) {
             OnDiskRegisterGate::StopCancelled => {
-                cancelled = true;
-                if report {
-                    if let Ok(mut p) = state.progress.lock() {
-                        p.kind = "remove".into();
-                        p.running = false;
-                        p.paused = false;
-                        p.current = "Cancelled".into();
-                        // Keep done at families already processed — do not jump to total.
-                    }
-                    emit_progress(app);
+                if check_unload_gate(app, report) {
+                    cancelled = true;
+                    break;
                 }
-                break;
             }
             OnDiskRegisterGate::WaitPaused => {
-                if report {
-                    if let Ok(mut p) = state.progress.lock() {
-                        p.paused = true;
-                        p.running = true;
-                        p.kind = "remove".into();
-                    }
-                    emit_progress(app);
-                }
-                thread::sleep(Duration::from_millis(200));
-                // Re-process same index after pause/cancel check.
-                // `continue` would skip without advancing — use a nested wait loop instead.
-                loop {
-                    let st = bulk();
-                    match on_disk_register_gate(
-                        st.cancel.load(Ordering::SeqCst),
-                        st.pause.load(Ordering::SeqCst),
-                    ) {
-                        OnDiskRegisterGate::StopCancelled => {
-                            cancelled = true;
-                            break;
-                        }
-                        OnDiskRegisterGate::WaitPaused => {
-                            if report {
-                                if let Ok(mut p) = st.progress.lock() {
-                                    p.paused = true;
-                                    p.running = true;
-                                    p.kind = "remove".into();
-                                }
-                                emit_progress(app);
-                            }
-                            thread::sleep(Duration::from_millis(200));
-                        }
-                        OnDiskRegisterGate::Run => {
-                            if report
-                                && let Ok(mut p) = st.progress.lock() {
-                                    p.paused = false;
-                                }
-                            break;
-                        }
-                    }
-                }
-                if cancelled {
-                    if report {
-                        if let Ok(mut p) = bulk().progress.lock() {
-                            p.kind = "remove".into();
-                            p.running = false;
-                            p.paused = false;
-                            p.current = "Cancelled".into();
-                        }
-                        emit_progress(app);
-                    }
+                if check_unload_gate(app, report) {
+                    cancelled = true;
                     break;
                 }
             }
             OnDiskRegisterGate::Run => {
-                if report
-                    && let Ok(mut p) = state.progress.lock() {
-                        p.paused = false;
-                    }
+                if report && let Ok(mut p) = bulk().progress.lock() {
+                    p.paused = false;
+                }
             }
         }
         let t = family.trim();
@@ -8168,10 +8408,41 @@ fn unload_now(app: &AppHandle, families: &[String], report: bool) -> u32 {
                     p.ready_names.push(t.to_string());
                 }
             }
-            let last = i + 1 == families.len();
+            let last = i + 1 == families.len() && cuts.is_empty();
             if i == 0 || last || (i + 1) % 4 == 0 || last_emit.elapsed() >= Duration::from_millis(150) {
                 emit_progress(app);
                 last_emit = Instant::now();
+            }
+        }
+    }
+    if !cancelled {
+        for (j, cut) in cuts.iter().enumerate() {
+            if check_unload_gate(app, report) {
+                cancelled = true;
+                break;
+            }
+            n += unload_single_cut_item(
+                app,
+                cut,
+                &mut unloaded_paths,
+                &mut fully_unloaded_cut_families,
+            );
+            if report {
+                if let Ok(mut p) = bulk().progress.lock() {
+                    p.kind = "remove".into();
+                    p.running = true;
+                    p.done = (families.len() + j + 1) as u32;
+                    p.total = total_n;
+                    p.current = cut.family.clone();
+                    if !p.ready_names.iter().any(|r| r == &cut.token) {
+                        p.ready_names.push(cut.token.clone());
+                    }
+                }
+                let last = j + 1 == cuts.len();
+                if j == 0 || last || (j + 1) % 4 == 0 || last_emit.elapsed() >= Duration::from_millis(150) {
+                    emit_progress(app);
+                    last_emit = Instant::now();
+                }
             }
         }
     }
@@ -8179,7 +8450,9 @@ fn unload_now(app: &AppHandle, families: &[String], report: bool) -> u32 {
     // Full cancel mid-bulk: still remove session for unloaded prefix via per-family forget_queued;
     // session_remove of the whole list would mark still-Live faces Off in sidecar — skip when cancelled.
     if !cancelled {
-        session_remove(app, families);
+        let mut drop_session = families.to_vec();
+        drop_session.extend(fully_unloaded_cut_families);
+        session_remove(app, &drop_session);
         // c253 #6: Deactivate that empties the session also drops GDI faces Added by a
         // failed Activate that never entered the session list (leak vs baseline).
         #[cfg(windows)]
@@ -8205,7 +8478,8 @@ fn unload_now(app: &AppHandle, families: &[String], report: bool) -> u32 {
             .lock()
             .map(|p| p.done as usize)
             .unwrap_or(0);
-        let prefix: Vec<String> = families.iter().take(done_n).cloned().collect();
+        let mut prefix: Vec<String> = families.iter().take(done_n.min(families.len())).cloned().collect();
+        prefix.extend(fully_unloaded_cut_families);
         if !prefix.is_empty() {
             session_remove(app, &prefix);
         }
@@ -8224,8 +8498,25 @@ fn unload_now(app: &AppHandle, families: &[String], report: bool) -> u32 {
         gdi_flush_local();
         #[cfg(windows)]
         {
+            if report {
+                emit_progress_force(app);
+            }
             notify_fonts_changed();
             let mut still = filter_still_write_locked(&unloaded_paths);
+            if !still.is_empty() {
+                // Give WebView2 / DirectWrite a short window to finish processing WM_FONTCHANGE
+                // and drop handle references to gdi-maps before escalating or warning.
+                for _ in 0..3 {
+                    thread::sleep(Duration::from_millis(80));
+                    if report {
+                        emit_progress_force(app);
+                    }
+                    still = filter_still_write_locked(&still);
+                    if still.is_empty() {
+                        break;
+                    }
+                }
+            }
             let access_denied = if !still.is_empty() && plan_font_cache_flush(still.len()) {
                 let outcome = winfont::restart_font_cache_service(font_cache_restart_budget());
                 still = filter_still_write_locked(&still);
@@ -8247,6 +8538,9 @@ fn unload_now(app: &AppHandle, families: &[String], report: bool) -> u32 {
         {
             notify_fonts_changed();
         }
+    } else if !families.is_empty() || !cuts.is_empty() {
+        #[cfg(windows)]
+        persist_activation_sidecars(app);
     }
     if report {
         if let Ok(mut p) = bulk().progress.lock() {
@@ -8268,50 +8562,86 @@ fn unload_now(app: &AppHandle, families: &[String], report: bool) -> u32 {
 #[tauri::command]
 pub fn unload_font_family(app: AppHandle, family: String) -> Result<u32, String> {
     // Sync — callers that delete next must finish Remove before DeleteFile.
-    Ok(unload_now(&app, &[family], false))
+    Ok(unload_now(&app, &[family], &[], false))
 }
 
 #[tauri::command]
-pub async fn unload_font_families(app: AppHandle, families: Vec<String>) -> Result<u32, String> {
-    tauri::async_runtime::spawn_blocking(move || unload_font_families_blocking(app, families))
-        .await
-        .map_err(|e| e.to_string())?
+pub fn unload_font_cut(
+    app: AppHandle,
+    family: String,
+    origin_path: Option<String>,
+    file_name: Option<String>,
+) -> Result<u32, String> {
+    let spec = UnloadCutSpec {
+        token: family.clone(),
+        family,
+        origin_path,
+        file_name,
+    };
+    Ok(unload_now(&app, &[], &[spec], false))
 }
 
-pub fn unload_font_families_blocking(app: AppHandle, families: Vec<String>) -> Result<u32, String> {
-    let n = families.len() as u32;
+#[tauri::command]
+pub async fn unload_font_families(
+    app: AppHandle,
+    families: Vec<String>,
+    cuts: Option<Vec<UnloadCutSpec>>,
+) -> Result<u32, String> {
+    let cut_list = cuts.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        unload_font_families_blocking(app, families, cut_list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub fn unload_font_families_blocking(
+    app: AppHandle,
+    families: Vec<String>,
+    cuts: Vec<UnloadCutSpec>,
+) -> Result<u32, String> {
+    let families = dedupe_family_names(&families);
+    let n = (families.len() + cuts.len()) as u32;
     if n == 0 {
         return Ok(0);
     }
     // Seed the bar on this thread so the first JS poll is not a leftover idle
     // snapshot (that used to toast “done” while GDI was still running).
     let downloading = bulk().running.load(Ordering::SeqCst);
-    if !downloading {
-        // Fresh remove job — clear leftover cancel/pause from a prior Cancel click (1.0.206i).
-        {
-            let state = bulk();
-            state.cancel.store(false, Ordering::SeqCst);
-            state.pause.store(false, Ordering::SeqCst);
-        }
-        if let Ok(mut p) = bulk().progress.lock() {
-            p.running = true;
-            p.paused = false;
-            p.kind = "remove".into();
-            p.done = 0;
-            p.total = n;
-            p.failed = 0;
-            p.skipped = 0;
-            p.current = families.first().cloned().unwrap_or_default();
-            p.ready_names.clear();
-            p.failed_names.clear();
-            p.failed_details.clear();
-            p.settled_names.clear();
-        }
-        emit_progress(&app);
+    if downloading {
+        // An active download/register/sync job owns bulk().progress, so unload synchronously
+        // inside spawn_blocking and return 0 to tell JS no remove progress stream will follow.
+        let _ = unload_now(&app, &families, &cuts, false);
+        return Ok(0);
     }
+    // Fresh remove job — clear leftover cancel/pause from a prior Cancel click (1.0.206i).
+    {
+        let state = bulk();
+        state.cancel.store(false, Ordering::SeqCst);
+        state.pause.store(false, Ordering::SeqCst);
+    }
+    if let Ok(mut p) = bulk().progress.lock() {
+        p.running = true;
+        p.paused = false;
+        p.kind = "remove".into();
+        p.done = 0;
+        p.total = n;
+        p.failed = 0;
+        p.skipped = 0;
+        p.current = families
+            .first()
+            .cloned()
+            .or_else(|| cuts.first().map(|c| c.family.clone()))
+            .unwrap_or_default();
+        p.ready_names.clear();
+        p.failed_names.clear();
+        p.failed_details.clear();
+        p.settled_names.clear();
+    }
+    emit_progress_force(&app);
     // Bulk deactivate stays background so Activate-all off does not freeze UI.
     thread::spawn(move || {
-        let _ = unload_now(&app, &families, !downloading);
+        let _ = unload_now(&app, &families, &cuts, true);
     });
     Ok(n)
 }
@@ -8325,7 +8655,7 @@ pub async fn uninstall_font_family(app: AppHandle, family: String) -> Result<(),
 
 pub fn uninstall_font_family_blocking(app: AppHandle, family: String) -> Result<(), String> {
     // Await unload on this thread before DeleteFile — do not race GDI.
-    let _ = unload_now(&app, std::slice::from_ref(&family), false);
+    let _ = unload_now(&app, std::slice::from_ref(&family), &[], false);
     gdi_flush_local();
     purge_family_files_result(&app, &family)?;
     // Empty after Explorer-delete is success (missing = already gone).

@@ -1,5 +1,5 @@
-/** Catalog IDB schema. v1 accepted on read; always write v2. */
-export const CATALOG_CACHE_VERSION = 2 as const;
+/** Catalog IDB schema. v1/v2 accepted on read; always write v3. */
+export const CATALOG_CACHE_VERSION = 3 as const;
 
 export function isWoff2OnlyVariableFamily(family: string) {
   const t = family.trim().toLowerCase();

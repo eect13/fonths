@@ -14,11 +14,11 @@ function pickLocalFontsPersist(idb, fromLs) {
   return fromLs;
 }
 
-test("real import: catalog cache schema is v2", () => {
-  assert.equal(CATALOG_CACHE_VERSION, 2);
+test("real import: catalog cache schema is v3", () => {
+  assert.equal(CATALOG_CACHE_VERSION, 3);
   const api = readFileSync(join(root, "src/lib/fonts/google-api.ts"), "utf8");
   assert.match(api, /CATALOG_CACHE_VERSION/);
-  assert.match(api, /parsed\.v !== 1 && parsed\.v !== CATALOG_CACHE_VERSION/);
+  assert.match(api, /parsed\.v !== 1 && parsed\.v !== 2 && parsed\.v !== CATALOG_CACHE_VERSION/);
   assert.match(api, /variable: false/);
 });
 

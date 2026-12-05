@@ -104,7 +104,7 @@ const LATIN_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 /** Scripts every good Latin font also carries — only a preview when Latin is absent. */
 const LATIN_COMPANIONS = new Set<ScriptKind>(["cyrillic", "greek"]);
 const CJK = new Set<ScriptKind>(["jp", "kr", "sc", "tc", "hk"]);
-const SKIP = new Set<ScriptKind>(["latin", "other", "emoji", ...CJK]);
+const SKIP = new Set<ScriptKind>(["latin", "other", "emoji", "symbols", "symbols2", "math", "music", ...CJK]);
 
 function share(has: Coverage, text: string) {
   const chars = Array.from(text).filter((c) => /[\p{L}\p{M}]/u.test(c));

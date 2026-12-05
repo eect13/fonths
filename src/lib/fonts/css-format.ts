@@ -40,7 +40,11 @@ export function formatLocalFontFace(font: FontRecord): string {
       ? `${formatFvar(wghtAxis.min)} ${formatFvar(wghtAxis.max)}`
       : `${minW} ${maxW}`
     : `${fallbackWeight}`;
-  const styleDesc = font.variable ? vfStyleDescriptor(font) : font.italic ? "italic" : "normal";
+  const styleDesc = font.variable
+    ? vfStyleDescriptor(font)
+    : font.source === "local" && font.italic
+      ? "italic"
+      : "normal";
   const file = font.fileName || `${family}.ttf`;
   const lines = [
     "@font-face {",

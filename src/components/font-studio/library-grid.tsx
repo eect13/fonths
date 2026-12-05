@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { FolderOpen, FolderSearch, Power, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { FolderOpen, FolderSearch, Power, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react";
 import { FontCard } from "./font-card";
+import { openMetadataLookupPreview } from "./metadata-lookup-dialog";
 import { ActiveSetGuard } from "./active-set-guard";
 import { activateSet, confirmDeactivateSet } from "./activate-toggle";
 import { UploadsResetDialog } from "./uploads-reset-dialog";
@@ -18,6 +19,7 @@ import {
   useFontStore,
 } from "@/lib/fonts/store";
 import { editWatchedFolderRules, openWatchedFolderInExplorer, rescanWatchedFolder } from "@/lib/fonts/watch-folder";
+import { hasFieldCorrection, resolveFontsWithCorrections } from "@/lib/fonts/metadata-lookup";
 import { computeVirtualWindow } from "@/lib/fonts/virtual-window";
 import type { Collection, FontRecord } from "@/lib/fonts/types";
 import { useUiDensity } from "@/lib/ui-density";
@@ -70,6 +72,9 @@ function useScroller() {
 
 export function LibraryGrid() {
   const localFonts = useFontStore((s) => s.localFonts);
+  const metadataCorrections = useFontStore((s) => s.metadataCorrections);
+  const useCorrectedMetadata = useFontStore((s) => s.useCorrectedMetadata);
+  const onlyCorrectedMetadata = useFontStore((s) => s.onlyCorrectedMetadata);
   const googleFonts = useFontStore((s) => s.googleFonts);
   const scope = useFontStore((s) => s.scope);
   const query = useFontStore((s) => s.query);
@@ -137,8 +142,10 @@ export function LibraryGrid() {
     () => {
       const skip = hideDupIds.length ? new Set(hideDupIds) : null;
       const localPool =
-        scope === "gfonts" || scope === "google" || scope === "system" ? EMPTY_FONTS : localFonts;
-      const list = filterLibrary(
+        scope === "gfonts" || scope === "google" || scope === "system"
+          ? EMPTY_FONTS
+          : resolveFontsWithCorrections(localFonts, metadataCorrections, useCorrectedMetadata);
+      let list = filterLibrary(
         poolForScope(scope, localPool, googleFonts, systemFonts, liveIds),
         scope,
         deferredQuery,
@@ -149,10 +156,31 @@ export function LibraryGrid() {
         facet,
         recentIds,
       );
+      if (onlyCorrectedMetadata) {
+        const rawById = new Map(localFonts.map((f) => [f.id, f] as const));
+        list = list.filter((f) => hasFieldCorrection(metadataCorrections[f.id], rawById.get(f.id) ?? f));
+      }
       const next = skip ? list.filter((f) => !skip.has(f.id)) : list;
       return scope === "recent" ? next : sortLibrary(next, sortMode);
     },
-    [localFonts, googleFonts, systemFonts, scope, deferredQuery, favorites, liveIds, collections, customTags, sortMode, hideDupIds, facet, recentIds],
+    [
+      localFonts,
+      metadataCorrections,
+      useCorrectedMetadata,
+      onlyCorrectedMetadata,
+      googleFonts,
+      systemFonts,
+      scope,
+      deferredQuery,
+      favorites,
+      liveIds,
+      collections,
+      customTags,
+      sortMode,
+      hideDupIds,
+      facet,
+      recentIds,
+    ],
   );
 
   const inner = Math.max(280, box.width - 24);
@@ -286,6 +314,23 @@ export function LibraryGrid() {
           <SlidersHorizontal className="size-3.5" />
           Import rules…
         </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 px-2.5 text-xs"
+          disabled={!watchedIds.length}
+          data-testid="watched-lookup-metadata-btn"
+          onClick={() =>
+            openMetadataLookupPreview({
+              title: `Lookup metadata · ${activeWatched.name}`,
+              ids: watchedIds,
+            })
+          }
+        >
+          <Sparkles className="size-3.5" />
+          Lookup metadata
+        </Button>
       </div>
     </div>
   ) : null;
@@ -299,6 +344,23 @@ export function LibraryGrid() {
             : "No uploaded typefaces"}
         </p>
         <div className="flex flex-wrap items-center gap-1.5">
+          {localFonts.length > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5"
+              data-testid="local-lookup-metadata-btn"
+              onClick={() =>
+                openMetadataLookupPreview({
+                  title: "Lookup all local metadata",
+                })
+              }
+            >
+              <Sparkles className="size-3.5" />
+              Lookup metadata
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="sm"
