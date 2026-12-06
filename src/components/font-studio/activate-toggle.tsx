@@ -23,6 +23,7 @@ import {
   poolForScope,
   sortLibrary,
   useFontStore,
+  visibleSettledFamilies,
 } from "@/lib/fonts/store";
 import type { FontRecord } from "@/lib/fonts/types";
 import { activateQueueIds, catalogMenuRemaining } from "@/lib/fonts/activate-queue.mjs";
@@ -446,10 +447,16 @@ export function ScanDiskMenuItem() {
           const incomplete = rows.filter((r) => r.incomplete && !r.settled).map((r) => r.name);
           const settled = rows.filter((r) => r.settled).map((r) => r.name);
           const gCount = googleFonts.filter(isGoogleCatalog).length;
-          const live = useFontStore.getState().activated.length;
-          const diskN = useFontStore.getState().diskFamilies.length;
+          const st = useFontStore.getState();
+          const live = st.activated.length;
+          const diskN = st.diskFamilies.length;
+          const visibleSettledCount = visibleSettledFamilies(
+            st.settledFamilies,
+            st.diskFamilySet,
+            st.sessionSettledSet,
+          ).length;
           const baseBits = [
-            `Live ${live.toLocaleString()} · Settled ${settled.length.toLocaleString()} · Google ${gCount.toLocaleString()} · On disk ${diskN.toLocaleString()}`,
+            `Live ${live.toLocaleString()} · Settled ${visibleSettledCount.toLocaleString()} · Google ${gCount.toLocaleString()} · On disk ${diskN.toLocaleString()}`,
             `${files.toLocaleString()} intact TTF/OTF (${(bytes / (1024 * 1024)).toFixed(1)} MB)`,
             corrupt
               ? `${corrupt.toLocaleString()} corrupt (not TTF; WOFF is preview-only)`

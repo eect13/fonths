@@ -35,7 +35,7 @@ import {
   resolveFontsWithCorrections,
 } from "@/lib/fonts/metadata-lookup";
 import { UNTRUSTED_FONT_SOURCES } from "@/lib/fonts/style-tags";
-import { filterLibrary, poolForScope, tagsFor, useFontStore } from "@/lib/fonts/store";
+import { filterLibrary, poolForScope, tagsFor, useFontStore, visibleSettledFamilies } from "@/lib/fonts/store";
 import { openSystemFontsFolder } from "@/lib/fonts/system-fonts";
 import type { FontLicense, FontRecord, LibraryFacet, LibraryScope } from "@/lib/fonts/types";
 import { CATEGORY_LABEL, CATEGORY_ORDER, LICENSE_LABEL, TAG_ORDER } from "@/lib/fonts/types";
@@ -150,7 +150,13 @@ export function Sidebar({
   const recentCount = useFontStore((s) => s.recentIds.length);
   const recentIds = useFontStore((s) => s.recentIds);
   const activated = useFontStore((s) => s.activated);
-  const settledCount = useFontStore((s) => s.settledFamilies.length);
+  const settledFamilies = useFontStore((s) => s.settledFamilies);
+  const diskFamilySet = useFontStore((s) => s.diskFamilySet);
+  const sessionSettledSet = useFontStore((s) => s.sessionSettledSet);
+  const settledCount = useMemo(
+    () => visibleSettledFamilies(settledFamilies, diskFamilySet, sessionSettledSet).length,
+    [settledFamilies, diskFamilySet, sessionSettledSet],
+  );
   const diskCount = useFontStore((s) => s.diskFamilies.length);
   const favorites = useFontStore((s) => s.favorites);
   const collections = useFontStore((s) => s.collections);

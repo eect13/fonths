@@ -868,8 +868,9 @@ pub fn drain_download_queue(
             Err(reason) => {
                 forget_queued(&family);
                 if suppress_fail_toast_known_incapable(&app, &family) {
-                    // Intact official TTF + known GDI-incapable: disk settled + quiet toast.
-                    stamp_known_incapable_disk_settled(&app, &family);
+                    // Intact official TTF + Add=0 settle-capable (hard Gidugu or soft emoji):
+                    // reliably stamp `.complete` + `.settled-add-zero` provenance + quiet toast.
+                    stamp_settle_after_add_zero(&app, &family);
                     note_settled_quiet(&family);
                 } else {
                     remember_failed(&family, reason);

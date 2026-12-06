@@ -142,6 +142,9 @@
   padding-top: var(--fm-card-spec-py-grid);
   padding-bottom: var(--fm-card-spec-py-grid);
 }
+.fm-spec-pane.fm-spec-grid.fm-spec-rtl {
+  padding-top: 2.75rem;
+}
 .fm-spec-pane.fm-spec-list {
   padding-top: var(--fm-card-spec-py-list);
   padding-bottom: var(--fm-card-spec-py-list);

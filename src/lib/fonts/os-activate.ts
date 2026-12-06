@@ -178,7 +178,9 @@ function notifyDownloadResult(
   lastFailedNames = names.slice();
   if (settledNames.length) {
     void import("./store").then(({ useFontStore }) => {
-      useFontStore.getState().addSettledFamilies(settledNames);
+      const st = useFontStore.getState();
+      st.addSettledFamilies(settledNames);
+      st.recordSessionSettled(settledNames);
     });
   }
   if (failed > 0 && names.length) {
@@ -200,11 +202,21 @@ function notifyDownloadResult(
   }
   if (done > 0 || settledNames.length) {
     const settled = settledNames.length;
-    void import("./store").then(({ useFontStore }) => {
-      const { googleFonts, activated, diskFamilies, settledFamilies } = useFontStore.getState();
+    void import("./store").then(({ useFontStore, visibleSettledFamilies }) => {
+      const st = useFontStore.getState();
+      if (settledNames.length) {
+        st.addSettledFamilies(settledNames);
+        st.recordSessionSettled(settledNames);
+      }
+      const { googleFonts, activated, diskFamilies, settledFamilies, diskFamilySet, sessionSettledSet } =
+        useFontStore.getState();
       const gN = googleFonts.length;
       const liveCount = activated.length;
-      const settledN = Math.max(settled, settledFamilies.length);
+      const settledN = visibleSettledFamilies(
+        settledFamilies,
+        diskFamilySet,
+        sessionSettledSet,
+      ).length;
       const title = `Live ${liveCount.toLocaleString()} · Settled ${settledN.toLocaleString()} · Google ${gN.toLocaleString()} · Disk ${diskFamilies.length.toLocaleString()}`;
       // Prefer hard/soft settle-capable name so toast preview cannot hard-only-lie.
       const allowlisted = firstSettledAllowlistedFamily(settledNames);
@@ -246,7 +258,9 @@ export async function tryFontsourceGdiOffer(family: string): Promise<FontsourceO
       toast.success(`${r.family} Activated`, { description: r.message });
     } else {
       const { useFontStore } = await import("./store");
-      useFontStore.getState().addSettledFamilies([r.family]);
+      const st = useFontStore.getState();
+      st.addSettledFamilies([r.family]);
+      st.recordSessionSettled([r.family]);
       toast.message(`Settled — ${r.family}`, {
         description: r.message || "On disk · Windows won’t load (not Activated). Fontsource download skipped.",
         duration: 14_000,

@@ -1,6 +1,6 @@
 {
   "name": "fonths",
-  "version": "2.12.3",
+  "version": "2.12.4",
   "description": "Fonths 2.12 — High-performance Tauri v2 + Rust 1.100 (2024 edition) + Google Fontations (read-fonts + skrifa + harfrust) typeface manager.",
   "sideEffects": false,
   "type": "module",

@@ -3685,7 +3685,7 @@ mod c253_tests {
     }
 
     /// Minimal SFNT with a `maxp` table carrying `glyphs`.
-    fn sfnt_with_glyphs(glyphs: u16) -> Vec<u8> {
+    pub(super) fn sfnt_with_glyphs(glyphs: u16) -> Vec<u8> {
         let mut b = vec![0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00];
         b.extend_from_slice(b"maxp");
         b.extend_from_slice(&[0, 0, 0, 0]);
@@ -5270,6 +5270,79 @@ mod c263_tests {
             "unregister_keep_stage must drop deactivated entry case-insensitively"
         );
         assert!(stage_file.is_file(), "stage file must remain warm on disk");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn verified_full_source_skips_false_glyph_outlier_and_self_heals() {
+        // Lekton / News Cycle shape: official Google download-list static faces legitimately have
+        // italic/bold glyph counts < 50% of Regular (e.g. 191 vs 654). Without `.full-source`,
+        // an outlier must STILL be flagged; with verified `.full-source = download-list`, it must
+        // NOT be falsely flagged and `heal_preexisting_google_plan` must restore `.complete`.
+        let root = temp_v2_dir("lekton-full-source");
+        let dir = root.join("Lekton");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("lekton-400-normal.ttf"), c253_tests::sfnt_with_glyphs(654)).unwrap();
+        fs::write(dir.join("lekton-700-normal.ttf"), c253_tests::sfnt_with_glyphs(654)).unwrap();
+        fs::write(dir.join("lekton-400-italic.ttf"), c253_tests::sfnt_with_glyphs(191)).unwrap();
+        write_google_planned(
+            &dir,
+            &[
+                "lekton-400-normal.ttf".into(),
+                "lekton-700-normal.ttf".into(),
+                "lekton-400-italic.ttf".into(),
+            ],
+        );
+
+        assert!(
+            dir_has_undersized_google_static(&dir, "Lekton"),
+            "without .full-source, <50% glyph outlier must still be flagged"
+        );
+
+        crate::gfsource::set_full_source(&dir, crate::gfsource::ListingSource::Manifest);
+        assert!(
+            !dir_has_undersized_google_static(&dir, "Lekton"),
+            "verified .full-source=download-list must not false-flag official italic glyph ratios"
+        );
+        heal_preexisting_google_plan(&dir, "Lekton");
+        assert!(dir_is_complete(&dir), "heal_preexisting_google_plan should stamp .complete");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cdn_sync_treats_intact_soft_emoji_and_healed_full_source_as_up_to_date() {
+        let root = temp_v2_dir("cdn-sync-soft-emoji");
+        let google_dir = google_container_path(&root);
+
+        // Soft emoji without .complete and without .settled-add-zero, holding an intact >=256KB TTF:
+        let noto = google_dir.join("Noto Emoji");
+        fs::create_dir_all(&noto).unwrap();
+        let mut big_ttf = c253_tests::sfnt_with_glyphs(2000);
+        big_ttf.resize(300 * 1024, 0);
+        fs::write(noto.join("NotoEmoji-VariableFont_wght.ttf"), &big_ttf).unwrap();
+        fs::write(noto.join(".cdn-revision"), "rev-1").unwrap();
+
+        let mut rev_same = HashMap::new();
+        rev_same.insert("noto emoji".to_string(), "rev-1".to_string());
+        let (checked, outdated, incomplete) =
+            find_google_families_needing_cdn_update_in(&root, &rev_same, false);
+        assert_eq!(checked, 1);
+        assert!(outdated.is_empty(), "matching revision must not be outdated: {outdated:?}");
+        assert!(
+            incomplete.is_empty(),
+            "intact >=256KB soft emoji must not trigger always-sync incomplete loop: {incomplete:?}"
+        );
+        assert!(!dir_is_complete(&noto), "cdn check must not fabricate bare .complete on soft emoji");
+
+        // Genuine revision bump must still be detected as outdated:
+        let mut rev_newer = HashMap::new();
+        rev_newer.insert("noto emoji".to_string(), "rev-2".to_string());
+        let (_, outdated2, incomplete2) =
+            find_google_families_needing_cdn_update_in(&root, &rev_newer, false);
+        assert_eq!(outdated2, vec!["Noto Emoji".to_string()]);
+        assert!(incomplete2.is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }

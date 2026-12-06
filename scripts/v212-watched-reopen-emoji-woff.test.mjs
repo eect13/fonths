@@ -50,8 +50,8 @@ test("v2.12.0 local/watched multi-cut registration, local retry, reopen adoption
   assert.match(osActivate, /localToRetry/);
   assert.match(osActivate, /googleCapped/);
 
-  // 3. Sidebar Settled readout and Settled card badge show for un-activatable fonts (e.g. Gidugu)
-  assert.match(sidebar, /const settledCount = useFontStore\(\(s\) => s\.settledFamilies\.length\);/);
+  // 3. Sidebar Settled readout and Settled card badge use unified visibleSettledFamilies helper + store settled state
+  assert.match(sidebar, /const settledCount = useMemo\(\s*\(\) => visibleSettledFamilies\(settledFamilies, diskFamilySet, sessionSettledSet\)\.length,/);
   assert.match(card, /const settled = settledInStore && !activated;/);
 
   // 4. Card drag grip sits in top-left header corner without overlapping middle specimen text

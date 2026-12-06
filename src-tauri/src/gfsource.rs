@@ -864,6 +864,22 @@ pub fn dir_has_full_source(dir: &Path) -> bool {
     dir.join(FULL_SOURCE_MARKER).exists()
 }
 
+/// True when `.full-source` explicitly records a verified full listing (`download-list` or `google-fonts-repo`)
+/// and `.web-build` is absent. Official Google families legitimately include smaller italic/bold faces
+/// (e.g. `Lekton-Italic`, `NewsCycle-Bold`) with `< 50%` glyph counts that are NOT css2 cut-downs.
+pub fn dir_has_verified_full_source(dir: &Path) -> bool {
+    if dir_is_web_build(dir) {
+        return false;
+    }
+    std::fs::read_to_string(dir.join(FULL_SOURCE_MARKER))
+        .ok()
+        .map(|s| {
+            let t = s.trim();
+            t == ListingSource::Manifest.label() || t == ListingSource::Repo.label()
+        })
+        .unwrap_or(false)
+}
+
 pub fn set_full_source(dir: &Path, src: ListingSource) {
     let _ = std::fs::write(dir.join(FULL_SOURCE_MARKER), src.label().as_bytes());
 }

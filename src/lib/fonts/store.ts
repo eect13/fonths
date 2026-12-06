@@ -198,6 +198,9 @@ interface FontState extends PersistedSlice {
   /** Known GDI-incapable on disk (Add=0) — calm Settled, never Activated. */
   settledFamilies: string[];
   settledFamilySet: Set<string>;
+  /** Families that genuinely settled via Add=0 during this app session (preserved across disk honesty scans). */
+  sessionSettledFamilies: string[];
+  sessionSettledSet: Set<string>;
   systemFonts: FontRecord[];
   systemBusy: boolean;
   activatedSet: Set<string>;
@@ -246,6 +249,7 @@ interface FontState extends PersistedSlice {
   applyDiskStatusHonesty: (rows: { name: string; has_variable?: boolean; hasVariable?: boolean; settled?: boolean; incomplete?: boolean }[]) => void;
   setSettledFamilies: (names: string[]) => void;
   addSettledFamilies: (names: string[]) => void;
+  recordSessionSettled: (names: string[]) => void;
   setSystemFonts: (fonts: FontRecord[]) => void;
   setSystemBusy: (value: boolean) => void;
   autoHideDuplicates: boolean;
@@ -513,6 +517,26 @@ function withSettled(names: string[]) {
   return { settledFamilies, settledFamilySet };
 }
 
+function withSessionSettled(names: string[]) {
+  const sessionSettledFamilies: string[] = [];
+  const sessionSettledSet = new Set<string>();
+  for (const raw of names) {
+    const t = raw.trim();
+    if (!t) continue;
+    const key = t.toLowerCase();
+    if (sessionSettledSet.has(key)) continue;
+    sessionSettledSet.add(key);
+    sessionSettledFamilies.push(t);
+  }
+  return { sessionSettledFamilies, sessionSettledSet };
+}
+
+/**
+ * Visible/countable Settled families across Sidebar and Toasts:
+ * re-exported from settled-visibility.ts so pure Node test runners can import it cleanly.
+ */
+export { visibleSettledFamilies } from "./settled-visibility";
+
 function stripLegacySeedActivation(activated: string[] | undefined, localCount: number): string[] {
   const list = activated ?? [];
   if (localCount > 0) return list;
@@ -687,6 +711,7 @@ export const useFontStore = create<FontState>()(
       previewAxes: {},
       ...withDisk([]),
       ...withSettled([]),
+      ...withSessionSettled([]),
       systemFonts: [],
       systemBusy: false,
       autoHideDuplicates: false,
@@ -927,6 +952,9 @@ export const useFontStore = create<FontState>()(
               set((s) => ({
                 ...withPending([...s.pendingActivate, id]),
                 ...withSettled(s.settledFamilies.filter((n) => n.trim().toLowerCase() !== famKey)),
+                ...withSessionSettled(
+                  s.sessionSettledFamilies.filter((n) => n.trim().toLowerCase() !== famKey),
+                ),
               }));
               // 1.0.206f: clear Rust session_gdi_refused BEFORE Activate so soft
               // early-skip does not return AddReturnedZero without Add (Skye P1 HOLD).
@@ -1116,7 +1144,12 @@ export const useFontStore = create<FontState>()(
           ...withPending(s.pendingActivate.filter((id) => !add.includes(id))),
           ...withPendingDeactivate(s.pendingDeactivate.filter((id) => !add.includes(id))),
           ...(liveFamKeys.size
-            ? withSettled(s.settledFamilies.filter((n) => !liveFamKeys.has(n.trim().toLowerCase())))
+            ? {
+                ...withSettled(s.settledFamilies.filter((n) => !liveFamKeys.has(n.trim().toLowerCase()))),
+                ...withSessionSettled(
+                  s.sessionSettledFamilies.filter((n) => !liveFamKeys.has(n.trim().toLowerCase())),
+                ),
+              }
             : {}),
         }));
         const locals = get().localFonts;
@@ -1274,6 +1307,11 @@ export const useFontStore = create<FontState>()(
           if (!names.length) return s;
           return withSettled([...s.settledFamilies, ...names]);
         }),
+      recordSessionSettled: (names) =>
+        set((s) => {
+          if (!names.length) return s;
+          return withSessionSettled([...s.sessionSettledFamilies, ...names]);
+        }),
       applyDiskStatusHonesty: (rows) =>
         set((s) => {
           const vf = new Set<string>();
@@ -1290,6 +1328,16 @@ export const useFontStore = create<FontState>()(
           // Soft emoji Settled comes from Scan rows (`settled:true` only with `.settled-add-zero` provenance) —
           // never always-seed soft (would skip try-Add / cold-boot "Library complete" lie).
           for (const e of KNOWN_GDI_SESSION_INCAPABLE) settledNames.push(e.family);
+          // Preserve families that genuinely settled via Add=0 earlier in this session unless now live.
+          const liveFamKeys = new Set<string>();
+          for (const id of s.activated) {
+            const f = findFont(id, s.localFonts, s.googleFonts);
+            if (f) liveFamKeys.add(f.family.trim().toLowerCase());
+          }
+          const keptSession = s.sessionSettledFamilies.filter(
+            (n) => !liveFamKeys.has(n.trim().toLowerCase()),
+          );
+          for (const n of keptSession) settledNames.push(n);
           const googleFonts = s.googleFonts.map((font) => {
             const onDiskVf = vf.has(font.family.trim().toLowerCase());
             if (onDiskVf) {
@@ -1299,7 +1347,7 @@ export const useFontStore = create<FontState>()(
             if (!font.variable && !font.axes?.length) return font;
             return { ...font, variable: false, axes: undefined };
           });
-          return { googleFonts, ...withSettled(settledNames) };
+          return { googleFonts, ...withSettled(settledNames), ...withSessionSettled(keptSession) };
         }),
       addDiskFamilies: (names) =>
         set((s) => {

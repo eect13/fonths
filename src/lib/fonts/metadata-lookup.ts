@@ -1,6 +1,6 @@
 import { isItalicOnlyFace } from "./axes.ts";
 import { refineLicense } from "./license.ts";
-import { inferLocalStyle, UNTRUSTED_FONT_SOURCES } from "./style-tags.ts";
+import { canonicalTags, inferLocalStyle, UNTRUSTED_FONT_SOURCES } from "./style-tags.ts";
 import type {
   FontCategory,
   FontLicense,
@@ -138,6 +138,53 @@ const CURATED_ENTRIES: CuratedEntry[] = [
   { family: "Rockwell", category: "serif", tags: ["slab"], license: "commercial", licenseName: "Monotype Proprietary License", foundry: "Monotype" },
   { family: "Courier New", category: "mono", tags: ["coding"], license: "commercial", licenseName: "Monotype Proprietary License", foundry: "Monotype" },
   { family: "Berkeley Mono", category: "mono", tags: ["coding", "technical"], license: "commercial", licenseName: "U.S. Graphics Commercial License", foundry: "U.S. Graphics" },
+
+  // Expanded modern commercial, studio & branding foundry staples
+  { family: "Circular", category: "sans", tags: ["geometric"], license: "commercial", licenseName: "Lineto Commercial License", foundry: "Lineto" },
+  { family: "Apercu", category: "sans", tags: ["grotesque", "humanist"], license: "commercial", licenseName: "Colophon Foundry License", foundry: "Colophon Foundry" },
+  { family: "Sohne", category: "sans", tags: ["neo-grotesque"], license: "commercial", licenseName: "Klim Type Foundry License", foundry: "Klim Type Foundry" },
+  { family: "Söhne", category: "sans", tags: ["neo-grotesque"], license: "commercial", licenseName: "Klim Type Foundry License", foundry: "Klim Type Foundry" },
+  { family: "GT America", category: "sans", tags: ["grotesque"], license: "commercial", licenseName: "Grilli Type Commercial License", foundry: "Grilli Type" },
+  { family: "Neue Haas Grotesk", category: "sans", tags: ["neo-grotesque"], license: "commercial", licenseName: "Linotype / Commercial Type License", foundry: "Linotype" },
+  { family: "Graphik", category: "sans", tags: ["neo-grotesque"], license: "commercial", licenseName: "Commercial Type License", foundry: "Commercial Type" },
+  { family: "Founders Grotesk", category: "sans", tags: ["grotesque"], license: "commercial", licenseName: "Klim Type Foundry License", foundry: "Klim Type Foundry" },
+  { family: "PP Neue Montreal", category: "sans", tags: ["neo-grotesque"], license: "commercial", licenseName: "Pangram Pangram License", foundry: "Pangram Pangram" },
+  { family: "Brandon Grotesque", category: "sans", tags: ["geometric", "humanist"], license: "commercial", licenseName: "HVD Fonts Commercial License", foundry: "HVD Fonts" },
+  { family: "Museo", category: "serif", tags: ["slab"], license: "commercial", licenseName: "exljbris Commercial License", foundry: "exljbris" },
+  { family: "Museo Sans", category: "sans", tags: ["geometric", "humanist"], license: "commercial", licenseName: "exljbris Commercial License", foundry: "exljbris" },
+  { family: "Trade Gothic", category: "sans", tags: ["grotesque"], license: "commercial", licenseName: "Linotype Commercial License", foundry: "Linotype" },
+  { family: "Gill Sans", category: "sans", tags: ["humanist"], license: "commercial", licenseName: "Monotype Commercial License", foundry: "Monotype" },
+  { family: "Century Gothic", category: "sans", tags: ["geometric"], license: "commercial", licenseName: "Monotype Commercial License", foundry: "Monotype" },
+  { family: "Franklin Gothic", category: "sans", tags: ["grotesque"], license: "commercial", licenseName: "Commercial Foundry License", foundry: "ITC / URW" },
+  { family: "Optima", category: "sans", tags: ["humanist"], license: "commercial", licenseName: "Linotype Commercial License", foundry: "Linotype" },
+  { family: "Palatino", category: "serif", tags: ["editorial"], license: "commercial", licenseName: "Linotype Commercial License", foundry: "Linotype" },
+  { family: "Futura PT", category: "sans", tags: ["geometric"], license: "commercial", licenseName: "ParaType Commercial License", foundry: "ParaType" },
+  { family: "TT Norms", category: "sans", tags: ["geometric"], license: "commercial", licenseName: "TypeType Commercial License", foundry: "TypeType" },
+  { family: "Cera Pro", category: "sans", tags: ["geometric"], license: "commercial", licenseName: "TypeMates Commercial License", foundry: "TypeMates" },
+  { family: "Nexa", category: "sans", tags: ["geometric"], license: "commercial", licenseName: "Fontfabric Commercial License", foundry: "Fontfabric" },
+  { family: "Akkurat", category: "sans", tags: ["neo-grotesque"], license: "commercial", licenseName: "Lineto Commercial License", foundry: "Lineto" },
+  { family: "Canela", category: "serif", tags: ["editorial", "didone"], license: "commercial", licenseName: "Commercial Type License", foundry: "Commercial Type" },
+  { family: "Recife", category: "serif", tags: ["editorial"], license: "commercial", licenseName: "Displaay Commercial License", foundry: "Displaay" },
+
+  // Expanded Apple / Windows OS core staples
+  { family: "SF Compact", category: "sans", tags: ["neo-grotesque"], license: "commercial", licenseName: "Apple Font License", foundry: "Apple" },
+  { family: "New York", category: "serif", tags: ["editorial"], license: "commercial", licenseName: "Apple Font License", foundry: "Apple" },
+  { family: "Calibri", category: "sans", tags: ["humanist"], license: "commercial", licenseName: "Microsoft Proprietary License", foundry: "Microsoft" },
+  { family: "Cambria", category: "serif", tags: ["editorial"], license: "commercial", licenseName: "Microsoft Proprietary License", foundry: "Microsoft" },
+  { family: "Consolas", category: "mono", tags: ["coding"], license: "commercial", licenseName: "Microsoft Proprietary License", foundry: "Microsoft" },
+  { family: "Bahnschrift", category: "sans", tags: ["grotesque", "technical"], license: "commercial", licenseName: "Microsoft Proprietary License", foundry: "Microsoft" },
+  { family: "Verdana", category: "sans", tags: ["humanist"], license: "commercial", licenseName: "Microsoft Proprietary License", foundry: "Microsoft" },
+  { family: "Tahoma", category: "sans", tags: ["humanist"], license: "commercial", licenseName: "Microsoft Proprietary License", foundry: "Microsoft" },
+  { family: "Trebuchet MS", category: "sans", tags: ["humanist"], license: "commercial", licenseName: "Microsoft Proprietary License", foundry: "Microsoft" },
+  { family: "Impact", category: "display", tags: ["grotesque", "condensed"], license: "commercial", licenseName: "Monotype Proprietary License", foundry: "Monotype" },
+  { family: "Comic Sans MS", category: "handwriting", tags: ["rounded", "handwritten"], license: "commercial", licenseName: "Microsoft Proprietary License", foundry: "Microsoft" },
+
+  // Expanded open-source staples
+  { family: "OpenDyslexic", category: "sans", tags: ["accessible", "humanist"], license: "free", licenseName: "BitStream Vera / CC0 License", foundry: "Abbie Gonzalez" },
+  { family: "Fira Sans", category: "sans", tags: ["humanist"], license: "free", licenseName: "SIL Open Font License 1.1", foundry: "Mozilla / Carrois" },
+  { family: "Fira Mono", category: "mono", tags: ["coding"], license: "free", licenseName: "SIL Open Font License 1.1", foundry: "Mozilla / Carrois" },
+  { family: "Roboto Flex", category: "sans", tags: ["neo-grotesque"], license: "free", licenseName: "SIL Open Font License 1.1", foundry: "Font Bureau / Google" },
+  { family: "IBM Plex Sans Condensed", category: "sans", tags: ["grotesque", "condensed"], license: "free", licenseName: "SIL Open Font License 1.1", foundry: "IBM" },
 ];
 
 const UNTRUSTED_SOURCE_MATCHERS = UNTRUSTED_FONT_SOURCES.map((label) => ({
@@ -326,14 +373,22 @@ function canSafelyFillFoundry(
   return (compactEmb.length <= 5 && VENDOR_ALIASES[compactEmb]?.includes(compactCand)) || false;
 }
 
-const STRUCTURAL_OPENTYPE_TAGS = new Set([
+export const STRUCTURAL_OPENTYPE_TAGS = new Set([
   "condensed",
-  "expanded",
-  "monospace",
   "slab",
-  "high-contrast",
-  "low-contrast",
-  "large-x-height",
+  "coding",
+  "rounded",
+  "didone",
+  "editorial",
+  "symbols",
+  "ligatures",
+  "color",
+  "emoji",
+  "brush",
+  "blackletter",
+  "pixel",
+  "retro",
+  "handwritten",
 ]);
 
 function collectVerifiedStructuralTags(font: FontRecord, untrustedSource?: string): string[] {
@@ -727,9 +782,16 @@ function alignFamilySiblings(
     const key = normalizeLookupFamilyKey(f.family);
     const consensus = key ? bestByNorm.get(key) : undefined;
     if (!consensus) continue;
-    if (!cur) continue;
     const untrusted = detectUntrustedFontSource(f);
-    const updated: FontMetadataCorrection = { ...cur };
+    const baseSource: MetadataCorrectionSource =
+      consensus.source === "manual" ? "curated-catalog" : consensus.source;
+    const updated: FontMetadataCorrection = cur
+      ? { ...cur }
+      : {
+          source: baseSource,
+          reason: consensus.reason ?? `Aligned with family sibling (${f.family})`,
+          updatedAt: consensus.updatedAt || Date.now(),
+        };
     if (
       !updated.foundry &&
       consensus.foundry &&
@@ -754,7 +816,21 @@ function alignFamilySiblings(
       updated.license = consensus.license;
       if (consensus.licenseName) updated.licenseName = consensus.licenseName;
     }
-    corrections[f.id] = updated;
+    if (consensus.tags?.length) {
+      const ownStructural = collectVerifiedStructuralTags(f, untrusted);
+      const familyBase = consensus.tags.filter((t) => !STRUCTURAL_OPENTYPE_TAGS.has(t) || t !== "condensed");
+      const mergedTags = canonicalTags([
+        ...(updated.tags ?? []),
+        ...familyBase,
+        ...ownStructural,
+      ]);
+      if (mergedTags.length > 0 && !canonicalTagSetEqual(f.tags, mergedTags)) {
+        updated.tags = mergedTags;
+      }
+    }
+    if (cur || hasFieldCorrection(updated, f)) {
+      corrections[f.id] = updated;
+    }
   }
 }
 
@@ -791,6 +867,23 @@ export function previewBatchMetadataLookup(
     const res = evaluateFontLookup(font, lookup);
     evalMeta.set(font.id, res);
     if (res.untrustedSource) untrusted += 1;
+    if (prev?.source === "trusted-web") {
+      // Preserve verified live-web metadata (designer, reason, category, license, foundry, tags)
+      // while letting offline evaluation only fill fields missing from the live-web record.
+      if (res.correction) {
+        const mergedTags = canonicalTags([
+          ...(prev.tags ?? []),
+          ...(res.correction.tags ?? []),
+        ]);
+        draft[font.id] = {
+          ...res.correction,
+          ...prev,
+          ...(mergedTags.length ? { tags: mergedTags } : {}),
+          ...(prev.note ? { note: prev.note } : {}),
+        };
+      }
+      continue;
+    }
     if (res.correction) {
       draft[font.id] = {
         ...res.correction,
@@ -819,7 +912,7 @@ export function previewBatchMetadataLookup(
         ...(res?.untrustedSource ? { untrustedSource: res.untrustedSource } : {}),
         ...(res?.matchedCatalogFamily ? { matchedCatalogFamily: res.matchedCatalogFamily } : {}),
       });
-    } else if (!res?.matchedCatalogFamily) {
+    } else if (!res?.matchedCatalogFamily && correction?.source !== "trusted-web") {
       unmatchedFonts.push(font);
     }
   }
@@ -859,6 +952,22 @@ export function lookupAllLocalMetadata(
     if (prev?.source === "manual") {
       if (res.untrustedSource && !prev.untrustedSource) {
         nextCorrections[font.id] = { ...prev, untrustedSource: res.untrustedSource };
+      }
+      continue;
+    }
+
+    if (prev?.source === "trusted-web") {
+      if (res.correction) {
+        const mergedTags = canonicalTags([
+          ...(prev.tags ?? []),
+          ...(res.correction.tags ?? []),
+        ]);
+        nextCorrections[font.id] = {
+          ...res.correction,
+          ...prev,
+          ...(mergedTags.length ? { tags: mergedTags } : {}),
+          ...(prev.note ? { note: prev.note } : {}),
+        };
       }
       continue;
     }

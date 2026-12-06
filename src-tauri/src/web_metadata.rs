@@ -154,8 +154,26 @@ pub fn fontsource_slug(family: &str) -> String {
 }
 
 pub fn map_google_category(raw: Option<&str>, stroke: Option<&str>, cls: &[String]) -> Option<String> {
-    let lower = raw.unwrap_or("").trim().to_ascii_uppercase();
-    let stroke_l = stroke.unwrap_or("").trim().to_ascii_uppercase();
+    let lower = raw
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase()
+        .replace([' ', '-'], "_");
+    let stroke_l = stroke
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase()
+        .replace([' ', '-'], "_");
+    if lower.contains("SYMBOL")
+        || lower == "ICONS"
+        || lower == "ICON"
+        || cls.iter().any(|c| {
+            let cu = c.trim().to_ascii_uppercase();
+            cu == "SYMBOLS" || cu == "SYMBOL" || cu == "ICONS"
+        })
+    {
+        return Some("icons".into());
+    }
     if lower.contains("MONOSPACE") || cls.iter().any(|c| c.eq_ignore_ascii_case("Monospace")) {
         return Some("mono".into());
     }
@@ -165,7 +183,10 @@ pub fn map_google_category(raw: Option<&str>, stroke: Option<&str>, cls: &[Strin
     if lower.contains("DISPLAY") {
         return Some("display".into());
     }
-    if lower == "SERIF" || stroke_l.contains("SERIF") && !stroke_l.contains("SANS") {
+    if lower == "SERIF"
+        || lower == "SLAB_SERIF"
+        || (stroke_l.contains("SERIF") && !stroke_l.contains("SANS"))
+    {
         return Some("serif".into());
     }
     if lower == "SANS_SERIF" || stroke_l.contains("SANS") {
@@ -263,12 +284,25 @@ fn fetch_google_directory() -> Option<(HashMap<String, GoogleDirEntry>, HashMap<
             })
             .unwrap_or_default();
         let stroke = item.get("stroke").and_then(|v| v.as_str());
-        let category = map_google_category(
+        let mut category = map_google_category(
             item.get("category").and_then(|v| v.as_str()),
             stroke,
             &classifications,
         );
-        let lic = map_spdx_open_license(item.get("license").and_then(|v| v.as_str()));
+        let fam_lower = family.to_ascii_lowercase();
+        let is_emoji = fam_lower.contains("emoji");
+        let is_material_icons = fam_lower.starts_with("material icons")
+            || fam_lower.starts_with("material symbols");
+        if is_emoji || is_material_icons {
+            category = Some("icons".into());
+        }
+        let lic = map_spdx_open_license(item.get("license").and_then(|v| v.as_str())).or_else(|| {
+            if item.get("isOpenSource").and_then(|v| v.as_bool()) == Some(true) {
+                Some(("free".into(), "Open Font License (Google Fonts)".into()))
+            } else {
+                None
+            }
+        });
         let designers: Vec<String> = item
             .get("designers")
             .and_then(|v| v.as_array())
@@ -279,13 +313,52 @@ fn fetch_google_directory() -> Option<(HashMap<String, GoogleDirEntry>, HashMap<
             })
             .unwrap_or_default();
         let mut tags = Vec::new();
-        if stroke.map(|s| s.eq_ignore_ascii_case("SLAB_SERIF")).unwrap_or(false)
+        let stroke_norm = stroke
+            .unwrap_or("")
+            .trim()
+            .to_ascii_uppercase()
+            .replace([' ', '-'], "_");
+        if stroke_norm == "SLAB_SERIF"
             || classifications.iter().any(|c| c.eq_ignore_ascii_case("Slab Serif"))
         {
             tags.push("slab".to_string());
         }
         if category.as_deref() == Some("mono") {
             tags.push("coding".to_string());
+        }
+        if is_emoji {
+            tags.push("emoji".to_string());
+        }
+        if classifications.iter().any(|c| c.eq_ignore_ascii_case("Symbols"))
+            || category.as_deref() == Some("icons") && !is_emoji
+        {
+            tags.push("symbols".to_string());
+        }
+        if item
+            .get("colorCapabilities")
+            .and_then(|v| v.as_array())
+            .map(|arr| !arr.is_empty())
+            .unwrap_or(false)
+        {
+            tags.push("color".to_string());
+        }
+        if item.get("isNoto").and_then(|v| v.as_bool()) == Some(true)
+            || fam_lower.starts_with("noto ")
+        {
+            tags.push("noto".to_string());
+        }
+        if item
+            .get("axes")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter().any(|ax| {
+                    ax.get("tag").and_then(|t| t.as_str()) == Some("wdth")
+                        && ax.get("min").and_then(|m| m.as_f64()).is_some_and(|m| m <= 85.0)
+                })
+            })
+            .unwrap_or(false)
+        {
+            tags.push("condensed".to_string());
         }
         let entry = GoogleDirEntry {
             family: family.to_string(),
@@ -544,5 +617,21 @@ mod tests {
         );
         assert!(build_trusted_search_url("dafont", "Amulya").is_err());
         assert!(build_trusted_search_url("google", "   ").is_err());
+    }
+
+    #[test]
+    fn google_metadata_category_and_symbols_mapping() {
+        assert_eq!(map_google_category(Some("Sans Serif"), None, &[]), Some("sans".into()));
+        assert_eq!(map_google_category(Some("SANS_SERIF"), None, &[]), Some("sans".into()));
+        assert_eq!(map_google_category(Some("Serif"), Some("Slab Serif"), &[]), Some("serif".into()));
+        assert_eq!(map_google_category(Some("Slab Serif"), None, &[]), Some("serif".into()));
+        assert_eq!(
+            map_google_category(Some("Sans Serif"), None, &[String::from("Symbols")]),
+            Some("icons".into())
+        );
+        assert_eq!(
+            map_google_category(Some("Symbols"), None, &[]),
+            Some("icons".into())
+        );
     }
 }

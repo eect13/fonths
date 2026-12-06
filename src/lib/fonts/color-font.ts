@@ -69,6 +69,7 @@ export function primaryColorKind(kinds: ColorKind[], family?: string): ColorKind
   if (kinds.includes("colrv0")) return "colrv0";
   if (kinds.includes("sbix")) return "sbix";
   if (family && /color emoji/i.test(family)) return "colrv1";
+  if (family && /\bnoto emoji\b/i.test(family)) return "none";
   if (family && isEmojiFamily(family)) return "cbdt";
   return "none";
 }
@@ -149,8 +150,9 @@ export function takeColorNotice(font: Pick<FontRecord, "id" | "family">, where: 
 }
 
 export function guessGoogleColorKind(family: string): ColorKind {
-  const n = family.toLowerCase();
+  const n = family.trim().toLowerCase();
   if (n.includes("noto color emoji")) return "colrv1";
+  if (n === "noto emoji") return "none";
   if (n.includes("emoji")) return "cbdt";
   if (
     n === "nabla" ||

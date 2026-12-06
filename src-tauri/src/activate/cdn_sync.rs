@@ -201,7 +201,12 @@ pub fn find_google_families_needing_cdn_update_in(
             {
                 return Some(CdnDirStatus::UpToDate);
             }
-            if !dir_is_complete(dir) || !dir_has_any_intact_font(dir) {
+            if !dir_is_complete(dir) && !family_soft_try_add_then_settle(&family) {
+                heal_preexisting_google_plan(dir, &family);
+            }
+            let soft_emoji_complete =
+                family_soft_try_add_then_settle(&family) && soft_emoji_full_face_ok(dir, &family);
+            if (!dir_is_complete(dir) && !soft_emoji_complete) || !dir_has_any_intact_font(dir) {
                 return Some(CdnDirStatus::Incomplete(family));
             }
             if force {

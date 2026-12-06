@@ -899,7 +899,11 @@ export function FontInspector() {
                     weight: font.variable ? (axisStyle.fontWeight ?? weight) : weight,
                     smcp: Boolean(features.smcp),
                   }),
-                  ...(colorKindOf(font) !== "none" ? { fontPalette: "normal", fontVariantEmoji: "emoji" as const } : {}),
+                  ...(colorKindOf(font) !== "none"
+                    ? { fontPalette: "normal", fontVariantEmoji: "emoji" as const }
+                    : /emoji/i.test(font.family) || font.script === "emoji"
+                      ? { fontVariantEmoji: "text" as const }
+                      : {}),
                 }}
               >
                 {specimenLines ? <ArabicPreviewText lines={specimenLines} /> : previewText}

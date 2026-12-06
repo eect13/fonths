@@ -1,4 +1,4 @@
-# Fonths 2.12.3
+# Fonths 2.12.4
 
 A high-performance, zero-background-RAM Windows desktop font manager built with **Tauri v2 (Rust 1.100.0, edition 2024)**, **100% pure-Rust Google Fontations (`read-fonts` + `skrifa`) + `harfrust` + `tiny-skia`**, **`rayon`**, a **zero-copy `font://` custom URI protocol**, and **React 19 + Vite 8 Rolldown**. Scan, inspect, preview with 100% OpenType fidelity, organize, and activate Google Fonts and local typefaces in **Adobe Photoshop / Illustrator / InDesign, Microsoft Word, Affinity, CorelDRAW, and Figma**—**without permanently installing them into `C:\Windows\Fonts`**.
 
@@ -6,10 +6,10 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 
 ---
 
-## Core Architecture (v2.12.3)
+## Core Architecture (v2.12.4)
 
 - **Zero-RAM Instant Activation & Isolated Staging (`session_stage.rs`, `activate/session.rs`, `activate/winfont.rs`, `activate/mod.rs`):** Keeps activated fonts live via per-user `HKCU\...\Fonts` + isolated staging copies in `%LOCALAPPDATA%\Fonths\gdi-maps` (`0 MB` idle RAM, `< 20 ms` cold reopen adoption, diff-only registry sync), plus optional **Headless Tray Daemon** and **Temporary Session Only** modes.
-- **Official Google Fonts Catalog, Rich Typographic Tags & Style Classification (`google-catalog.json`, `google-style.json`, `style-tags.ts`, `google_cdn.rs`):** Ships `1,961` official Google Fonts (`567` variable) enriched with official `google/fonts` typographic tag scores across `23` canonical tags, accurate `script` vs `handwritten` vs `blackletter`/`brush`/`pixel`/`retro` classification, a clean `Icons` style (`24` symbol/emoji/music/barcode families), conditional `ETag`/`304` checks, per-folder `.cdn-revision` markers in `Documents\Fonths\Providers\Google\`, non-destructive CDN refresh queueing, auto-healed Emoji outlines, and always-visible `Live · Settled · Google · Disk` counts + `Settled` badges.
+- **Official Google Fonts Catalog, Rich Typographic Tags & Style Classification (`google-catalog.json`, `google-style.json`, `style-tags.ts`, `google_cdn.rs`, `cdn_sync.rs`):** Ships `1,961` official Google Fonts (`567` variable) enriched with official `google/fonts` typographic tag scores across `23` canonical tags, accurate `script` vs `handwritten` vs `blackletter`/`brush`/`pixel`/`retro` classification, a clean `Icons` style (`24` symbol/emoji/music/barcode families), conditional `ETag`/`304` checks, `.full-source`-aware integrity checks without false-positive glyph-outlier re-sync loops, unified `Settled` counts across Sidebar & Toasts, monochrome `Noto Emoji` outline previews, and RTL card clearance.
 - **Native Previews for All 213 Noto Families & Upright Dual-VF Naming (`scripts.ts`, `primary-script.ts`, `axes.ts`, `loader.ts`):** Every Noto family (`Noto Sans`, `Noto Sans Display`, `Noto Sans Mono`, `Noto Serif Display`, RTL `Noto Rashi Hebrew`, symbols/math/music, and all 127 specialized historical/regional Noto scripts via embedded native `unicode-range` specimens) renders in its real script, while dual-VF families (`Crimson Pro`, `Advent Pro`, etc.) default cleanly to upright roman display names and faces.
 - **Smart Watched Folders & Lossless WOFF/WOFF2 Support (`watch-folder.ts`, `import-options.ts`, `import-options-dialog.tsx`, `folder-tree.tsx`, `library-grid.tsx`, `parse.rs`):** Links external folders in place with native Rust directory scans (`list_watch_folder_native`), SHA-256 `mtime` replacement guards, complete family face/weight preservation across narrow/condensed/book cuts, non-mutating lock detection, lossless WOFF/WOFF2 SFNT unpacking into temporary desktop copies (`wuff`), smart cut-slot format priority (`TTF > OTF > TTC > WOFF2 > WOFF`), non-nesting folder guards, confirmed **Stop watching**, **Open in Explorer**, and serialized queued activation/deactivation.
 - **Non-Destructive Metadata Lookup & Duplicates Finder (`metadata-lookup.ts`, `metadata-lookup-dialog.tsx`, `duplicate-pure.ts`, `duplicate-engine.ts`, `duplicate-finder.tsx`):** Repairs local font categories, licenses, foundries, and tags cleanly via overlay records (`Use corrected` / `Only corrected` toggle) with untrusted free-font aggregator warnings, alongside `System > Google Fonts > Local` overlap detection and `rayon`-powered SHA-256 exact-byte deduplication.
@@ -53,7 +53,7 @@ By default (**Zero-RAM Instant mode**), Fonths registers active fonts via **Wind
 
 ## Font Engine Comparison: FontBase vs. MainType vs. NexusFont vs. Fonths
 
-| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.12.3** |
+| Architecture Dimension | FontBase | MainType (High-Logic) | NexusFont | **Fonths 2.12.4** |
 | --- | --- | --- | --- | --- |
 | **Runtime & UI** | Electron (Chromium + Node.js) | Native C++ / Win32 + `FmsService` | Native Delphi / Win32 | **Tauri v2 (Rust 1.100, 2024) + Pure-Rust Fontations/HarfRust + React 19 + Vite 8** |
 | **Watched / Local Folders** | Copies or links into `~/FontBase`; `Providers/Google` | SQLite vault + synced disk folders | In-place folder references | **Strictly in-place Watched Folders + ETag/304 Ask-Before-Sync `Providers\Google` + 1-click VF Optimize** |
@@ -87,8 +87,8 @@ npm run test:desktop
 npx tauri build
 ```
 Installers are written to:
-- `src-tauri/target/release/bundle/nsis/Fonths_2.12.3_x64-setup.exe`
-- `src-tauri/target/release/bundle/msi/Fonths_2.12.3_x64_en-US.msi`
+- `src-tauri/target/release/bundle/nsis/Fonths_2.12.4_x64-setup.exe`
+- `src-tauri/target/release/bundle/msi/Fonths_2.12.4_x64_en-US.msi`
 
 ---
 

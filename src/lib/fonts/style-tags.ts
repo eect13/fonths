@@ -84,7 +84,7 @@ function categoryFromName(hay: string): NameHit | null {
 const EXTRA_TAGS: [RegExp, string][] = [
   [/\b(geometric|futura|avant garde|century gothic|poppins|montserrat|gilroy|circular)\b/i, "geometric"],
   [/\b(humanist|gill sans|myriad|frutiger|verdana|tahoma|source sans|optima)\b/i, "humanist"],
-  [/\b(neo[- ]?grotesque|helvetica|arial|roboto|inter|neue|geist|univers)\b/i, "neo-grotesque"],
+  [/\b(neo[- ]?grotesque|helvetica|arial|roboto(?!\s+slab)|inter|neue|geist|univers)\b/i, "neo-grotesque"],
   [/\b(grotesque|grotesk|akzidenz|franklin gothic)\b/i, "grotesque"],
   [/\b(editorial|garamond|caslon|baskerville|merriweather|eb garamond|crimson|newsreader|lora)\b/i, "editorial"],
   [/\b(condensed|narrow|compressed)\b/i, "condensed"],
@@ -296,7 +296,7 @@ export function tagsForGoogleFamily(
   const raw: string[] = [];
   for (const tag of [...extra, ...inferred.tags]) {
     const t = tag.trim().toLowerCase();
-    if (!t || skip.has(t)) continue;
+    if (!t || skip.has(t) || (category === "icons" && t === "script")) continue;
     raw.push(t);
   }
   return canonicalTags(raw);

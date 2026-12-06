@@ -17,6 +17,7 @@ import { openActivatedFolder } from "@/lib/fonts/os-activate";
 import { openContextMenu, type ContextMenuEntry } from "@/lib/context-menu-bus";
 import { axesForFont, axisStep, defaultWeightForFont, fontDisplayName, formatFvar, hasRealItalic, isItalicOnlyFace, italicPreviewStyle, previewAxisValues, previewWghtAxis, variationStyle } from "@/lib/fonts/axes";
 import { previewSample } from "@/lib/fonts/emoji";
+import { colorKindOf } from "@/lib/fonts/color-font";
 import { scriptDir, scriptLang } from "@/lib/fonts/scripts";
 import { arabicPreviewLines } from "@/lib/fonts/arabic-preview";
 import { ArabicPreviewText } from "./arabic-preview-text";
@@ -349,6 +350,7 @@ export const FontCard = memo(function FontCard({
   const paintFvs = vs?.fontVariationSettings ?? italicCss.fontVariationSettings;
   const paintWeightN = vs?.fontWeight ?? (catalogVf ? cardWeight : defaultWeightForFont(font));
   const resolvedFontStyle = hasSlantOrItalAxis && vs?.fontStyle ? vs.fontStyle : (italicCss.fontStyle ?? vs?.fontStyle);
+  const resolvedColorKind = colorKindOf(font);
   const specimenStyle: CSSProperties = {
     fontFamily: stack,
     fontSize: layout === "list" ? Math.min(preview.fontSize, 48) : preview.fontSize,
@@ -360,9 +362,11 @@ export const FontCard = memo(function FontCard({
     fontStretch: vs?.fontStretch,
     fontSynthesis: catalogVf ? "none" : italicCss.fontSynthesis,
     fontOpticalSizing: vs?.fontOpticalSizing ?? (catalogVf ? "auto" : undefined),
-    ...(font.colorKind && font.colorKind !== "none"
+    ...(resolvedColorKind !== "none"
       ? { fontPalette: "normal", fontVariantEmoji: "emoji" as const }
-      : {}),
+      : /emoji/i.test(font.family) || font.script === "emoji"
+        ? { fontVariantEmoji: "text" as const }
+        : {}),
   };
 
   function applyAxis(tag: string, n: number) {
@@ -550,8 +554,15 @@ export const FontCard = memo(function FontCard({
     </FitSpecimen>
   );
 
+  const isRtlSpecimen = specimenDir === "rtl" || Boolean(arabicLines);
   const specimenPane = (
-    <div className={cn("fm-spec-pane px-4", layout === "list" ? "fm-spec-list" : "fm-spec-grid")}>
+    <div
+      className={cn(
+        "fm-spec-pane px-4",
+        layout === "list" ? "fm-spec-list" : "fm-spec-grid",
+        layout !== "list" && isRtlSpecimen && "fm-spec-rtl",
+      )}
+    >
       {specimen}
       {axisPop}
     </div>

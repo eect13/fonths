@@ -6082,6 +6082,9 @@ fn face_is_glyph_outlier(path: &Path) -> bool {
     let Some(dir) = path.parent() else {
         return false;
     };
+    if gfsource::dir_has_verified_full_source(dir) {
+        return false;
+    }
     let Some(mine) = sfnt_num_glyphs_path(path) else {
         return false;
     };
@@ -6125,6 +6128,9 @@ fn dir_has_undersized_google_static(dir: &Path, family: &str) -> bool {
                 return true;
             }
         }
+    }
+    if gfsource::dir_has_verified_full_source(dir) {
+        return false;
     }
     dir_has_glyph_outlier_cached(dir, &slug)
 }

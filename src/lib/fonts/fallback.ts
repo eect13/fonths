@@ -1,4 +1,5 @@
 import type { FontCategory, FontRecord } from "./types";
+import { colorKindOf } from "./color-font";
 import { scriptKindOf, scriptSampleText, scriptStack } from "./scripts";
 
 function isEmoji(font: Pick<FontRecord, "family" | "tags">) {
@@ -30,9 +31,16 @@ export function previewFallbackSample(
   return scriptSample(font) ?? sample;
 }
 
-export function cssFamilyStack(font: Pick<FontRecord, "family" | "cssFamily" | "category" | "tags" | "script">): string {
+export function cssFamilyStack(
+  font: Pick<FontRecord, "family" | "cssFamily" | "category" | "tags" | "script" | "colorKind">,
+): string {
   const family = font.cssFamily || font.family;
   if (isEmoji(font) || font.script === "emoji") {
+    // Monochrome emoji families (e.g. Google's Noto Emoji) must NOT fall back to Segoe UI Emoji /
+    // Noto Color Emoji, otherwise Chromium substitutes Windows/System color glyphs over outline ones.
+    if (colorKindOf(font) === "none") {
+      return `"${family}", "Segoe UI Symbol", sans-serif`;
+    }
     return `"${family}", "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif`;
   }
   const target = { family, script: font.script };
