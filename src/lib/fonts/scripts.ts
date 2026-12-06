@@ -106,7 +106,7 @@ const META: Record<Exclude<ScriptKind, "latin" | "other">, ScriptMeta> = {
   // Card 36: only chosen from a cmap with no Latin (Latin fonts carry these too).
   cyrillic: { sample: "Привет, мир", subset: "cyrillic", probe: "П", lang: "ru", stack: '"Segoe UI", sans-serif' },
   greek: { sample: "Γειά σου Κόσμε", subset: "greek", probe: "Γ", lang: "el", stack: '"Segoe UI", sans-serif' },
-  symbols: { sample: "★ ♠ ♥ ♦ ♣ ☀ ☁ ✈ ✉ ⚙ ⚡ ✓ → ← ↑ ↓", subset: "symbols", probe: "★", stack: '"Segoe UI Symbol", sans-serif' },
+  symbols: { sample: "☮ ☯ ☸ ☽ ☾ ♀ ♂ ♈ ♉ ♊ ♋ ♌ Ⅰ Ⅱ Ⅲ", subset: "symbols", probe: "☮", stack: '"Segoe UI Symbol", sans-serif' },
   symbols2: { sample: "♔ ♕ ♖ ♗ ♘ ♙ ⚀ ⚁ ⚂ ⚃ ⚄ ⚅ ⣿ ⠿ ⯀ ⯁", subset: "symbols", probe: "♔", stack: '"Segoe UI Symbol", sans-serif' },
   math: { sample: "∑ ∫ ∂ √ ∞ ≈ ≠ ≤ ≥ ± × ÷ ∀ ∃ π Ω", subset: "math", probe: "∑", stack: '"Cambria Math", "Segoe UI Symbol", sans-serif' },
   music: { sample: "𝄞 𝄢 ♩ ♪ ♫ ♬ ♭ ♮ ♯ 𝄐", subset: "music", probe: "𝄞", stack: '"Segoe UI Symbol", sans-serif' },
@@ -214,8 +214,13 @@ const FAMILY: Record<string, ScriptKind> = {
   Phetsarath: "lao",
   Hanuman: "khmer",
   Battambang: "khmer",
+  Chenla: "khmer",
+  Content: "khmer",
   Khmer: "khmer",
   Siemreap: "khmer",
+  "Karla Tamil Inclined": "tamil",
+  "Karla Tamil Upright": "tamil",
+  Ponnala: "telugu",
   Kantumruy: "khmer",
   "Kantumruy Pro": "khmer",
   Padauk: "myanmar",
@@ -262,7 +267,7 @@ const FAMILY: Record<string, ScriptKind> = {
 function notoKind(family: string): ScriptKind | null {
   if (/^Noto\s+Music$/i.test(family)) return "music";
   if (/^Noto\s+Rashi\s+Hebrew$/i.test(family)) return "hebrew";
-  if (/^Noto\s+Znamenny\s+Musical\s+Notation$/i.test(family)) return "other";
+  if (/^Noto\s+(?:Znamenny\s+Musical\s+Notation|Sans\s+Tamil\s+Supplement)$/i.test(family)) return "other";
   if (/^Noto\s+(?:Sans|Serif)\s+(?:Display|Mono|Condensed|UI)$/i.test(family)) return "latin";
   if (/^Noto (Naskh Arabic|Kufi Arabic|Nastaliq Urdu)$/i.test(family)) return "arabic";
   const m = family.match(/^Noto\s+(?:Sans|Serif|Traditional|Fangsong)\s+(.+)$/i);
@@ -317,6 +322,7 @@ function anekOrTiro(family: string): ScriptKind | null {
 
 export function scriptOf(family: string): ScriptKind {
   if (/emoji/i.test(family)) return "emoji";
+  if (CUSTOM_OTHER_KIND.has(family.trim().toLowerCase())) return "other";
   if (FAMILY[family]) return FAMILY[family]!;
   // FORM-S12 §4: Google's primaryScript "Arab" (Alexandria, Mada, Vazirmatn …).
   if (catalogPrimaryScript(family) === "Arab") return "arabic";
@@ -341,7 +347,20 @@ function metaFor(t: ScriptTarget): ScriptMeta | null {
   return META[k];
 }
 
+const CUSTOM_OTHER_KIND = new Set(["allkin"]);
+
+const CUSTOM_SAMPLES: Record<string, string> = {
+  allkin: "\uE000 \uE001 \uE002 \uE003 \uE004 \uE005 \uE006 \uE007 \uE008 \uE009 \uE00A \uE00B",
+  "libre barcode ean13 text": "9780201379624",
+  "noto sans tamil supplement": "𑿀 𑿁 𑿂 𑿃 𑿄 𑿅 𑿆 𑿇 𑿈 𑿉 𑿊 𑿋",
+  "noto sans lycian": "𐊀 𐊁 𐊂 𐊃 𐊄 𐊅 𐊆 𐊇 𐊈 𐊉 𐊊 𐊋",
+  "noto serif dives akuru": "𑤀 𑤂 𑤄 𑤆 𑤉 𑤌 𑤎 𑤐 𑤖 𑤘 𑤙 𑤚",
+  "noto serif dogra": "𑠀 𑠁 𑠂 𑠃 𑠄 𑠅 𑠆 𑠇 𑠈 𑠉 𑠊 𑠋",
+};
+
 export function scriptSampleText(t: ScriptTarget): string | null {
+  const custom = CUSTOM_SAMPLES[familyOf(t).trim().toLowerCase()];
+  if (custom) return custom;
   const meta = metaFor(t);
   if (meta) return meta.sample;
   const noto = catalogNotoSample(familyOf(t));
@@ -351,6 +370,11 @@ export function scriptSampleText(t: ScriptTarget): string | null {
 }
 
 export function scriptProbe(t: ScriptTarget): string {
+  const custom = CUSTOM_SAMPLES[familyOf(t).trim().toLowerCase()];
+  if (custom) {
+    const ch = Array.from(custom.replace(/\s+/g, ""))[0];
+    if (ch) return ch;
+  }
   const meta = metaFor(t);
   if (meta) return meta.probe;
   const noto = catalogNotoSample(familyOf(t));

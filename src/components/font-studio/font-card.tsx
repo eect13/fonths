@@ -150,10 +150,12 @@ const FitSpecimen = memo(function FitSpecimen({
       }
       el.style.fontSize = `${startSize}px`;
       let chosen = startSize;
-      if (el.scrollHeight > budget + 1 && startSize > 13 && budget > 0) {
-        let lo = 13;
+      const minFitPx = 11;
+      if (el.scrollHeight > budget + 1 && startSize > minFitPx && budget > 0) {
+        let lo = minFitPx;
         let hi = startSize;
-        for (let step = 0; step < 5; step += 1) {
+        chosen = lo;
+        for (let step = 0; step < 6; step += 1) {
           const mid = (lo + hi) * 0.5;
           el.style.fontSize = `${mid}px`;
           if (el.scrollHeight <= budget + 1) {
@@ -363,7 +365,12 @@ export const FontCard = memo(function FontCard({
     fontSynthesis: catalogVf ? "none" : italicCss.fontSynthesis,
     fontOpticalSizing: vs?.fontOpticalSizing ?? (catalogVf ? "auto" : undefined),
     ...(resolvedColorKind !== "none"
-      ? { fontPalette: "normal", fontVariantEmoji: "emoji" as const }
+      ? {
+          fontPalette: "normal",
+          ...(/emoji/i.test(font.family) || font.script === "emoji"
+            ? { fontVariantEmoji: "emoji" as const }
+            : {}),
+        }
       : /emoji/i.test(font.family) || font.script === "emoji"
         ? { fontVariantEmoji: "text" as const }
         : {}),

@@ -1,7 +1,7 @@
 import type { FontRecord } from "./types";
 import { idbGet, idbPutPreview, previewCacheId } from "./idb";
 import { isEmojiFamily } from "./emoji";
-import { axesForFont, isItalicOnlyFace, vfStyleDescriptor } from "./axes";
+import { axesForFont, defaultWeightForFont, GOOGLE_ITALIC_ONLY_FAMILIES, isItalicOnlyFace, vfStyleDescriptor } from "./axes";
 import { isSpecialPreviewFont, notifyIfUnusual } from "./color-font";
 import { cssFamilyStack as stackFor } from "./fallback";
 import { scriptProbe, scriptSampleText, scriptSubset, type ScriptTarget } from "./scripts";
@@ -472,20 +472,30 @@ export function css2WghtSpan(
 function previewFamilyParam(font: FontRecord, italic = false): string {
   const family = font.family.replace(/ /g, "+");
   if (isSpecialPreviewFont(font)) return `family=${family}`;
+  const italicOnly = GOOGLE_ITALIC_ONLY_FAMILIES.has(font.family.trim().toLowerCase());
+  const defW = defaultWeightForFont({
+    weights: font.weights ?? [400],
+    variable: Boolean(font.variable || font.catalogVariable),
+    italic: Boolean(font.italic),
+    axes: font.axes,
+  });
   if (previewIsVf(font)) {
     const span = css2WghtSpan(font);
     if (!span) {
-      if (italic && font.italic) return `family=${family}:ital@1`;
+      if (italicOnly || (italic && font.italic)) return `family=${family}:ital@1`;
       return `family=${family}`;
     }
-    if (italic && font.italic) return `family=${family}:ital,wght@1,${span.min}..${span.max}`;
+    if (italicOnly || (italic && font.italic)) return `family=${family}:ital,wght@1,${span.min}..${span.max}`;
     // ital=0 (not a bare :wght@ range) so Google serves the roman VF face.
     if (font.italic) return `family=${family}:ital,wght@0,${span.min}..${span.max}`;
     return `family=${family}:wght@${span.min}..${span.max}`;
   }
-  if (italic && font.italic) return `family=${family}:ital,wght@1,400`;
-  if (font.italic) return `family=${family}:ital,wght@0,400`;
-  return `family=${family}:wght@400`;
+  if (italicOnly) {
+    return defW === 400 ? `family=${family}:ital@1` : `family=${family}:ital,wght@1,${defW}`;
+  }
+  if (italic && font.italic) return `family=${family}:ital,wght@1,${defW}`;
+  if (font.italic) return `family=${family}:ital,wght@0,${defW}`;
+  return `family=${family}:wght@${defW}`;
 }
 
 /** Library CSS2: Regular 400 + `text=` of the specimen — not the full unicode-range sheet.
@@ -518,21 +528,35 @@ export function googlePreviewCssHref(
   const family = font.family.replace(/ /g, "+");
   const span = css2WghtSpan(font);
   const variable = Boolean(font.catalogVariable || font.variable);
+  const italicOnly = GOOGLE_ITALIC_ONLY_FAMILIES.has(font.family.trim().toLowerCase());
+  const defW = defaultWeightForFont({
+    weights: font.weights ?? [400],
+    variable,
+    italic: Boolean(font.italic),
+    axes: font.axes,
+  });
   const face =
-    italic && font.italic
+    italicOnly
       ? span
         ? `family=${family}:ital,wght@1,${Math.round(span.min)}..${Math.round(span.max)}`
-        : `family=${family}:ital@1`
-      : span
-        ? font.italic
-          ? `family=${family}:ital,wght@0,${Math.round(span.min)}..${Math.round(span.max)}`
-          : `family=${family}:wght@${Math.round(span.min)}..${Math.round(span.max)}`
-        : variable
-          ? `family=${family}`
-          : `family=${family}:wght@400`;
+        : defW === 400
+          ? `family=${family}:ital@1`
+          : `family=${family}:ital,wght@1,${defW}`
+      : italic && font.italic
+        ? span
+          ? `family=${family}:ital,wght@1,${Math.round(span.min)}..${Math.round(span.max)}`
+          : `family=${family}:ital@1`
+        : span
+          ? font.italic
+            ? `family=${family}:ital,wght@0,${Math.round(span.min)}..${Math.round(span.max)}`
+            : `family=${family}:wght@${Math.round(span.min)}..${Math.round(span.max)}`
+          : variable
+            ? `family=${family}`
+            : `family=${family}:wght@${defW}`;
   if (scriptSubset(font) === "other") {
     const sample = scriptSampleText(font);
-    if (!sample || sample === font.family) {
+    // Avoid sending PUA/custom tokens in CSS2 &text= (Allkin, etc. are small single-sheet assets).
+    if (!sample || sample === font.family || /[\uE000-\uF8FF]/.test(sample)) {
       return `https://fonts.googleapis.com/css2?${face}&display=swap`;
     }
   }

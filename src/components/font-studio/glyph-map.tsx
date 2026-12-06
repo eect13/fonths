@@ -121,8 +121,11 @@ export function GlyphMap() {
         setSelected((prev) => prev ?? next.blocks[0]?.glyphs[0] ?? next.glyphs[0] ?? null);
         notifyIfUnusual(cur, "glyphs");
         if (!next.glyphs.length && shouldWarnColor(colorKindOf(cur))) {
+          const isEmoji = /emoji/i.test(cur.family) || cur.script === "emoji";
           toast.message(`${cur.family} didn’t expose a cmap`, {
-            description: "COLRv1 / OpenType-SVG often need the outline fallback. Activate so Documents has Noto Emoji, then open Glyphs again.",
+            description: isEmoji
+              ? "COLRv1 / OpenType-SVG emoji often need the outline fallback. Activate so Documents has the outline sidecar, then open Glyphs again."
+              : `Activate ${cur.family} so Fonths can read the local TTF/OTF glyph table from Documents, then open Glyphs again.`,
           });
         }
       })

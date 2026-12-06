@@ -433,11 +433,17 @@ export function hasRealItalic(
 
 /** Uploaded italic-only file (e.g. Inter-Italic.ttf or Amulya-VariableItalic.ttf without ital/slnt axis).
  *  Catalog `italic: true` means the family *has* an italic cut, not that this row is italic-only. */
+export const GOOGLE_ITALIC_ONLY_FAMILIES = new Set(["molle"]);
+
 export function isItalicOnlyFace(
   font: Pick<FontRecord, "source" | "variable" | "fileName" | "fullName" | "axes"> & {
+    family?: string;
     italic?: boolean;
   },
 ) {
+  if (font.source === "google") {
+    return Boolean(font.family && GOOGLE_ITALIC_ONLY_FAMILIES.has(font.family.trim().toLowerCase()));
+  }
   if (font.source !== "local") return false;
   if (font.variable) {
     const { ital, slnt } = realItalicAxes(font);

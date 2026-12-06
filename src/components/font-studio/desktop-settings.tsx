@@ -33,13 +33,16 @@ import {
 } from "@/lib/desktop/prefs";
 import { syncGoogleCdnFiles } from "@/lib/fonts/google-api";
 import {
+  cancelFontCacheClean,
   cleanFontCaches,
   getDiagnosticsSnapshot,
   getDWriteEngineInfo,
+  listenFontCacheProgress,
   purgeNonGoogleFonts,
   scanFontCaches,
   type DiagnosticsSnapshot,
   type DWriteEngineInfo,
+  type FontCacheProgressEvent,
   type FontCacheScanResult,
   type PurgeNonGoogleResult,
 } from "@/lib/fonts/native-parse";
@@ -74,7 +77,9 @@ export function DesktopSettings() {
   const [gdiState, setGdiState] = useState<GdiSessionState | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsSnapshot | null>(null);
   const [refreshingDiag, setRefreshingDiag] = useState(false);
-  const [cleaningTemp, setCleaningTemp] = useState(false);
+  const [cacheStage, setCacheStage] = useState<"idle" | "scanning" | "cleaning">("idle");
+  const [cancellingCacheClean, setCancellingCacheClean] = useState(false);
+  const [cacheProgress, setCacheProgress] = useState<FontCacheProgressEvent | null>(null);
   const [cachePreview, setCachePreview] = useState<FontCacheScanResult | null>(null);
   const [syncingCdn, setSyncingCdn] = useState(false);
   const [purgingNonGoogle, setPurgingNonGoogle] = useState(false);
@@ -203,7 +208,7 @@ export function DesktopSettings() {
   const activeCacheScopeHint = cacheScopeOpts.find((o) => o.id === cacheCleanScope)?.hint ?? "";
 
   const handleScanFontCaches = async () => {
-    setCleaningTemp(true);
+    setCacheStage("scanning");
     try {
       const scan = await scanFontCaches(cacheCleanScope);
       if (!scan) {
@@ -215,15 +220,33 @@ export function DesktopSettings() {
         await refreshDiagnostics(cacheCleanScope);
         return;
       }
+      setCacheProgress(null);
+      setCancellingCacheClean(false);
       setCachePreview(scan);
     } finally {
-      setCleaningTemp(false);
+      setCacheStage("idle");
     }
   };
 
   const handleConfirmCleanCaches = async () => {
-    setCleaningTemp(true);
-    setCachePreview(null);
+    setCacheStage("cleaning");
+    setCancellingCacheClean(false);
+    const totalCleanable = cachePreview?.cleanableFiles ?? 0;
+    setCacheProgress({
+      phase: "cleaning",
+      providerId: "",
+      providerLabel: "Starting font cache cleanup…",
+      done: 0,
+      total: totalCleanable,
+      deletedFiles: 0,
+      failedFiles: 0,
+      freedBytes: 0,
+      prunedHkcu: 0,
+      currentItem: "",
+    });
+    const unlisten = await listenFontCacheProgress((ev) => {
+      setCacheProgress(ev);
+    });
     try {
       const res = await cleanFontCaches(cacheCleanScope);
       if (!res) return;
@@ -233,7 +256,12 @@ export function DesktopSettings() {
       const skippedNote = res.skippedRunningProviders.length
         ? `Skipped while open: ${res.skippedRunningProviders.join(", ")}.`
         : undefined;
-      if (res.failedFiles > 0) {
+      if (res.cancelled) {
+        toast.message(
+          `Cancelled — tidied ${res.deletedFiles} file${res.deletedFiles === 1 ? "" : "s"} (${freed}${hkcuNote}) before cancel`,
+          { id: "fm-temp-clean", description: skippedNote },
+        );
+      } else if (res.failedFiles > 0) {
         toast.error(
           `Tidied ${res.deletedFiles} cache file${res.deletedFiles === 1 ? "" : "s"} (${freed}${hkcuNote}; ${res.failedFiles} locked)`,
           { id: "fm-temp-clean", description: skippedNote },
@@ -253,9 +281,13 @@ export function DesktopSettings() {
           },
         );
       }
+      setCachePreview(null);
       await refreshDiagnostics(cacheCleanScope);
     } finally {
-      setCleaningTemp(false);
+      unlisten();
+      setCacheStage("idle");
+      setCancellingCacheClean(false);
+      setCacheProgress(null);
     }
   };
 
@@ -545,12 +577,16 @@ export function DesktopSettings() {
               type="button"
               size="sm"
               variant="outline"
-              disabled={cleaningTemp}
+              disabled={cacheStage !== "idle"}
               data-testid="clean-temp-cache-btn"
               onClick={() => void handleScanFontCaches()}
             >
               <Trash2 className="size-3.5 mr-1" />
-              {cleaningTemp ? "Scanning…" : "Tidy Font Caches"}
+              {cacheStage === "scanning"
+                ? "Scanning…"
+                : cacheStage === "cleaning"
+                  ? "Cleaning…"
+                  : "Tidy Font Caches"}
             </Button>
           </div>
         </div>
@@ -826,61 +862,122 @@ export function DesktopSettings() {
         </div>
       </DialogContent>
 
-      <Dialog open={Boolean(cachePreview)} onOpenChange={(next) => !next && setCachePreview(null)}>
+      <Dialog
+        open={Boolean(cachePreview)}
+        onOpenChange={(next) => {
+          if (!next && cacheStage !== "cleaning") setCachePreview(null);
+        }}
+      >
         <DialogContent data-testid="font-cache-preview-dialog">
           <DialogHeader>
             <DialogTitle>
-              Tidy {cachePreview?.cleanableFiles.toLocaleString() ?? 0} font cache file
-              {(cachePreview?.cleanableFiles ?? 0) === 1 ? "" : "s"}
-              {cachePreview?.staleHkcuCount
-                ? ` + ${cachePreview.staleHkcuCount} stale HKCU key${cachePreview.staleHkcuCount === 1 ? "" : "s"}`
-                : ""}
-              ?
+              {cacheStage === "cleaning"
+                ? "Tidying font caches…"
+                : `Tidy ${cachePreview?.cleanableFiles.toLocaleString() ?? 0} font cache file${(cachePreview?.cleanableFiles ?? 0) === 1 ? "" : "s"}${
+                    cachePreview?.staleHkcuCount
+                      ? ` + ${cachePreview.staleHkcuCount} stale HKCU key${cachePreview.staleHkcuCount === 1 ? "" : "s"}`
+                      : ""
+                  }?`}
             </DialogTitle>
             <DialogDescription>
               Scope: {cachePreview?.scope ?? cacheCleanScope}. Only rebuildable cache indexes and orphaned stage files are removed; active fonts, presets, brushes, and plugins are never touched.
             </DialogDescription>
           </DialogHeader>
-          <div className="fm-scroll max-h-56 space-y-1.5 overflow-y-auto rounded-md border border-border bg-secondary/40 p-2.5 text-xs">
-            {cachePreview?.providers
-              .filter((p) => p.fileCount > 0 || p.staleHkcuCount > 0)
-              .map((p) => (
-                <div
-                  key={p.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded bg-background/60 px-2 py-1.5"
-                >
-                  <div className="min-w-0">
-                    <p className="font-medium text-foreground">{p.label}</p>
-                    <p className="text-muted-foreground">
-                      {p.fileCount.toLocaleString()} file{p.fileCount === 1 ? "" : "s"} ({formatBytes(p.bytes)})
-                      {p.staleHkcuCount > 0 ? ` · ${p.staleHkcuCount} stale HKCU` : ""}
-                    </p>
-                  </div>
-                  {p.blockedByRunningApp ? (
-                    <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">
-                      <AlertTriangle className="size-3" />
-                      Open: {p.runningProcesses.join(", ")} (will skip)
-                    </span>
-                  ) : null}
-                </div>
-              ))}
-          </div>
-          <div className="fm-dialog-footer">
-            <Button type="button" variant="ghost" onClick={() => setCachePreview(null)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              data-testid="font-cache-confirm-btn"
-              disabled={
-                !cachePreview ||
-                (cachePreview.cleanableFiles === 0 && cachePreview.staleHkcuCount === 0)
-              }
-              onClick={() => void handleConfirmCleanCaches()}
+          {cacheStage === "cleaning" && cacheProgress ? (
+            <div
+              className="space-y-2 rounded-md border border-border bg-secondary/40 p-3 text-xs"
+              data-testid="font-cache-progress-card"
             >
-              Tidy cleanable caches ({formatBytes(cachePreview?.cleanableBytes ?? 0)})
-            </Button>
+              <div className="flex items-center justify-between gap-2 font-medium text-foreground">
+                <span className="truncate">{cacheProgress.providerLabel || "Tidying caches…"}</span>
+                <span className="tabular-nums text-muted-foreground">
+                  {cacheProgress.done.toLocaleString()} / {Math.max(cacheProgress.total, cacheProgress.done).toLocaleString()}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                <div
+                  data-testid="font-cache-progress-bar"
+                  className="h-full rounded-full bg-primary transition-all duration-150"
+                  style={{
+                    width: `${
+                      cacheProgress.phase === "flushing" || cacheProgress.phase === "done"
+                        ? 100
+                        : cacheProgress.total > 0
+                          ? Math.min(100, Math.round((cacheProgress.done / cacheProgress.total) * 100))
+                          : 10
+                    }%`,
+                  }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground tabular-nums">
+                <span>
+                  Deleted {cacheProgress.deletedFiles.toLocaleString()} · Freed {formatBytes(cacheProgress.freedBytes)}
+                  {cacheProgress.failedFiles > 0 ? ` · ${cacheProgress.failedFiles} locked` : ""}
+                </span>
+                {cacheProgress.currentItem ? (
+                  <span className="max-w-[16rem] truncate font-mono">{cacheProgress.currentItem}</span>
+                ) : null}
+              </div>
+            </div>
+          ) : (
+            <div className="fm-scroll max-h-56 space-y-1.5 overflow-y-auto rounded-md border border-border bg-secondary/40 p-2.5 text-xs">
+              {cachePreview?.providers
+                .filter((p) => p.fileCount > 0 || p.staleHkcuCount > 0)
+                .map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded bg-background/60 px-2 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium text-foreground">{p.label}</p>
+                      <p className="text-muted-foreground">
+                        {p.fileCount.toLocaleString()} file{p.fileCount === 1 ? "" : "s"} ({formatBytes(p.bytes)})
+                        {p.staleHkcuCount > 0 ? ` · ${p.staleHkcuCount} stale HKCU` : ""}
+                      </p>
+                    </div>
+                    {p.blockedByRunningApp ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">
+                        <AlertTriangle className="size-3" />
+                        Open: {p.runningProcesses.join(", ")} (will skip)
+                      </span>
+                    ) : null}
+                  </div>
+                ))}
+            </div>
+          )}
+          <div className="fm-dialog-footer">
+            {cacheStage === "cleaning" ? (
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="font-cache-cancel-btn"
+                disabled={cancellingCacheClean}
+                onClick={() => {
+                  setCancellingCacheClean(true);
+                  void cancelFontCacheClean();
+                }}
+              >
+                {cancellingCacheClean ? "Cancelling…" : "Cancel"}
+              </Button>
+            ) : (
+              <>
+                <Button type="button" variant="ghost" onClick={() => setCachePreview(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  data-testid="font-cache-confirm-btn"
+                  disabled={
+                    !cachePreview ||
+                    (cachePreview.cleanableFiles === 0 && cachePreview.staleHkcuCount === 0)
+                  }
+                  onClick={() => void handleConfirmCleanCaches()}
+                >
+                  Tidy cleanable caches ({formatBytes(cachePreview?.cleanableBytes ?? 0)})
+                </Button>
+              </>
+            )}
           </div>
         </DialogContent>
       </Dialog>

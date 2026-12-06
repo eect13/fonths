@@ -23,10 +23,18 @@ function loadGooglePreviewCssHref() {
   const js = stripTypeScriptTypes(chunk, { mode: "strip" });
   const fn = new Function(
     "axesForFont",
+    "defaultWeightForFont",
+    "GOOGLE_ITALIC_ONLY_FAMILIES",
     "scriptSampleText",
     "scriptSubset",
     `${js}\nreturn { googlePreviewCssHref };`,
-  )(axesMod.axesForFont, () => "Aa", () => "latin");
+  )(
+    axesMod.axesForFont,
+    axesMod.defaultWeightForFont,
+    axesMod.GOOGLE_ITALIC_ONLY_FAMILIES,
+    () => "Aa",
+    () => "latin",
+  );
   return fn.googlePreviewCssHref;
 }
 

@@ -621,6 +621,7 @@ pub fn run() {
             activate::cleanup_temp_stage_files,
             font_cache::scan_font_caches,
             font_cache::clean_font_caches,
+            font_cache::cancel_font_cache_clean,
             font_cache::get_diagnostics_snapshot,
             activate::fetch_live_google_catalog,
             activate::fetch_live_google_catalog_conditional,

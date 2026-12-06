@@ -9,6 +9,8 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { defaultWeightForFont, GOOGLE_ITALIC_ONLY_FAMILIES } from "../src/lib/fonts/axes.ts";
+
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const loader = readFileSync(join(root, "src/lib/fonts/loader.ts"), "utf8");
 const axes = readFileSync(join(root, "src/lib/fonts/axes.ts"), "utf8");
@@ -26,11 +28,13 @@ const loaderChunk = loader.slice(
 const axesForFont = (font) => (font.axes ?? []).filter((a) => a.max > a.min);
 const { previewFamilyParam, googlePreviewCssHref } = new Function(
   "axesForFont",
+  "defaultWeightForFont",
+  "GOOGLE_ITALIC_ONLY_FAMILIES",
   "scriptSampleText",
   "scriptSubset",
   "isSpecialPreviewFont",
   `${strip(axesChunk)}\n${strip(loaderChunk)}\nreturn { previewFamilyParam, googlePreviewCssHref };`,
-)(axesForFont, () => "Aa", () => "latin", () => false);
+)(axesForFont, defaultWeightForFont, GOOGLE_ITALIC_ONLY_FAMILIES, () => "Aa", () => "latin", () => false);
 
 const agu = { family: "Agu Display", catalogVariable: true, variable: false, weights: [400], italic: false };
 const aguMorf = {

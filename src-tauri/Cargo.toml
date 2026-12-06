@@ -1,6 +1,6 @@
 [package]
 name = "fonths"
-version = "2.12.4"
+version = "2.12.5"
 description = "Fonths — high-performance Tauri v2 + Google Fontations (read-fonts + skrifa + harfrust) typeface manager"
 edition = "2024"
 rust-version = "1.100"

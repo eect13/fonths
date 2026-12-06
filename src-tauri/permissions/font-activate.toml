@@ -69,6 +69,7 @@ commands.allow = [
   "cleanup_temp_stage_files",
   "scan_font_caches",
   "clean_font_caches",
+  "cancel_font_cache_clean",
   "get_diagnostics_snapshot",
   "fetch_live_google_catalog",
   "fetch_live_google_catalog_conditional",

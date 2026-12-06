@@ -26,7 +26,7 @@ test("prime CSS batch is latin, not emoji/special", () => {
 test("preview CSS2 uses text= not a full family sheet", () => {
   assert.match(loader, /export function googlePreviewCssHref/);
   assert.match(loader, /&text=\$\{googlePreviewTextQuery/);
-  assert.match(loader, /family=\$\{family\}:wght@400/);
+  assert.match(loader, /family=\$\{family\}:wght@\$\{defW\}|family=\$\{family\}:wght@400/);
   assert.match(loader, /Noto Sans JP CSS2/);
 });
 

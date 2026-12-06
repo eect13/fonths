@@ -25,7 +25,7 @@ export function previewFallbackSample(
   font: Pick<FontRecord, "family" | "tags" | "colorKind" | "script">,
   sample: string,
 ) {
-  if (isEmoji(font) || font.colorKind === "colrv1" || font.colorKind === "cbdt") {
+  if (isEmoji(font) || font.script === "emoji") {
     return scriptSampleText(font) ?? "😀 🥰 🎉";
   }
   return scriptSample(font) ?? sample;

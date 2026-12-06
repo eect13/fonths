@@ -149,24 +149,39 @@ export function takeColorNotice(font: Pick<FontRecord, "id" | "family">, where: 
   return true;
 }
 
+const GOOGLE_COLRV1_FAMILIES = new Set([
+  "bungee spice",
+  "foldit",
+  "honk",
+  "nabla",
+  "blaka ink",
+  "aref ruqaa ink",
+  "bitcount grid double ink",
+  "bitcount grid single ink",
+  "bitcount ink",
+  "bitcount prop double ink",
+  "bitcount prop single ink",
+  "bitcount single ink",
+  "kalnia glaze",
+  "reem kufi ink",
+  "sixtyfour convergence",
+]);
+
+const GOOGLE_COLRV0_FAMILIES = new Set([
+  "bungee tint",
+  "cairo play",
+  "coral pixels",
+  "noto znamenny musical notation",
+  "reem kufi fun",
+]);
+
 export function guessGoogleColorKind(family: string): ColorKind {
   const n = family.trim().toLowerCase();
   if (n.includes("noto color emoji")) return "colrv1";
   if (n === "noto emoji") return "none";
   if (n.includes("emoji")) return "cbdt";
-  if (
-    n === "nabla" ||
-    n === "bungee spice" ||
-    n === "honk" ||
-    n === "kablammo" ||
-    n === "blaka ink" ||
-    n === "foldit" ||
-    n === "linefont" ||
-    n === "moirai" ||
-    n === "moirai one"
-  ) {
-    return "colrv1";
-  }
+  if (GOOGLE_COLRV1_FAMILIES.has(n)) return "colrv1";
+  if (GOOGLE_COLRV0_FAMILIES.has(n)) return "colrv0";
   return "none";
 }
 

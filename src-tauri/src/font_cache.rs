@@ -19,7 +19,10 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::AppHandle;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{AppHandle, Emitter};
+
+static CLEAN_CANCEL: AtomicBool = AtomicBool::new(false);
 
 const MAX_SCAN_DEPTH: usize = 6;
 const SAMPLE_PATH_CAP: usize = 6;
@@ -91,6 +94,21 @@ pub struct FontCacheScanResult {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FontCacheProgressEvent {
+    pub phase: String,
+    pub provider_id: String,
+    pub provider_label: String,
+    pub done: usize,
+    pub total: usize,
+    pub deleted_files: usize,
+    pub failed_files: usize,
+    pub freed_bytes: u64,
+    pub pruned_hkcu: usize,
+    pub current_item: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FontCacheCleanResult {
     pub scope: CacheCleanScope,
     pub deleted_files: usize,
@@ -100,6 +118,7 @@ pub struct FontCacheCleanResult {
     pub skipped_running_providers: Vec<String>,
     pub restarted_windows_font_cache: bool,
     pub broadcast_sent: bool,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -535,7 +554,7 @@ pub fn scan_provider_dir(
 struct CollectedProvider {
     preview: CacheProviderPreview,
     matched_files: Vec<(PathBuf, u64)>,
-    leftover_stage_paths: Vec<String>,
+    leftover_stage_items: Vec<(String, u64)>,
 }
 
 fn collect_all_providers(
@@ -560,12 +579,15 @@ fn collect_all_providers(
         .take(SAMPLE_PATH_CAP)
         .map(|i| i.path.clone())
         .collect();
-    let stage_paths: Vec<String> = stage_items.iter().map(|i| i.path.clone()).collect();
+    let stage_pairs: Vec<(String, u64)> = stage_items
+        .iter()
+        .map(|i| (i.path.clone(), i.bytes))
+        .collect();
     out.push(CollectedProvider {
         preview: CacheProviderPreview {
             id: "fonths-stage".into(),
             label: "Fonths Stage & HKCU Registry".into(),
-            file_count: stage_paths.len(),
+            file_count: stage_pairs.len(),
             bytes: stage_bytes,
             stale_hkcu_count,
             running_processes: Vec::new(),
@@ -574,7 +596,7 @@ fn collect_all_providers(
             sample_paths: stage_samples,
         },
         matched_files: Vec::new(),
-        leftover_stage_paths: stage_paths,
+        leftover_stage_items: stage_pairs,
     });
 
     if sandbox {
@@ -633,11 +655,36 @@ fn collect_all_providers(
                 sample_paths: samples,
             },
             matched_files: matched,
-            leftover_stage_paths: Vec::new(),
+            leftover_stage_items: Vec::new(),
         });
     }
 
     out
+}
+
+/// Sum only bytes of stage paths that were NOT reported as failed (honest on partial locks).
+pub fn tally_stage_freed_bytes(chunk: &[(String, u64)], failed_paths: &[String]) -> u64 {
+    let failed_keys: HashSet<String> = failed_paths
+        .iter()
+        .map(|p| path_lower(Path::new(p)))
+        .collect();
+    let mut freed = 0u64;
+    for (p, sz) in chunk {
+        if !failed_keys.contains(&path_lower(Path::new(p))) {
+            freed = freed.saturating_add(*sz);
+        }
+    }
+    freed
+}
+
+fn delete_one_matched_file(p: &Path, sz: u64) -> Option<u64> {
+    if is_protected_path(p) || has_font_binary_ext(&p.to_string_lossy().to_ascii_lowercase()) {
+        return None;
+    }
+    match crate::delete_ops::delete_temp_file_permanently(p) {
+        Ok(()) => Some(sz),
+        Err(_) => None,
+    }
 }
 
 /// Remove a vetted list of matched cache files permanently (`Temporary Fonts Rule`),
@@ -647,16 +694,12 @@ pub fn clean_matched_files(files: &[(PathBuf, u64)]) -> (usize, u64, usize) {
     let mut freed = 0u64;
     let mut failed = 0usize;
     for (p, sz) in files {
-        if is_protected_path(p) || has_font_binary_ext(&p.to_string_lossy().to_ascii_lowercase()) {
-            failed += 1;
-            continue;
-        }
-        match crate::delete_ops::delete_temp_file_permanently(p) {
-            Ok(()) => {
+        match delete_one_matched_file(p, *sz) {
+            Some(b) => {
                 deleted += 1;
-                freed = freed.saturating_add(*sz);
+                freed = freed.saturating_add(b);
             }
-            Err(_) => failed += 1,
+            None => failed += 1,
         }
     }
     (deleted, freed, failed)
@@ -704,38 +747,123 @@ pub fn scan_font_caches_blocking(
     })
 }
 
+fn emit_cache_progress(app: &AppHandle, ev: FontCacheProgressEvent) {
+    let _ = app.emit("font-cache-progress", ev);
+}
+
+#[tauri::command]
+pub fn cancel_font_cache_clean() {
+    CLEAN_CANCEL.store(true, Ordering::SeqCst);
+}
+
 pub fn clean_font_caches_blocking(
     app: AppHandle,
     scope: CacheCleanScope,
 ) -> Result<FontCacheCleanResult, String> {
+    CLEAN_CANCEL.store(false, Ordering::SeqCst);
+    emit_cache_progress(
+        &app,
+        FontCacheProgressEvent {
+            phase: "scanning".into(),
+            provider_id: String::new(),
+            provider_label: "Preparing cache list…".into(),
+            done: 0,
+            total: 0,
+            deleted_files: 0,
+            failed_files: 0,
+            freed_bytes: 0,
+            pruned_hkcu: 0,
+            current_item: String::new(),
+        },
+    );
+
     let running = list_running_process_names();
     let sandbox = activate::sandbox_active();
     let elevated = crate::is_elevated();
     let collected = collect_all_providers(&app, scope, &running, sandbox, elevated);
 
+    let total: usize = collected
+        .iter()
+        .map(|item| {
+            if item.preview.id == "fonths-stage" {
+                item.leftover_stage_items.len()
+            } else if item.preview.blocked_by_running_app {
+                0
+            } else {
+                item.matched_files.len()
+            }
+        })
+        .sum();
+
+    let mut done = 0usize;
     let mut deleted_files = 0usize;
     let mut freed_bytes = 0u64;
     let mut failed_files = 0usize;
     let mut pruned_hkcu = 0usize;
     let mut skipped_running_providers = Vec::new();
+    let mut cancelled = false;
 
     for item in collected {
+        if CLEAN_CANCEL.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
         if item.preview.id == "fonths-stage" {
-            if !item.leftover_stage_paths.is_empty() {
-                let stage_bytes = item.preview.bytes;
-                let res = activate::recycle_leftover_stage_files_blocking(
-                    app.clone(),
-                    item.leftover_stage_paths,
-                )?;
+            for chunk in item.leftover_stage_items.chunks(16) {
+                if CLEAN_CANCEL.load(Ordering::SeqCst) {
+                    cancelled = true;
+                    break;
+                }
+                let paths: Vec<String> = chunk.iter().map(|(p, _)| p.clone()).collect();
+                let res = activate::recycle_leftover_stage_files_blocking(app.clone(), paths)?;
+                let failed_paths: Vec<String> = res.failed.iter().map(|f| f.path.clone()).collect();
+                let chunk_freed = tally_stage_freed_bytes(chunk, &failed_paths);
                 deleted_files = deleted_files.saturating_add(res.recycled);
                 failed_files = failed_files.saturating_add(res.failed.len());
-                if res.recycled > 0 {
-                    freed_bytes = freed_bytes.saturating_add(stage_bytes);
-                }
+                freed_bytes = freed_bytes.saturating_add(chunk_freed);
+                done = done.saturating_add(chunk.len());
+                let sample_name = chunk
+                    .last()
+                    .and_then(|(p, _)| Path::new(p).file_name().and_then(|n| n.to_str()))
+                    .unwrap_or("")
+                    .to_string();
+                emit_cache_progress(
+                    &app,
+                    FontCacheProgressEvent {
+                        phase: "cleaning".into(),
+                        provider_id: item.preview.id.clone(),
+                        provider_label: item.preview.label.clone(),
+                        done,
+                        total,
+                        deleted_files,
+                        failed_files,
+                        freed_bytes,
+                        pruned_hkcu,
+                        current_item: sample_name,
+                    },
+                );
             }
-            if !sandbox && item.preview.stale_hkcu_count > 0 {
+            if !cancelled && !sandbox && item.preview.stale_hkcu_count > 0 {
                 let (_, removed) = activate::prune_stale_hkcu_session_entries(false);
                 pruned_hkcu = pruned_hkcu.saturating_add(removed);
+                emit_cache_progress(
+                    &app,
+                    FontCacheProgressEvent {
+                        phase: "cleaning".into(),
+                        provider_id: item.preview.id.clone(),
+                        provider_label: item.preview.label.clone(),
+                        done,
+                        total,
+                        deleted_files,
+                        failed_files,
+                        freed_bytes,
+                        pruned_hkcu,
+                        current_item: format!("Pruned {removed} stale HKCU entries"),
+                    },
+                );
+            }
+            if cancelled {
+                break;
             }
             continue;
         }
@@ -745,17 +873,66 @@ pub fn clean_font_caches_blocking(
             }
             continue;
         }
-        if !item.matched_files.is_empty() {
-            let (d, b, f) = clean_matched_files(&item.matched_files);
-            deleted_files = deleted_files.saturating_add(d);
-            freed_bytes = freed_bytes.saturating_add(b);
-            failed_files = failed_files.saturating_add(f);
+        let provider_len = item.matched_files.len();
+        for (idx, (p, sz)) in item.matched_files.iter().enumerate() {
+            if CLEAN_CANCEL.load(Ordering::SeqCst) {
+                cancelled = true;
+                break;
+            }
+            match delete_one_matched_file(p, *sz) {
+                Some(b) => {
+                    deleted_files = deleted_files.saturating_add(1);
+                    freed_bytes = freed_bytes.saturating_add(b);
+                }
+                None => failed_files = failed_files.saturating_add(1),
+            }
+            done = done.saturating_add(1);
+            if total <= 40 || idx == 0 || idx + 1 == provider_len || idx % 8 == 0 {
+                let fname = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                emit_cache_progress(
+                    &app,
+                    FontCacheProgressEvent {
+                        phase: "cleaning".into(),
+                        provider_id: item.preview.id.clone(),
+                        provider_label: item.preview.label.clone(),
+                        done,
+                        total,
+                        deleted_files,
+                        failed_files,
+                        freed_bytes,
+                        pruned_hkcu,
+                        current_item: fname,
+                    },
+                );
+            }
+        }
+        if cancelled {
+            break;
         }
     }
 
     let mut restarted_windows_font_cache = false;
     let mut broadcast_sent = false;
-    if !sandbox && scope != CacheCleanScope::Minimal && (deleted_files > 0 || pruned_hkcu > 0) {
+    if !cancelled && !sandbox && scope != CacheCleanScope::Minimal && (deleted_files > 0 || pruned_hkcu > 0) {
+        emit_cache_progress(
+            &app,
+            FontCacheProgressEvent {
+                phase: "flushing".into(),
+                provider_id: "windows-font-cache".into(),
+                provider_label: "Refreshing Windows Font Cache…".into(),
+                done,
+                total,
+                deleted_files,
+                failed_files,
+                freed_bytes,
+                pruned_hkcu,
+                current_item: "Notifying Windows and running apps".into(),
+            },
+        );
         if elevated {
             activate::restart_font_cache_for_unlock();
             restarted_windows_font_cache = true;
@@ -767,6 +944,22 @@ pub fn clean_font_caches_blocking(
         broadcast_sent = true;
     }
 
+    emit_cache_progress(
+        &app,
+        FontCacheProgressEvent {
+            phase: if cancelled { "cancelled" } else { "done" }.into(),
+            provider_id: String::new(),
+            provider_label: if cancelled { "Cancelled" } else { "Completed" }.into(),
+            done,
+            total,
+            deleted_files,
+            failed_files,
+            freed_bytes,
+            pruned_hkcu,
+            current_item: String::new(),
+        },
+    );
+
     Ok(FontCacheCleanResult {
         scope,
         deleted_files,
@@ -776,6 +969,7 @@ pub fn clean_font_caches_blocking(
         skipped_running_providers,
         restarted_windows_font_cache,
         broadcast_sent,
+        cancelled,
     })
 }
 
@@ -940,5 +1134,21 @@ mod tests {
             "Fonths [FM-Session-abc] (TrueType)",
             r"C:\nonexistent\definitely-missing-font-stage.ttf"
         ));
+    }
+
+    #[test]
+    fn tally_stage_freed_bytes_excludes_locked_failures() {
+        let chunk = vec![
+            (r"C:\Local\gdi-maps\a.ttf".to_string(), 1000u64),
+            (r"C:\Local\gdi-maps\b.ttf".to_string(), 2500u64),
+            (r"C:\Local\gdi-maps\c.ttf".to_string(), 4000u64),
+        ];
+        // Locked failure reported in lowercase / forward-slash still excludes b.ttf
+        let failed = vec!["c:/local/gdi-maps/b.ttf".to_string()];
+        assert_eq!(tally_stage_freed_bytes(&chunk, &failed), 5000);
+
+        CLEAN_CANCEL.store(true, Ordering::SeqCst);
+        assert!(CLEAN_CANCEL.load(Ordering::SeqCst));
+        CLEAN_CANCEL.store(false, Ordering::SeqCst);
     }
 }

@@ -380,6 +380,20 @@ export type FontCacheCleanResult = {
   skippedRunningProviders: string[];
   restartedWindowsFontCache: boolean;
   broadcastSent: boolean;
+  cancelled?: boolean;
+};
+
+export type FontCacheProgressEvent = {
+  phase: "scanning" | "cleaning" | "flushing" | "done" | "cancelled";
+  providerId: string;
+  providerLabel: string;
+  done: number;
+  total: number;
+  deletedFiles: number;
+  failedFiles: number;
+  freedBytes: number;
+  prunedHkcu: number;
+  currentItem: string;
 };
 
 export type DiagnosticsSnapshot = {
@@ -408,6 +422,27 @@ export async function cleanFontCaches(
   scope: CacheCleanScope = "standard",
 ): Promise<FontCacheCleanResult | null> {
   return invoke<FontCacheCleanResult>("clean_font_caches", { scope });
+}
+
+export async function cancelFontCacheClean(): Promise<void> {
+  await invoke<void>("cancel_font_cache_clean");
+}
+
+export async function listenFontCacheProgress(
+  onProgress: (ev: FontCacheProgressEvent) => void,
+): Promise<() => void> {
+  try {
+    const core = await import("@tauri-apps/api/core");
+    if (typeof core.isTauri === "function" && !core.isTauri()) {
+      return () => undefined;
+    }
+    const { listen } = await import("@tauri-apps/api/event");
+    return await listen<FontCacheProgressEvent>("font-cache-progress", (e) => {
+      if (e.payload) onProgress(e.payload);
+    });
+  } catch {
+    return () => undefined;
+  }
 }
 
 export interface WebFontMetadataHit {

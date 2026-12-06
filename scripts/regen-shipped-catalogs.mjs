@@ -580,6 +580,11 @@ async function main() {
   }
   notoSamplePairs.sort((a, b) => a[0].localeCompare(b[0]));
   const notoSamples = Object.fromEntries(notoSamplePairs);
+  // Verified native overrides where CSS2 unicode-range order mixed Latin-1 or modern block glyphs
+  notoSamples["Noto Sans Lycian"] = "𐊀 𐊁 𐊂 𐊃 𐊄 𐊅 𐊆 𐊇 𐊈 𐊉 𐊊 𐊋";
+  notoSamples["Noto Sans Tamil Supplement"] = "𑿀 𑿁 𑿂 𑿃 𑿄 𑿅 𑿆 𑿇 𑿈 𑿉 𑿊 𑿋";
+  notoSamples["Noto Serif Dives Akuru"] = "𑤀 𑤂 𑤄 𑤆 𑤉 𑤌 𑤎 𑤐 𑤖 𑤘 𑤙 𑤚";
+  notoSamples["Noto Serif Dogra"] = "𑠀 𑠁 𑠂 𑠃 𑠄 𑠅 𑠆 𑠇 𑠈 𑠉 𑠊 𑠋";
   const notoRtl = [...notoRtlSet].sort((a, b) => a.localeCompare(b));
 
   const googleCatalog = {

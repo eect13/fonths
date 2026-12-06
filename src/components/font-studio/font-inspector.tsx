@@ -900,7 +900,12 @@ export function FontInspector() {
                     smcp: Boolean(features.smcp),
                   }),
                   ...(colorKindOf(font) !== "none"
-                    ? { fontPalette: "normal", fontVariantEmoji: "emoji" as const }
+                    ? {
+                        fontPalette: "normal",
+                        ...(/emoji/i.test(font.family) || font.script === "emoji"
+                          ? { fontVariantEmoji: "emoji" as const }
+                          : {}),
+                      }
                     : /emoji/i.test(font.family) || font.script === "emoji"
                       ? { fontVariantEmoji: "text" as const }
                       : {}),
