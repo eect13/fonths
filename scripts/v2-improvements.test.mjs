@@ -451,7 +451,7 @@ test("13. Fonths 2.0.0 Skia + Fontations + Windows Activator replaces DirectWrit
   assert.match(scannerRs, /font\.gpos\(\)/);
 
   assert.match(rendererRs, /harfrust::shape/);
-  assert.match(rendererRs, /LruCache<String, FontationsFont>/);
+  assert.match(rendererRs, /LruCache<String, (?:\()?FontationsFont/);
   assert.match(rendererRs, /instance_builder\(\)\.variations/);
   assert.match(rendererRs, /Feature::new/);
   assert.match(rendererRs, /tiny_skia::\{/);

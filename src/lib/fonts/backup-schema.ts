@@ -1,5 +1,6 @@
 import { coerceDesktopPrefs, DEFAULT_DESKTOP_PREFS, type DesktopPrefs } from "../desktop/prefs.ts";
 import type { SavedImportRule } from "./import-options.ts";
+import type { FontMetadataCorrection } from "./types.ts";
 
 export const FONTHS_BACKUP_VERSION = 1;
 
@@ -31,6 +32,9 @@ export interface LibraryBackup {
   customTags: Record<string, string[]>;
   featurePrefs: Record<string, Record<string, boolean>>;
   previewAxes?: Record<string, Record<string, number>>;
+  ignoredWatchedPaths?: string[];
+  metadataCorrections?: Record<string, FontMetadataCorrection>;
+  useCorrectedMetadata?: boolean;
   autoHideDuplicates: boolean;
   desktopPrefs: DesktopPrefs;
 }
@@ -42,6 +46,9 @@ export interface BackupSourceState {
   customTags: Record<string, string[]>;
   featurePrefs: Record<string, Record<string, boolean>>;
   previewAxes?: Record<string, Record<string, number>>;
+  ignoredWatchedPaths?: string[];
+  metadataCorrections?: Record<string, FontMetadataCorrection>;
+  useCorrectedMetadata?: boolean;
   autoHideDuplicates: boolean;
   desktopPrefs: DesktopPrefs;
 }
@@ -71,6 +78,34 @@ function sanitizeFeaturePrefs(raw: unknown): Record<string, Record<string, boole
       if (tag && typeof val === "boolean") entry[tag] = val;
     }
     if (Object.keys(entry).length) out[fontId] = entry;
+  }
+  return out;
+}
+
+function sanitizeMetadataCorrections(raw: unknown): Record<string, FontMetadataCorrection> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, FontMetadataCorrection> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!k || !v || typeof v !== "object" || Array.isArray(v)) continue;
+    const item = v as Record<string, unknown>;
+    if (typeof item.source !== "string") continue;
+    out[k] = {
+      ...(typeof item.category === "string" ? { category: item.category as FontMetadataCorrection["category"] } : {}),
+      ...(typeof item.license === "string" ? { license: item.license as FontMetadataCorrection["license"] } : {}),
+      ...(typeof item.licenseName === "string" ? { licenseName: item.licenseName } : {}),
+      ...(typeof item.foundry === "string" ? { foundry: item.foundry } : {}),
+      ...(typeof item.designer === "string" ? { designer: item.designer } : {}),
+      ...(typeof item.italic === "boolean" ? { italic: item.italic } : {}),
+      ...(Array.isArray(item.tags) ? { tags: sanitizeStringArray(item.tags) } : {}),
+      ...(typeof item.note === "string" ? { note: item.note } : {}),
+      source: item.source as FontMetadataCorrection["source"],
+      ...(typeof item.reason === "string" ? { reason: item.reason } : {}),
+      ...(typeof item.untrustedSource === "string" ? { untrustedSource: item.untrustedSource } : {}),
+      updatedAt:
+        typeof item.updatedAt === "number" && Number.isFinite(item.updatedAt)
+          ? item.updatedAt
+          : Date.now(),
+    };
   }
   return out;
 }
@@ -152,6 +187,9 @@ export function buildLibraryBackup(state: BackupSourceState): LibraryBackup {
     customTags: sanitizeCustomTags(state.customTags),
     featurePrefs: sanitizeFeaturePrefs(state.featurePrefs),
     previewAxes: sanitizePreviewAxes(state.previewAxes ?? {}),
+    ignoredWatchedPaths: sanitizeStringArray(state.ignoredWatchedPaths ?? []),
+    metadataCorrections: sanitizeMetadataCorrections(state.metadataCorrections ?? {}),
+    useCorrectedMetadata: state.useCorrectedMetadata ?? true,
     autoHideDuplicates: Boolean(state.autoHideDuplicates),
     desktopPrefs: coerceDesktopPrefs(state.desktopPrefs ?? DEFAULT_DESKTOP_PREFS),
   };
@@ -187,6 +225,9 @@ export function parseLibraryBackup(raw: string): LibraryBackup {
     customTags: sanitizeCustomTags(o.customTags),
     featurePrefs: sanitizeFeaturePrefs(o.featurePrefs),
     previewAxes: sanitizePreviewAxes(o.previewAxes),
+    ignoredWatchedPaths: sanitizeStringArray(o.ignoredWatchedPaths),
+    metadataCorrections: sanitizeMetadataCorrections(o.metadataCorrections),
+    useCorrectedMetadata: o.useCorrectedMetadata === undefined ? undefined : Boolean(o.useCorrectedMetadata),
     autoHideDuplicates: Boolean(o.autoHideDuplicates),
     desktopPrefs: coerceDesktopPrefs(o.desktopPrefs),
   };
@@ -202,6 +243,9 @@ export function mergeLibraryBackupState<T extends BackupSourceState>(
   customTags: Record<string, string[]>;
   featurePrefs: Record<string, Record<string, boolean>>;
   previewAxes: Record<string, Record<string, number>>;
+  ignoredWatchedPaths: string[];
+  metadataCorrections: Record<string, FontMetadataCorrection>;
+  useCorrectedMetadata: boolean;
   autoHideDuplicates: boolean;
   desktopPrefs: DesktopPrefs;
 } {
@@ -269,6 +313,18 @@ export function mergeLibraryBackupState<T extends BackupSourceState>(
     ...backup.desktopPrefs,
   });
 
+  const ignoredWatchedPaths = Array.from(
+    new Set([
+      ...sanitizeStringArray(current.ignoredWatchedPaths ?? []),
+      ...sanitizeStringArray(backup.ignoredWatchedPaths ?? []),
+    ]),
+  );
+
+  const metadataCorrections: Record<string, FontMetadataCorrection> = {
+    ...sanitizeMetadataCorrections(current.metadataCorrections ?? {}),
+    ...sanitizeMetadataCorrections(backup.metadataCorrections ?? {}),
+  };
+
   return {
     favorites,
     collections: Array.from(colMap.values()),
@@ -276,6 +332,12 @@ export function mergeLibraryBackupState<T extends BackupSourceState>(
     customTags,
     featurePrefs,
     previewAxes,
+    ignoredWatchedPaths,
+    metadataCorrections,
+    useCorrectedMetadata:
+      backup.useCorrectedMetadata !== undefined
+        ? backup.useCorrectedMetadata
+        : current.useCorrectedMetadata ?? true,
     autoHideDuplicates: Boolean(backup.autoHideDuplicates),
     desktopPrefs,
   };

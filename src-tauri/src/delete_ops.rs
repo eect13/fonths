@@ -101,22 +101,6 @@ fn remove_dir_permanently(dir: &Path) -> Result<(), String> {
             Err(err) => return Err(format!("could not permanently delete {}: {err}", dir.display())),
         }
     }
-    #[cfg(all(windows, not(test)))]
-    if dir.exists() && crate::is_elevated() {
-        crate::activate::restart_font_cache_for_unlock();
-        for attempt in 0..3u32 {
-            match fs::remove_dir_all(dir) {
-                Ok(()) => return Ok(()),
-                Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-                Err(err) if is_lock_error(&err) => {
-                    thread::sleep(Duration::from_millis(80 * u64::from(attempt + 1)));
-                }
-                Err(err) => {
-                    return Err(format!("could not permanently delete {}: {err}", dir.display()));
-                }
-            }
-        }
-    }
     if dir.exists() {
         return Err("files locked — close Word or Adobe, then Retry".into());
     }
@@ -137,22 +121,6 @@ fn remove_file_permanently(path: &Path) -> Result<(), String> {
             Err(err) => return Err(format!("could not permanently delete {}: {err}", path.display())),
         }
     }
-    #[cfg(all(windows, not(test)))]
-    if path.exists() && crate::is_elevated() {
-        crate::activate::restart_font_cache_for_unlock();
-        for attempt in 0..3u32 {
-            match fs::remove_file(path) {
-                Ok(()) => return Ok(()),
-                Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-                Err(err) if is_lock_error(&err) => {
-                    thread::sleep(Duration::from_millis(80 * u64::from(attempt + 1)));
-                }
-                Err(err) => {
-                    return Err(format!("could not permanently delete {}: {err}", path.display()));
-                }
-            }
-        }
-    }
     if path.exists() {
         return Err("files locked — close Word or Adobe, then Retry".into());
     }
@@ -169,17 +137,7 @@ pub fn delete_user_dir(dir: &Path, permanent: bool) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        match send_to_recycle_bin_windows(dir) {
-            Ok(()) => Ok(()),
-            Err(err) => {
-                #[cfg(not(test))]
-                if dir.exists() && crate::is_elevated() {
-                    crate::activate::restart_font_cache_for_unlock();
-                    return send_to_recycle_bin_windows(dir);
-                }
-                Err(err)
-            }
-        }
+        send_to_recycle_bin_windows(dir)
     }
     #[cfg(not(windows))]
     {
@@ -197,17 +155,7 @@ pub fn delete_user_file(path: &Path, permanent: bool) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        match send_to_recycle_bin_windows(path) {
-            Ok(()) => Ok(()),
-            Err(err) => {
-                #[cfg(not(test))]
-                if path.exists() && crate::is_elevated() {
-                    crate::activate::restart_font_cache_for_unlock();
-                    return send_to_recycle_bin_windows(path);
-                }
-                Err(err)
-            }
-        }
+        send_to_recycle_bin_windows(path)
     }
     #[cfg(not(windows))]
     {

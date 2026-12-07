@@ -51,7 +51,7 @@ test("applyDiskStatusHonesty re-merges allowlist seed", () => {
   assert.match(store, /KNOWN_GDI_SESSION_INCAPABLE/);
   const start = store.indexOf("applyDiskStatusHonesty: (rows) =>");
   assert.ok(start >= 0, "implementation applyDiskStatusHonesty");
-  const body = store.slice(start, start + 900);
+  const body = store.slice(start, start + 1100);
   assert.match(body, /for \(const e of KNOWN_GDI_SESSION_INCAPABLE\)/);
   assert.match(body, /settledNames\.push\(e\.family\)/);
 });

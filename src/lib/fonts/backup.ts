@@ -37,6 +37,9 @@ export function applyLibraryBackup(backup: LibraryBackup): {
     customTags: merged.customTags,
     featurePrefs: merged.featurePrefs,
     previewAxes: merged.previewAxes,
+    ignoredWatchedPaths: merged.ignoredWatchedPaths,
+    metadataCorrections: merged.metadataCorrections,
+    useCorrectedMetadata: merged.useCorrectedMetadata,
     desktopPrefs: merged.desktopPrefs,
   });
   useFontStore.getState().setAutoHideDuplicates(merged.autoHideDuplicates);

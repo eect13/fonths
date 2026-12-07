@@ -7,6 +7,7 @@ import { idbGet } from "./idb";
 import { evictFamilyPreview, unloadLocalFont } from "./loader";
 import type { FontRecord } from "./types";
 import { docsVfSyncOwnsJob } from "./docs-vf-sync-ownership.mjs";
+import { openFontCacheRestartPrompt } from "./font-cache-prompt";
 import { absorbReadyNames } from "./ready-batch";
 
 export {
@@ -691,7 +692,7 @@ export async function syncDocumentsVfPolicy(): Promise<SyncDocsResult | null> {
     return result;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err ?? "sync failed");
-    toast.error("Could not refresh Documents", { description: msg });
+    toast.error("Could not refresh Documents", { id: "sync-docs-vf", description: msg });
     docsVfSyncCancelPending = false;
     docsVfSyncCancelToasted = false;
     return null;
@@ -1620,6 +1621,28 @@ export async function bindDownloadEvents() {
       if (locked > 0 || p.access_denied) {
         toastFontCacheHeld(locked, !!p.access_denied, Array.isArray(p.holders) ? p.holders : []);
       }
+    });
+    await listen("font-cache-lock-prompt", (ev) => {
+      const p = ev.payload as {
+        locked?: number;
+        files?: string[];
+        holders?: string[];
+        context?: "deactivate" | "startup-recovery" | "cache-clean" | "manual";
+        reason?: string;
+      };
+      void import("./store").then(({ useFontStore }) => {
+        if (useFontStore.getState().desktopPrefs.neverPromptFontCacheRestart) return;
+        openFontCacheRestartPrompt({
+          title: "Restart Windows Font Cache service?",
+          reason:
+            p.reason ||
+            "Windows Font Cache service (svchost / FontCache) is holding a deactivated font file.",
+          files: Array.isArray(p.files) ? p.files : undefined,
+          holders: Array.isArray(p.holders) ? p.holders : undefined,
+          locked: p.locked,
+          context: p.context ?? "deactivate",
+        });
+      });
     });
     await listen("gdi-pressure", (ev) => {
       const p = ev.payload as { objects?: number; quota?: number; message?: string };

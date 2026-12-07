@@ -72,7 +72,7 @@ test("P2 soft session refuse after Add=0; early-skip soft via refuse only", () =
 });
 
 test("P2 Power: hard Settled no-op; soft Settled Retry Add once", () => {
-  const toggleStart = store.indexOf("toggleActivated: (id) =>");
+  const toggleStart = store.indexOf("toggleActivated: (id, opts) =>");
   const body = store.slice(toggleStart, toggleStart + 1800);
   assert.match(body, /isKnownGdiSessionIncapable\(font\.family\)/);
   assert.match(body, /isSoftGdiTryAddFirst\(font\.family\)/);

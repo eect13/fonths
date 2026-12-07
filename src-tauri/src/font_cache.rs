@@ -133,9 +133,21 @@ pub struct DiagnosticsSnapshot {
     pub gdi_maps_file_count: usize,
     pub gdi_maps_bytes: u64,
     pub protocol_cache_entries: usize,
+    pub protocol_cache_bytes: usize,
     pub renderer_cache_entries: usize,
+    pub renderer_cache_bytes: usize,
     pub detected_cache_files: usize,
     pub detected_cache_bytes: u64,
+    pub cleanable_cache_files: usize,
+    pub cleanable_cache_bytes: u64,
+    pub blocked_cache_files: usize,
+    pub blocked_cache_bytes: u64,
+    pub running_blocked_providers: Vec<String>,
+    pub stale_hkcu_count: usize,
+    pub orphaned_stage_files: usize,
+    pub orphaned_stage_bytes: u64,
+    pub font_cache_service_status: String,
+    pub startup_task_status: String,
     pub elevated: bool,
 }
 
@@ -801,6 +813,7 @@ pub fn clean_font_caches_blocking(
     let mut failed_files = 0usize;
     let mut pruned_hkcu = 0usize;
     let mut skipped_running_providers = Vec::new();
+    let mut failed_paths_sample: Vec<PathBuf> = Vec::new();
     let mut cancelled = false;
 
     for item in collected {
@@ -817,6 +830,11 @@ pub fn clean_font_caches_blocking(
                 let paths: Vec<String> = chunk.iter().map(|(p, _)| p.clone()).collect();
                 let res = activate::recycle_leftover_stage_files_blocking(app.clone(), paths)?;
                 let failed_paths: Vec<String> = res.failed.iter().map(|f| f.path.clone()).collect();
+                for fp in &failed_paths {
+                    if failed_paths_sample.len() < 32 {
+                        failed_paths_sample.push(PathBuf::from(fp));
+                    }
+                }
                 let chunk_freed = tally_stage_freed_bytes(chunk, &failed_paths);
                 deleted_files = deleted_files.saturating_add(res.recycled);
                 failed_files = failed_files.saturating_add(res.failed.len());
@@ -884,7 +902,12 @@ pub fn clean_font_caches_blocking(
                     deleted_files = deleted_files.saturating_add(1);
                     freed_bytes = freed_bytes.saturating_add(b);
                 }
-                None => failed_files = failed_files.saturating_add(1),
+                None => {
+                    failed_files = failed_files.saturating_add(1);
+                    if failed_paths_sample.len() < 32 {
+                        failed_paths_sample.push(p.clone());
+                    }
+                }
             }
             done = done.saturating_add(1);
             if total <= 40 || idx == 0 || idx + 1 == provider_len || idx % 8 == 0 {
@@ -915,7 +938,7 @@ pub fn clean_font_caches_blocking(
         }
     }
 
-    let mut restarted_windows_font_cache = false;
+    let restarted_windows_font_cache = false;
     let mut broadcast_sent = false;
     if !cancelled && !sandbox && scope != CacheCleanScope::Minimal && (deleted_files > 0 || pruned_hkcu > 0) {
         emit_cache_progress(
@@ -923,25 +946,29 @@ pub fn clean_font_caches_blocking(
             FontCacheProgressEvent {
                 phase: "flushing".into(),
                 provider_id: "windows-font-cache".into(),
-                provider_label: "Refreshing Windows Font Cache…".into(),
+                provider_label: "Notifying Windows and running apps…".into(),
                 done,
                 total,
                 deleted_files,
                 failed_files,
                 freed_bytes,
                 pruned_hkcu,
-                current_item: "Notifying Windows and running apps".into(),
+                current_item: "Sending WM_FONTCHANGE broadcast".into(),
             },
         );
-        if elevated {
-            activate::restart_font_cache_for_unlock();
-            restarted_windows_font_cache = true;
-        }
         #[cfg(windows)]
         {
             activate::winfont::flush_cache();
         }
         broadcast_sent = true;
+    }
+    if !cancelled && !sandbox && !failed_paths_sample.is_empty() {
+        let _ = activate::emit_font_cache_lock_prompt_if_held(
+            &app,
+            &failed_paths_sample,
+            "cache-clean",
+            0,
+        );
     }
 
     emit_cache_progress(
@@ -973,16 +1000,23 @@ pub fn clean_font_caches_blocking(
     })
 }
 
-pub fn get_diagnostics_snapshot_blocking(
-    app: AppHandle,
-    scope: CacheCleanScope,
-) -> Result<DiagnosticsSnapshot, String> {
-    let gdi = activate::gdi_session_state();
-    let (gdi_maps_file_count, gdi_maps_bytes) = activate::gdi_maps_dir_stats();
-    let scan = scan_font_caches_blocking(app, scope)?;
-    Ok(DiagnosticsSnapshot {
+pub fn build_diagnostics_snapshot(
+    gdi: &activate::GdiSessionState,
+    gdi_maps_file_count: usize,
+    gdi_maps_bytes: u64,
+    hkcu_entry_count: usize,
+    scan: FontCacheScanResult,
+    font_cache_service_status: String,
+    startup_task_status: String,
+) -> DiagnosticsSnapshot {
+    let blocked_cache_files = scan.total_files.saturating_sub(scan.cleanable_files);
+    let blocked_cache_bytes = scan.total_bytes.saturating_sub(scan.cleanable_bytes);
+    let stage_provider = scan.providers.iter().find(|p| p.id == "fonths-stage");
+    let orphaned_stage_files = stage_provider.map(|p| p.file_count).unwrap_or(0);
+    let orphaned_stage_bytes = stage_provider.map(|p| p.bytes).unwrap_or(0);
+    DiagnosticsSnapshot {
         activation_mode: activate::activation_mode_label().into(),
-        hkcu_entry_count: activate::count_hkcu_session_entries(),
+        hkcu_entry_count,
         live_family_count: gdi.live_family_count,
         live_face_count: gdi.live_face_count,
         gdi_objects: gdi.gdi_objects,
@@ -990,11 +1024,47 @@ pub fn get_diagnostics_snapshot_blocking(
         gdi_maps_file_count,
         gdi_maps_bytes,
         protocol_cache_entries: crate::font_protocol::cache_len(),
+        protocol_cache_bytes: crate::font_protocol::cache_bytes(),
         renderer_cache_entries: crate::renderer::cache_len(),
+        renderer_cache_bytes: crate::renderer::cache_bytes(),
         detected_cache_files: scan.total_files,
         detected_cache_bytes: scan.total_bytes,
+        cleanable_cache_files: scan.cleanable_files,
+        cleanable_cache_bytes: scan.cleanable_bytes,
+        blocked_cache_files,
+        blocked_cache_bytes,
+        running_blocked_providers: scan.running_blocked_providers,
+        stale_hkcu_count: scan.stale_hkcu_count,
+        orphaned_stage_files,
+        orphaned_stage_bytes,
+        font_cache_service_status,
+        startup_task_status,
         elevated: crate::is_elevated(),
-    })
+    }
+}
+
+pub fn get_diagnostics_snapshot_blocking(
+    app: AppHandle,
+    scope: CacheCleanScope,
+) -> Result<DiagnosticsSnapshot, String> {
+    let gdi = activate::gdi_session_state();
+    let (gdi_maps_file_count, gdi_maps_bytes) = activate::gdi_maps_dir_stats();
+    let scan = scan_font_caches_blocking(app, scope)?;
+    #[cfg(windows)]
+    let font_cache_service_status =
+        activate::winfont::query_windows_font_cache_service_status().to_string();
+    #[cfg(not(windows))]
+    let font_cache_service_status = "unsupported".to_string();
+    let startup_task_status = crate::startup_task_status_label().to_string();
+    Ok(build_diagnostics_snapshot(
+        &gdi,
+        gdi_maps_file_count,
+        gdi_maps_bytes,
+        activate::count_hkcu_session_entries(),
+        scan,
+        font_cache_service_status,
+        startup_task_status,
+    ))
 }
 
 /// Scan cleanable font caches across Fonths + third-party creative/office apps without deleting.
@@ -1150,5 +1220,72 @@ mod tests {
         CLEAN_CANCEL.store(true, Ordering::SeqCst);
         assert!(CLEAN_CANCEL.load(Ordering::SeqCst));
         CLEAN_CANCEL.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn diagnostics_snapshot_separates_cleanable_and_blocked_caches() {
+        let gdi = activate::GdiSessionState {
+            live_families: vec![],
+            live_family_count: 4,
+            live_face_count: 10,
+            staged_map_count: 8,
+            gdi_objects: 220,
+            gdi_objects_peak: 250,
+            gdi_quota: 10_000,
+            fast_resume: true,
+            boot_running: false,
+            boot_done: true,
+        };
+        let scan = FontCacheScanResult {
+            scope: CacheCleanScope::Standard,
+            total_files: 15,
+            total_bytes: 5_000,
+            cleanable_files: 5,
+            cleanable_bytes: 1_200,
+            stale_hkcu_count: 2,
+            running_blocked_providers: vec!["Adobe Creative Apps (CoolType)".into()],
+            providers: vec![
+                CacheProviderPreview {
+                    id: "fonths-stage".into(),
+                    label: "Fonths Stage & HKCU Registry".into(),
+                    file_count: 3,
+                    bytes: 900,
+                    stale_hkcu_count: 2,
+                    running_processes: vec![],
+                    blocked_by_running_app: false,
+                    requires_admin: false,
+                    sample_paths: vec![],
+                },
+                CacheProviderPreview {
+                    id: "adobe".into(),
+                    label: "Adobe Creative Apps (CoolType)".into(),
+                    file_count: 10,
+                    bytes: 3_800,
+                    stale_hkcu_count: 0,
+                    running_processes: vec!["photoshop.exe".into()],
+                    blocked_by_running_app: true,
+                    requires_admin: false,
+                    sample_paths: vec![],
+                },
+            ],
+        };
+        let snap = build_diagnostics_snapshot(
+            &gdi,
+            8,
+            40_000,
+            10,
+            scan,
+            "running".into(),
+            "none".into(),
+        );
+        assert_eq!(snap.cleanable_cache_files, 5);
+        assert_eq!(snap.cleanable_cache_bytes, 1_200);
+        assert_eq!(snap.blocked_cache_files, 10);
+        assert_eq!(snap.blocked_cache_bytes, 3_800);
+        assert_eq!(snap.orphaned_stage_files, 3);
+        assert_eq!(snap.orphaned_stage_bytes, 900);
+        assert_eq!(snap.stale_hkcu_count, 2);
+        assert_eq!(snap.font_cache_service_status, "running");
+        assert_eq!(snap.startup_task_status, "none");
     }
 }

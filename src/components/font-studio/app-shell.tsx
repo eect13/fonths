@@ -30,6 +30,8 @@ import { ActivateConfirmDialog, DeactivateConfirmDialog } from "./activate-confi
 import { ImportCollisionDialog } from "./import-collision-dialog";
 import { ImportOptionsDialog } from "./import-options-dialog";
 import { MetadataLookupDialog } from "./metadata-lookup-dialog";
+import { FontCacheRestartDialog } from "./font-cache-restart-dialog";
+import { SystemFontCollisionDialog } from "./system-collision-dialog";
 import { runFontImport } from "./import-fonts";
 import { useHydrateFonts } from "@/lib/fonts/hydrate";
 import { useFontStore } from "@/lib/fonts/store";
@@ -353,6 +355,8 @@ export function AppShell({ children: _children }: { children: ReactNode }) {
         <ImportOptionsDialog />
         <MetadataLookupDialog />
         <ImportCollisionDialog />
+        <FontCacheRestartDialog />
+        <SystemFontCollisionDialog />
         <AppContextMenu />
         <CollectionDialog open={collectionOpen} onOpenChange={setCollectionOpen} />
         <CssExportDialog open={cssOpen} onOpenChange={setCssOpen} />

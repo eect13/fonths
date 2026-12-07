@@ -533,6 +533,13 @@ export function RefreshDocumentsMenuItem() {
       aria-label="Refresh Documents folder"
       data-testid="refresh-documents"
       onSelect={() => {
+        if (useFontStore.getState().desktopPrefs.preferStaticFaces) {
+          toast.warning("Prefer static fonts is ON", {
+            id: "sync-docs-vf",
+            description: "Turn off Prefer static fonts in Settings before removing static weights.",
+          });
+          return;
+        }
         void (async () => {
           try {
             // Arm sticky before toast Cancel so mid-scan Cancel is docs-owned (not Download cancelled).
@@ -545,13 +552,7 @@ export function RefreshDocumentsMenuItem() {
               action: docsCancelToastAction(),
             });
             const result = await syncDocumentsVfPolicy();
-            if (!result) {
-              toast.error("Could not refresh Documents", {
-                id: "sync-docs-vf",
-                description: "Activate/download may be running — Cancel or wait, then try again.",
-              });
-              return;
-            }
+            if (!result) return;
             // 1.0.206ac: toast decision BEFORE rescan so cancelled/late always replaces
             // "Refreshing…" / "Cancelling…" even if syncManagedDocumentsRoot throws.
             if (result.cancelled) {

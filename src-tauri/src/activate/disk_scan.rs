@@ -105,6 +105,12 @@ pub async fn cancel_documents_refresh(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn sync_documents_vf_policy(app: AppHandle) -> Result<SyncDocsResult, String> {
+    if !prefer_variable_fonts() {
+        return Err(
+            "Prefer static fonts (compatibility mode) is ON — turn it OFF in Settings before running Optimize Library."
+                .into(),
+        );
+    }
     let state = bulk();
     if state.running.load(Ordering::SeqCst) {
         return Err(

@@ -52,7 +52,7 @@ test("P1 soft Retry clears session_gdi_refused before Activate", () => {
   assert.match(osActivate, /export async function clearSessionGdiRefused/);
   assert.match(osActivate, /clear_session_gdi_refused_family/);
 
-  const toggleStart = store.indexOf("toggleActivated: (id) =>");
+  const toggleStart = store.indexOf("toggleActivated: (id, opts) =>");
   const body = store.slice(toggleStart, toggleStart + 2800);
   assert.match(body, /clearSessionGdiRefused\(font\.family\)/);
   assert.match(body, /await clearSessionGdiRefused/);
@@ -65,7 +65,7 @@ test("P1 soft Retry clears session_gdi_refused before Activate", () => {
 test("P1 keep soft early-skip + hard no-op; Live=Add>0 only after Retry", () => {
   assert.match(activateRs, /fn family_early_skip_soft_session_refused/);
   assert.match(activateRs, /family_early_skip_soft_session_refused\(app, family\)/);
-  const toggleStart = store.indexOf("toggleActivated: (id) =>");
+  const toggleStart = store.indexOf("toggleActivated: (id, opts) =>");
   const body = store.slice(toggleStart, toggleStart + 2800);
   assert.match(body, /isKnownGdiSessionIncapable\(font\.family\)/);
   assert.match(body, /hard Settled/);

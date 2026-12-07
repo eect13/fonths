@@ -45,4 +45,9 @@
   IfFileExists "$INSTDIR\fonths.exe" 0 +3
     nsExec::ExecToStack '"$INSTDIR\fonths.exe" --deactivate-all-and-exit'
     Pop $R9
+  nsExec::ExecToLog 'schtasks.exe /Delete /TN "FonthsAutoStart" /F'
+  Pop $R9
+  nsExec::ExecToLog 'schtasks.exe /Delete /TN "FontManagerAutoStart" /F'
+  Pop $R9
+  Delete "$APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\Fonths.cmd"
 !macroend

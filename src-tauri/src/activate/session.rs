@@ -216,6 +216,83 @@ pub fn is_self_webview_lock_on_stage_only(still_paths: &[PathBuf], holders: &[St
     })
 }
 
+static NEVER_PROMPT_FONT_CACHE_RESTART: AtomicBool = AtomicBool::new(false);
+
+pub fn set_never_prompt_font_cache_restart(never: bool) {
+    NEVER_PROMPT_FONT_CACHE_RESTART.store(never, Ordering::SeqCst);
+}
+
+pub fn never_prompt_font_cache_restart() -> bool {
+    NEVER_PROMPT_FONT_CACHE_RESTART.load(Ordering::SeqCst)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct FontCacheLockPromptNotice {
+    pub locked: usize,
+    pub files: Vec<String>,
+    pub holders: Vec<String>,
+    pub context: String,
+    pub reason: String,
+}
+
+/// Inspect locked paths with Restart Manager and prompt the user (Accept/Decline) ONLY when
+/// Windows `svchost/FontCache` (or `FontCache3.0.0.0`) is confirmed to hold a file lock.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn emit_font_cache_lock_prompt_if_held(
+    app: &AppHandle,
+    still_paths: &[PathBuf],
+    context: &str,
+    delay_ms: u64,
+) -> bool {
+    if still_paths.is_empty() || sandbox_root().is_some() || never_prompt_font_cache_restart() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let infos = winfont::query_file_lock_holder_infos(still_paths);
+        let has_font_cache = infos
+            .iter()
+            .any(|h| winfont::is_font_cache_lock_holder(&h.app_name, &h.service_short_name));
+        if !has_font_cache {
+            return false;
+        }
+        let holders = winfont::format_lock_holder_infos(&infos);
+        let files: Vec<String> = still_paths
+            .iter()
+            .take(5)
+            .filter_map(|p| p.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()))
+            .collect();
+        let notice = FontCacheLockPromptNotice {
+            locked: still_paths.len(),
+            files,
+            holders,
+            context: context.to_string(),
+            reason: format!(
+                "Windows Font Cache service (svchost / FontCache) is still holding {} deactivated/stage font file{}.",
+                still_paths.len(),
+                if still_paths.len() == 1 { "" } else { "s" }
+            ),
+        };
+        let handle = app.clone();
+        if delay_ms > 0 {
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(delay_ms));
+                let _ = handle.emit("font-cache-lock-prompt", &notice);
+            });
+        } else {
+            let _ = handle.emit("font-cache-lock-prompt", &notice);
+        }
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, still_paths, context, delay_ms);
+        false
+    }
+}
+
 #[allow(dead_code)] // unload_now Windows path
 pub fn emit_font_cache_held_toast(
     app: &AppHandle,
@@ -333,10 +410,7 @@ pub fn unload_documents_session_leftovers(app: &AppHandle, root: &Path) {
         "Fonths: refusing {} Documents session path(s) for GDI — unloading leftovers only",
         docs_paths.len()
     );
-    let stats = winfont::unload_paths(docs_paths.clone(), false);
-    if plan_font_cache_flush(stats.attempted) {
-        let _ = winfont::restart_font_cache_service(font_cache_restart_budget());
-    }
+    let _ = winfont::unload_paths(docs_paths.clone(), false);
     for _ in 0..4 {
         let still = filter_still_write_locked(&docs_paths);
         if still.is_empty() {
@@ -348,16 +422,19 @@ pub fn unload_documents_session_leftovers(app: &AppHandle, root: &Path) {
     let still_docs = filter_still_write_locked(&docs_paths);
     if !still_docs.is_empty() {
         eprintln!(
-            "Fonths: startup session recovery — {} Documents path(s) still write-locked after Remove+FontCache (attempted {}). {}",
+            "Fonths: startup session recovery — {} Documents path(s) still write-locked after Remove (attempted {}). {}",
             still_docs.len(),
-            stats.attempted,
+            docs_paths.len(),
             font_cache_held_message(still_docs.len())
         );
-        emit_session_recovery_toast(
-            app,
-            still_docs.len(),
-            stats.attempted.max(still_docs.len()),
-        );
+        let prompted = emit_font_cache_lock_prompt_if_held(app, &still_docs, "startup-recovery", 2400);
+        if !prompted {
+            emit_session_recovery_toast(
+                app,
+                still_docs.len(),
+                docs_paths.len().max(still_docs.len()),
+            );
+        }
     }
 }
 
@@ -449,9 +526,6 @@ pub fn recover_stale_session(app: &AppHandle) {
             // Snapshot existence BEFORE Remove — missing files look "unlocked".
             let missing_before = keep_paths.iter().any(|p| !p.is_file());
             let stats = winfont::unload_paths(keep_paths.clone(), false);
-            if plan_font_cache_flush(stats.attempted) {
-                let _ = winfont::restart_font_cache_service(font_cache_restart_budget());
-            }
             for _ in 0..4 {
                 let still = filter_still_write_locked(&keep_paths);
                 if still.is_empty() {
@@ -465,12 +539,16 @@ pub fn recover_stale_session(app: &AppHandle) {
             apply_recover_sidecar_plan(&root, &plan);
             if !plan.keep_locked_paths.is_empty() {
                 eprintln!(
-                    "Fonths: startup session recovery — {} path(s) still write-locked after Remove+FontCache (attempted {}). {} Deactivate-all as admin or reboot, then Repair.",
+                    "Fonths: startup session recovery — {} path(s) still write-locked after Remove (attempted {}). {}",
                     still.len(),
                     stats.attempted,
                     font_cache_held_message(still.len())
                 );
-                emit_session_recovery_toast(app, still.len(), stats.attempted.max(still.len()));
+                let prompted =
+                    emit_font_cache_lock_prompt_if_held(app, &still, "startup-recovery", 2400);
+                if !prompted {
+                    emit_session_recovery_toast(app, still.len(), stats.attempted.max(still.len()));
+                }
             }
         } else {
             // No stage keep_paths. Drop legacy Documents ledger only —
@@ -1407,9 +1485,23 @@ pub fn session_end_headless() {
 }
 
 /// CLI `--deactivate-all-and-exit` hook (NSIS uninstaller): cleanly unloads all staged
-/// session paths, removes all `Fonths Session ` HKCU entries, clears sidecars + `.persistent-active`,
-/// and broadcasts `WM_FONTCHANGE` without touching `C:\Windows\Fonts`.
+/// session paths, removes all `Fonths Session ` HKCU entries, removes auto-start entries,
+/// cleans disposable `gdi-maps` stage files, and broadcasts `WM_FONTCHANGE` without touching
+/// `Documents\Fonths` or `C:\Windows\Fonts`.
 pub fn deactivate_all_and_exit_headless() {
+    crate::remove_startup_entries_headless();
     #[cfg(windows)]
-    unload_headless_session_paths(true);
+    {
+        unload_headless_session_paths(true);
+        if sandbox_root().is_none()
+            && let Some(local) = local_app_data()
+        {
+            for root_name in ["Fonths", "Font Manager"] {
+                let gdi_dir = local.join(root_name).join("gdi-maps");
+                if gdi_dir.is_dir() && !crate::session_stage::is_documents_library_path(&gdi_dir) {
+                    let _ = fs::remove_dir_all(&gdi_dir);
+                }
+            }
+        }
+    }
 }

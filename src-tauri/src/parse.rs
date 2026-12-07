@@ -1303,6 +1303,7 @@ pub struct WatchFolderListing {
     pub paths: Vec<String>,
     pub sizes: Vec<u64>,
     pub mtimes: Vec<u64>,
+    pub exists: bool,
 }
 
 fn is_watch_font_ext(path: &Path) -> bool {
@@ -1318,6 +1319,14 @@ fn is_watch_font_ext(path: &Path) -> bool {
 /// Fast single-IPC recursive font directory scan (replaces N+1 JS readDir+stat round-trips).
 /// Walks up to depth 20 and follows symlinked subdirectories with canonical-path cycle protection.
 pub fn list_watch_folder_sync(dir: &Path) -> WatchFolderListing {
+    if !dir.is_dir() || std::fs::read_dir(dir).is_err() {
+        return WatchFolderListing {
+            paths: Vec::new(),
+            sizes: Vec::new(),
+            mtimes: Vec::new(),
+            exists: false,
+        };
+    }
     let mut paths = Vec::new();
     let mut sizes = Vec::new();
     let mut mtimes = Vec::new();
@@ -1379,6 +1388,7 @@ pub fn list_watch_folder_sync(dir: &Path) -> WatchFolderListing {
         paths,
         sizes,
         mtimes,
+        exists: true,
     }
 }
 
@@ -1746,5 +1756,21 @@ pub(crate) mod tests {
         assert_eq!(rows[0].family, "Figtree");
         assert!(rows[0].version.is_some() || rows[0].license_text.is_some() || rows[0].copyright.is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_watch_folder_sync_distinguishes_offline_from_empty_dir() {
+        let base = std::env::temp_dir().join(format!("fm-watch-offline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let missing = base.join("unplugged-drive");
+        let off = list_watch_folder_sync(&missing);
+        assert!(!off.exists);
+        assert!(off.paths.is_empty());
+
+        std::fs::create_dir_all(&base).unwrap();
+        let empty = list_watch_folder_sync(&base);
+        assert!(empty.exists);
+        assert!(empty.paths.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

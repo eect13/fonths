@@ -39,6 +39,7 @@ import {
   getDWriteEngineInfo,
   listenFontCacheProgress,
   purgeNonGoogleFonts,
+  reconcileHkcuSession,
   scanFontCaches,
   type DiagnosticsSnapshot,
   type DWriteEngineInfo,
@@ -46,6 +47,11 @@ import {
   type FontCacheScanResult,
   type PurgeNonGoogleResult,
 } from "@/lib/fonts/native-parse";
+import {
+  openFontCacheRestartPrompt,
+  subscribeFontCacheRestarted,
+} from "@/lib/fonts/font-cache-prompt";
+import { refreshWatchedFolders } from "@/lib/fonts/watch-folder";
 import {
   armDocsVfSyncOwnership,
   clearDocsVfSyncCancelPending,
@@ -71,12 +77,16 @@ export function DesktopSettings() {
   const googleCount = useFontStore((s) => s.googleFonts.length);
   const uploadCount = useFontStore((s) => s.localFonts.length);
   const diskCount = useFontStore((s) => s.diskFamilies.length);
+  const offlineWatchIds = useFontStore((s) => s.offlineWatchIds);
+  const diskHealth = useFontStore((s) => s.diskHealth);
   const { density, setDensity } = useUiDensity();
   const [open, setOpen] = useState(false);
   const [engineInfo, setEngineInfo] = useState<DWriteEngineInfo | null>(null);
   const [gdiState, setGdiState] = useState<GdiSessionState | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsSnapshot | null>(null);
   const [refreshingDiag, setRefreshingDiag] = useState(false);
+  const [reconcilingHkcu, setReconcilingHkcu] = useState(false);
+  const [optimizeConfirmOpen, setOptimizeConfirmOpen] = useState(false);
   const [cacheStage, setCacheStage] = useState<"idle" | "scanning" | "cleaning">("idle");
   const [cancellingCacheClean, setCancellingCacheClean] = useState(false);
   const [cacheProgress, setCacheProgress] = useState<FontCacheProgressEvent | null>(null);
@@ -95,6 +105,7 @@ export function DesktopSettings() {
     hkcuRegistrySync = true,
     activationMode = "instant-zero-ram",
     cacheCleanScope = "standard",
+    neverPromptFontCacheRestart = false,
   } = prefs;
   const zeroRamLocked = activationMode === "instant-zero-ram";
   const effectiveHkcu = zeroRamLocked ? true : hkcuRegistrySync !== false;
@@ -109,7 +120,7 @@ export function DesktopSettings() {
       deleteMode,
       hkcuRegistrySync: effectiveHkcu,
       activationMode,
-      cacheCleanScope,
+      neverPromptFontCacheRestart,
     });
   }, [
     closeToTray,
@@ -120,7 +131,7 @@ export function DesktopSettings() {
     deleteMode,
     effectiveHkcu,
     activationMode,
-    cacheCleanScope,
+    neverPromptFontCacheRestart,
   ]);
 
   const refreshDiagnostics = useCallback(async (scope: CacheCleanScope = cacheCleanScope) => {
@@ -158,6 +169,13 @@ export function DesktopSettings() {
       cancelled = true;
     };
   }, [open, cacheCleanScope]);
+
+  useEffect(() => {
+    if (!open) return;
+    return subscribeFontCacheRestarted(() => {
+      void refreshDiagnostics(cacheCleanScope);
+    });
+  }, [open, cacheCleanScope, refreshDiagnostics]);
 
   const densityOpts: { id: UiDensity; label: string; hint: string }[] = [
     { id: "comfortable", label: "Comfortable", hint: "Roomy cards and rows" },
@@ -589,75 +607,276 @@ export function DesktopSettings() {
                   : "Tidy Font Caches"}
             </Button>
           </div>
+          <label className="flex items-center justify-between gap-3 pt-1 text-xs text-muted-foreground">
+            <div>
+              <span className="font-medium text-foreground">
+                Never prompt or restart Windows Font Cache
+              </span>
+              <p className="text-[11px] text-muted-foreground">
+                Disable automatic lock prompts when svchost/FontCache holds a deactivated font (you can still restart manually below).
+              </p>
+            </div>
+            <Switch
+              data-testid="never-prompt-fontcache-switch"
+              checked={Boolean(neverPromptFontCacheRestart)}
+              onCheckedChange={(on) => setDesktopPrefs({ neverPromptFontCacheRestart: on })}
+            />
+          </label>
         </div>
 
         {/* Group 6: Live Diagnostics & Health */}
-        <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="diagnostics-health-card">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-sm font-medium flex items-center gap-1.5">
-              <Activity className="size-3.5" />
-              Diagnostics &amp; Health
-            </p>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-7 px-2 text-xs"
-              disabled={refreshingDiag}
-              data-testid="diagnostics-refresh-btn"
-              onClick={() => void refreshDiagnostics(cacheCleanScope)}
-            >
-              <RefreshCw className={`size-3 mr-1 ${refreshingDiag ? "animate-spin" : ""}`} />
-              Refresh
-            </Button>
-          </div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground sm:grid-cols-3">
-            <div>
-              Mode:{" "}
-              <span className="font-mono text-foreground">
-                {diagnostics?.activationMode ?? activationMode}
-              </span>
+        {(() => {
+          const cleanableFiles = diagnostics?.cleanableCacheFiles ?? diagnostics?.detectedCacheFiles ?? 0;
+          const cleanableBytes = diagnostics?.cleanableCacheBytes ?? diagnostics?.detectedCacheBytes ?? 0;
+          const blockedFiles = diagnostics?.blockedCacheFiles ?? 0;
+          const blockedBytes = diagnostics?.blockedCacheBytes ?? 0;
+          const staleHkcu = diagnostics?.staleHkcuCount ?? 0;
+          const orphanStage = diagnostics?.orphanedStageFiles ?? 0;
+          const orphanBytes = diagnostics?.orphanedStageBytes ?? 0;
+          const gdiObjs = diagnostics?.gdiObjects ?? gdiState?.gdiObjects ?? 0;
+          const gdiHigh = gdiObjs >= 8_000;
+          const healthIssues: {
+            id: string;
+            label: string;
+            actionLabel?: string;
+            onAction?: () => void;
+          }[] = [];
+          if (offlineWatchIds.length > 0) {
+            healthIssues.push({
+              id: "offline-watch",
+              label: `${offlineWatchIds.length} watched folder${offlineWatchIds.length === 1 ? " is" : "s are"} currently offline/unplugged (fonts preserved)`,
+              actionLabel: "Retry Sync",
+              onAction: () => void refreshWatchedFolders(),
+            });
+          }
+          if (staleHkcu > 0) {
+            healthIssues.push({
+              id: "stale-hkcu",
+              label: `${staleHkcu.toLocaleString()} stale Fonths HKCU font registry key${staleHkcu === 1 ? "" : "s"} detected`,
+              actionLabel: reconcilingHkcu ? "Reconciling…" : "Reconcile HKCU",
+              onAction: () => {
+                if (reconcilingHkcu) return;
+                setReconcilingHkcu(true);
+                void reconcileHkcuSession()
+                  .then((res) => {
+                    if (res) {
+                      toast.success(
+                        `Reconciled HKCU registry (${res.pruned} stale pruned, ${res.synced} synced)`,
+                        { id: "fm-hkcu-reconcile" },
+                      );
+                    }
+                    return refreshDiagnostics(cacheCleanScope);
+                  })
+                  .catch((err) => {
+                    toast.error(
+                      err instanceof Error ? err.message : "Failed to reconcile HKCU registry.",
+                      { id: "fm-hkcu-reconcile" },
+                    );
+                  })
+                  .finally(() => setReconcilingHkcu(false));
+              },
+            });
+          }
+          if (orphanStage > 0) {
+            healthIssues.push({
+              id: "orphan-stage",
+              label: `${orphanStage.toLocaleString()} orphaned stage file${orphanStage === 1 ? "" : "s"} in gdi-maps (${formatBytes(orphanBytes)})`,
+              actionLabel: "Tidy Caches",
+              onAction: () => void handleScanFontCaches(),
+            });
+          }
+          if (diskHealth.corrupt > 0 || diskHealth.incomplete > 0) {
+            healthIssues.push({
+              id: "disk-integrity",
+              label: `${diskHealth.incomplete} incomplete · ${diskHealth.corrupt} corrupt face${diskHealth.corrupt === 1 ? "" : "s"} in Google folder`,
+              actionLabel: syncingCdn ? "Syncing…" : "Update Google files",
+              onAction: () => void handleSyncGoogleCdn(),
+            });
+          }
+          if (gdiHigh) {
+            healthIssues.push({
+              id: "gdi-pressure",
+              label: `GDI handles near 10,000 quota (${gdiObjs.toLocaleString()}) — consider deactivating unused families`,
+            });
+          }
+          const startupStatus = diagnostics?.startupTaskStatus;
+          if (startupStatus && startupStatus !== "sandbox" && startupStatus !== "unknown") {
+            if (startWithWindows && startupStatus === "none") {
+              healthIssues.push({
+                id: "startup-missing",
+                label: "Start with Windows is ON, but no Windows startup entry is registered",
+                actionLabel: "Re-apply",
+                onAction: () => {
+                  void applyDesktopPrefs(useFontStore.getState().desktopPrefs, { force: true }).then(() => {
+                    toast.success("Startup task sync requested", { id: "fm-startup-sync" });
+                    window.setTimeout(() => void refreshDiagnostics(cacheCleanScope), 450);
+                  });
+                },
+              });
+            } else if (!startWithWindows && (startupStatus === "task_scheduler" || startupStatus === "startup_folder")) {
+              healthIssues.push({
+                id: "startup-leftover",
+                label: "Start with Windows is OFF, but a Windows startup entry still exists",
+                actionLabel: "Remove",
+                onAction: () => {
+                  void applyDesktopPrefs(useFontStore.getState().desktopPrefs, { force: true }).then(() => {
+                    toast.success("Startup entry removal requested", { id: "fm-startup-sync" });
+                    window.setTimeout(() => void refreshDiagnostics(cacheCleanScope), 450);
+                  });
+                },
+              });
+            }
+          }
+          return (
+            <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="diagnostics-health-card">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-medium flex items-center gap-1.5">
+                    <Activity className="size-3.5" />
+                    Diagnostics &amp; Health
+                  </p>
+                  <span
+                    data-testid="diagnostics-health-badge"
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      healthIssues.length === 0
+                        ? "bg-emerald-500/15 text-emerald-500"
+                        : "bg-amber-500/15 text-amber-500"
+                    }`}
+                  >
+                    {healthIssues.length === 0
+                      ? "Healthy"
+                      : `${healthIssues.length} issue${healthIssues.length === 1 ? "" : "s"}`}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  disabled={refreshingDiag}
+                  data-testid="diagnostics-refresh-btn"
+                  onClick={() => void refreshDiagnostics(cacheCleanScope)}
+                >
+                  <RefreshCw className={`size-3 mr-1 ${refreshingDiag ? "animate-spin" : ""}`} />
+                  Refresh
+                </Button>
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground sm:grid-cols-3">
+                <div>
+                  Mode:{" "}
+                  <span className="font-mono text-foreground">
+                    {diagnostics?.activationMode ?? activationMode}
+                  </span>
+                </div>
+                <div>
+                  HKCU entries:{" "}
+                  <span className="font-mono text-foreground tabular-nums">
+                    {(diagnostics?.hkcuEntryCount ?? 0).toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  Session faces:{" "}
+                  <span className="font-mono text-foreground tabular-nums">
+                    {(diagnostics?.liveFaceCount ?? gdiState?.liveFaceCount ?? 0).toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  GDI handles:{" "}
+                  <span className="font-mono text-foreground tabular-nums">
+                    {gdiObjs.toLocaleString()} /{" "}
+                    {(diagnostics?.gdiQuota ?? gdiState?.gdiQuota ?? 10000).toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  Stage (gdi-maps):{" "}
+                  <span className="font-mono text-foreground tabular-nums">
+                    {(diagnostics?.gdiMapsFileCount ?? 0).toLocaleString()} ({formatBytes(diagnostics?.gdiMapsBytes ?? 0)})
+                  </span>
+                </div>
+                <div>
+                  RAM caches:{" "}
+                  <span className="font-mono text-foreground tabular-nums">
+                    font:// {diagnostics?.protocolCacheEntries ?? 0} ({formatBytes(diagnostics?.protocolCacheBytes ?? 0)}) · Fontations {diagnostics?.rendererCacheEntries ?? 0} ({formatBytes(diagnostics?.rendererCacheBytes ?? 0)})
+                  </span>
+                </div>
+                <div>
+                  Windows FontCache:{" "}
+                  <span className="font-mono text-foreground">
+                    {diagnostics?.fontCacheServiceStatus ?? "unknown"}
+                  </span>
+                </div>
+                <div>
+                  Startup:{" "}
+                  <span className="font-mono text-foreground">
+                    {diagnostics?.startupTaskStatus ?? (prefs.startWithWindows ? "enabled" : "none")}
+                  </span>
+                </div>
+                <div className="col-span-2 sm:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <div>
+                    Cleanable caches ({cacheCleanScope}):{" "}
+                    <span className="font-mono text-foreground tabular-nums">
+                      {cleanableFiles.toLocaleString()} files ({formatBytes(cleanableBytes)})
+                    </span>
+                    {blockedFiles > 0 ? (
+                      <span className="ml-2 text-amber-500">
+                        · Blocked open apps: {blockedFiles.toLocaleString()} files ({formatBytes(blockedBytes)}
+                        {diagnostics?.runningBlockedProviders?.length
+                          ? ` — ${diagnostics.runningBlockedProviders.join(", ")}`
+                          : ""})
+                      </span>
+                    ) : null}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2 text-[11px]"
+                    data-testid="manual-restart-fontcache-btn"
+                    onClick={() =>
+                      openFontCacheRestartPrompt({
+                        title: "Restart Windows Font Cache service?",
+                        reason:
+                          "Manually flush Windows FontCache service locks and refresh system font handles across apps.",
+                        context: "manual",
+                      })
+                    }
+                  >
+                    <RefreshCw className="size-3 mr-1" />
+                    Restart Font Cache…
+                  </Button>
+                </div>
+              </div>
+              {healthIssues.length > 0 ? (
+                <div
+                  className="mt-1 space-y-1 rounded border border-amber-500/30 bg-amber-500/5 p-2 text-xs"
+                  data-testid="diagnostics-health-issues"
+                >
+                  {healthIssues.map((issue) => (
+                    <div key={issue.id} className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-foreground">{issue.label}</span>
+                      {issue.actionLabel && issue.onAction ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-6 px-2 text-[11px]"
+                          onClick={issue.onAction}
+                        >
+                          {issue.actionLabel}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {diagnostics?.elevated ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Running with Administrator privileges (Windows UIPI blocks drag-and-drop from non-elevated Explorer windows — use Add fonts or Watched Folders).
+                </p>
+              ) : null}
             </div>
-            <div>
-              HKCU entries:{" "}
-              <span className="font-mono text-foreground tabular-nums">
-                {(diagnostics?.hkcuEntryCount ?? 0).toLocaleString()}
-              </span>
-            </div>
-            <div>
-              Session faces:{" "}
-              <span className="font-mono text-foreground tabular-nums">
-                {(diagnostics?.liveFaceCount ?? gdiState?.liveFaceCount ?? 0).toLocaleString()}
-              </span>
-            </div>
-            <div>
-              GDI handles:{" "}
-              <span className="font-mono text-foreground tabular-nums">
-                {(diagnostics?.gdiObjects ?? gdiState?.gdiObjects ?? 0).toLocaleString()} /{" "}
-                {(diagnostics?.gdiQuota ?? gdiState?.gdiQuota ?? 10000).toLocaleString()}
-              </span>
-            </div>
-            <div>
-              Stage (gdi-maps):{" "}
-              <span className="font-mono text-foreground tabular-nums">
-                {(diagnostics?.gdiMapsFileCount ?? 0).toLocaleString()} ({formatBytes(diagnostics?.gdiMapsBytes ?? 0)})
-              </span>
-            </div>
-            <div>
-              mmap caches:{" "}
-              <span className="font-mono text-foreground tabular-nums">
-                font:// {diagnostics?.protocolCacheEntries ?? 0} · Fontations {diagnostics?.rendererCacheEntries ?? 0}
-              </span>
-            </div>
-            <div className="col-span-2 sm:col-span-3">
-              Cleanable app &amp; stage caches ({cacheCleanScope}):{" "}
-              <span className="font-mono text-foreground tabular-nums">
-                {(diagnostics?.detectedCacheFiles ?? 0).toLocaleString()} files (
-                {formatBytes(diagnostics?.detectedCacheBytes ?? 0)})
-              </span>
-            </div>
-          </div>
-        </div>
+          );
+        })()}
 
         {/* Group 4: Font Engine & Library Folders */}
         <div className="fm-settings-stack fm-settings-row mb-1 rounded-md bg-secondary" data-testid="dwrite-engine-card">
@@ -732,7 +951,70 @@ export function DesktopSettings() {
               aria-label="Optimize Library (replace redundant static fonts with Variable TTF)"
               title="Replace redundant static weights with 1 Variable TTF per family to cut file count and speed up activation"
               data-testid="refresh-documents-settings"
+              onClick={() => setOptimizeConfirmOpen(true)}
+            >
+              <Zap className="size-3.5 mr-1" />
+              Optimize Library
+            </Button>
+          </div>
+        </div>
+
+        {/* Group 5: Backup & Restore */}
+        <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="backup-restore-card">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">Backup & Restore</p>
+            <p className="text-xs text-muted-foreground">
+              Export or restore your Favorites, Collections, Custom Tags, Metadata Lookup corrections, ignored watched paths, OpenType feature choices, duplicate hiding, and desktop settings as a JSON file.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="export-backup-btn"
+              onClick={() => void exportLibraryBackup()}
+            >
+              <Download className="size-3.5 mr-1" />
+              Export backup
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="import-backup-btn"
+              onClick={() => void importLibraryBackup()}
+            >
+              <Upload className="size-3.5 mr-1" />
+              Import backup
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+
+      <Dialog open={optimizeConfirmOpen} onOpenChange={setOptimizeConfirmOpen}>
+        <DialogContent data-testid="optimize-library-confirm-dialog">
+          <DialogHeader>
+            <DialogTitle>Optimize Google Library to Variable TTFs?</DialogTitle>
+            <DialogDescription>
+              Replaces redundant static weight files in <code className="font-mono">Documents\Fonths\Providers\Google</code> when an intact Variable TTF is present. Your uploaded files in <code className="font-mono">Uploads</code> and watched folders are never modified.
+            </DialogDescription>
+          </DialogHeader>
+          {preferStaticFaces ? (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-500">
+              <strong>Prefer static fonts (compatibility mode)</strong> is currently ON. Turn it OFF first before removing static weights.
+            </div>
+          ) : null}
+          <div className="fm-dialog-footer">
+            <Button type="button" variant="ghost" onClick={() => setOptimizeConfirmOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={Boolean(preferStaticFaces)}
+              data-testid="optimize-library-confirm-btn"
               onClick={() => {
+                setOptimizeConfirmOpen(false);
                 void (async () => {
                   try {
                     armDocsVfSyncOwnership();
@@ -823,44 +1105,11 @@ export function DesktopSettings() {
                 })();
               }}
             >
-              <Zap className="size-3.5 mr-1" />
               Optimize Library
             </Button>
           </div>
-        </div>
-
-        {/* Group 5: Backup & Restore */}
-        <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="backup-restore-card">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">Backup & Restore</p>
-            <p className="text-xs text-muted-foreground">
-              Export or restore your Favorites, Collections, Custom Tags, OpenType feature choices, duplicate hiding, and desktop settings as a JSON file.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-testid="export-backup-btn"
-              onClick={() => void exportLibraryBackup()}
-            >
-              <Download className="size-3.5 mr-1" />
-              Export backup
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-testid="import-backup-btn"
-              onClick={() => void importLibraryBackup()}
-            >
-              <Upload className="size-3.5 mr-1" />
-              Import backup
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={Boolean(cachePreview)}

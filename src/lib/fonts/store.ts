@@ -10,6 +10,11 @@ import { evictFamilyPreview, loadFont, setActivatedFamilyProvider, unloadLocalFo
 import { inferLocalStyle } from "./style-tags";
 import { bindAxesPersist, deleteLiveAxes, setLiveAxis } from "./live-axes";
 import {
+  filterOutSystemFontCollisions,
+  findSystemFontCollision,
+  requestSystemFontCollisionChoice,
+} from "./system-collision";
+import {
   cancelDownloadQueue,
   cancelSingleQueuedFamily,
   clearSessionGdiRefused,
@@ -223,10 +228,10 @@ interface FontState extends PersistedSlice {
   setQuery: (query: string) => void;
   setPreview: (patch: Partial<PreviewSettings>) => void;
   toggleFavorite: (id: string) => void;
-  toggleActivated: (id: string) => void;
+  toggleActivated: (id: string, opts?: { bypassSystemGuard?: boolean }) => void;
   setActivatedMany: (ids: string[], on: boolean) => void;
   toggleActivateSet: (ids: string[]) => boolean;
-  swapActivateFont: (id: string) => void;
+  swapActivateFont: (id: string, opts?: { bypassSystemGuard?: boolean }) => void;
   markLiveActivated: (ids: string[]) => void;
   queuePendingActivate: (ids: string[]) => void;
   clearPendingActivate: (ids?: string[]) => void;
@@ -246,7 +251,10 @@ interface FontState extends PersistedSlice {
   setDiskFamilies: (names: string[]) => void;
   addDiskFamilies: (names: string[]) => void;
   /** P0: variable badge/facet = on-disk *-variable-* only; clear axes without VF. */
-  applyDiskStatusHonesty: (rows: { name: string; has_variable?: boolean; hasVariable?: boolean; settled?: boolean; incomplete?: boolean }[]) => void;
+  applyDiskStatusHonesty: (rows: { name: string; has_variable?: boolean; hasVariable?: boolean; settled?: boolean; corrupt?: number; incomplete?: boolean }[]) => void;
+  diskHealth: { corrupt: number; incomplete: number };
+  offlineWatchIds: string[];
+  setWatchFolderOffline: (id: string, offline: boolean) => void;
   setSettledFamilies: (names: string[]) => void;
   addSettledFamilies: (names: string[]) => void;
   recordSessionSettled: (names: string[]) => void;
@@ -714,6 +722,8 @@ export const useFontStore = create<FontState>()(
       ...withSessionSettled([]),
       systemFonts: [],
       systemBusy: false,
+      diskHealth: { corrupt: 0, incomplete: 0 },
+      offlineWatchIds: [],
       autoHideDuplicates: false,
       duplicateHideIds: [],
       ignoredWatchedPaths: [],
@@ -918,7 +928,16 @@ export const useFontStore = create<FontState>()(
             ? s.favorites.filter((x) => x !== id)
             : [...s.favorites, id],
         })),
-      toggleActivated: (id) => {
+      setWatchFolderOffline: (id, offline) =>
+        set((s) => {
+          const exists = s.offlineWatchIds.includes(id);
+          if (offline && !exists) return { offlineWatchIds: [...s.offlineWatchIds, id] };
+          if (!offline && exists) {
+            return { offlineWatchIds: s.offlineWatchIds.filter((x) => x !== id) };
+          }
+          return s;
+        }),
+      toggleActivated: (id, opts) => {
         const live = get().activatedSet.has(id);
         const pending = get().pendingSet.has(id);
         const pendingOff = get().pendingDeactivateSet.has(id);
@@ -1011,6 +1030,17 @@ export const useFontStore = create<FontState>()(
           }
         }
         // Google and local both pending until register/download confirms (P0 honesty).
+        if (font && !opts?.bypassSystemGuard) {
+          const sysMatch = findSystemFontCollision(font, get().systemFonts);
+          if (sysMatch) {
+            void requestSystemFontCollisionChoice(font, sysMatch).then((choice) => {
+              if (choice === "activate") {
+                get().toggleActivated(id, { bypassSystemGuard: true });
+              }
+            });
+            return;
+          }
+        }
         set((s) => ({ ...withPending([...s.pendingActivate, id]) }));
         if (font) {
           notifyIfUnusual(font, "activate");
@@ -1066,9 +1096,23 @@ export const useFontStore = create<FontState>()(
         }
         // evict always [] in 1.0.204 — no chained Remove→Add.
         const { chosen } = pickExclusiveActivate(incoming, local, google, live, pending);
+        const { safe, skipped } = filterOutSystemFontCollisions(chosen, get().systemFonts);
+        if (skipped.length > 0) {
+          const names = Array.from(new Set(skipped.map((f) => f.family)))
+            .slice(0, 3)
+            .join(", ");
+          const extra = skipped.length > 3 ? ` +${skipped.length - 3} more` : "";
+          toast.warning(
+            `Skipped ${skipped.length} Windows System Font collision${skipped.length === 1 ? "" : "s"}`,
+            {
+              id: "fm-system-collision-skip",
+              description: `${names}${extra} already live in C:\\Windows\\Fonts. Click an individual card to override if needed.`,
+            },
+          );
+        }
         const queuedIds: string[] = [];
         const pack: FontRecord[] = [];
-        for (const font of chosen) {
+        for (const font of safe) {
           pack.push(font);
           queuedIds.push(font.id);
         }
@@ -1089,10 +1133,21 @@ export const useFontStore = create<FontState>()(
         get().setActivatedMany(ids, !allOn);
         return !allOn;
       },
-      swapActivateFont: (id) => {
+      swapActivateFont: (id, opts) => {
         const s = get();
         const font = findFont(id, s.localFonts, s.googleFonts);
         if (!font || font.source === "system") return;
+        if (!opts?.bypassSystemGuard) {
+          const sysMatch = findSystemFontCollision(font, s.systemFonts);
+          if (sysMatch) {
+            void requestSystemFontCollisionChoice(font, sysMatch).then((choice) => {
+              if (choice === "activate") {
+                get().swapActivateFont(id, { bypassSystemGuard: true });
+              }
+            });
+            return;
+          }
+        }
         const rivals = liveRivalFonts(
           font,
           s.localFonts,
@@ -1316,6 +1371,8 @@ export const useFontStore = create<FontState>()(
         set((s) => {
           const vf = new Set<string>();
           const settledNames: string[] = [];
+          let corrupt = 0;
+          let incomplete = 0;
           for (const row of rows) {
             const n = row.name.trim();
             if (!n) continue;
@@ -1323,6 +1380,8 @@ export const useFontStore = create<FontState>()(
               vf.add(n.toLowerCase());
             }
             if (row.settled) settledNames.push(n);
+            if ((row.corrupt ?? 0) > 0) corrupt += row.corrupt ?? 0;
+            if (row.incomplete) incomplete += 1;
           }
           // Hard allowlist seed across disk honesty replace (Activate All skip).
           // Soft emoji Settled comes from Scan rows (`settled:true` only with `.settled-add-zero` provenance) —
@@ -1347,7 +1406,12 @@ export const useFontStore = create<FontState>()(
             if (!font.variable && !font.axes?.length) return font;
             return { ...font, variable: false, axes: undefined };
           });
-          return { googleFonts, ...withSettled(settledNames), ...withSessionSettled(keptSession) };
+          return {
+            googleFonts,
+            diskHealth: { corrupt, incomplete },
+            ...withSettled(settledNames),
+            ...withSessionSettled(keptSession),
+          };
         }),
       addDiskFamilies: (names) =>
         set((s) => {
@@ -1463,6 +1527,7 @@ export const useFontStore = create<FontState>()(
                 ? { ...c, fontIds: c.fontIds.filter((fid) => !removeLocal.has(fid)) }
                 : c,
             ),
+          offlineWatchIds: s.offlineWatchIds.filter((wid) => !folderIds.has(wid)),
           localFonts: remaining,
           favorites: s.favorites.filter((x) => !removeLocal.has(x)),
           ...withActivated(s.activated.filter((x) => !removeLocal.has(x))),
@@ -1802,7 +1867,9 @@ export const useFontStore = create<FontState>()(
             const waveRecords: FontRecord[] = [];
             const waveBlobs: { id: string; blob: Blob }[] = [];
             const waveIds: string[] = [];
+            const autoActivateWaveIds = new Set<string>();
             const savedDisk = new Set<string>();
+            const sysFontsSnap = get().systemFonts;
             for (let i = 0; i < parsedList.length; i += 1) {
               const item = parsedList[i]!;
               const file = wave[i];
@@ -1886,10 +1953,26 @@ export const useFontStore = create<FontState>()(
                   folderPathForFile(file ?? ({ webkitRelativePath: "" } as File), opts?.collectionName),
                 );
                 // Per face: every face of a TTC/OTC is its own extracted SFNT + file name.
-                const shouldAutoActivateFile =
+                const rawAutoActivateFile =
                   opts?.autoActivate !== undefined
                     ? opts.autoActivate
                     : !opts?.originPaths?.length;
+                const sysCollision = rawAutoActivateFile
+                  ? findSystemFontCollision(record, sysFontsSnap)
+                  : null;
+                const shouldAutoActivateFile = rawAutoActivateFile && !sysCollision;
+                if (sysCollision) {
+                  toast.warning(
+                    `Skipped auto-activating "${record.family}" (matches Windows System Font)`,
+                    {
+                      id: "fm-system-collision-skip",
+                      description: "Saved to library without activating alongside C:\\Windows\\Fonts.",
+                    },
+                  );
+                }
+                if (shouldAutoActivateFile) {
+                  autoActivateWaveIds.add(id);
+                }
                 const diskKey = `${parsed.family}\u0000${parsed.fileName || file?.name || ""}`;
                 if (!originSlice?.[i] && file && !savedDisk.has(diskKey)) {
                   savedDisk.add(diskKey);
@@ -1954,19 +2037,18 @@ export const useFontStore = create<FontState>()(
                   }
                 }
                 collectionId = rootId ?? collectionId;
-                const shouldAutoActivate =
-                  opts?.autoActivate !== undefined
-                    ? opts.autoActivate
-                    : !opts?.originPaths?.length;
                 const desktopShell = isDesktopShellSync();
+                const autoWaveIds = waveRecords
+                  .map((r) => r.id)
+                  .filter((rid) => autoActivateWaveIds.has(rid));
                 return {
                   localFonts: [...waveRecords, ...s.localFonts],
                   // State honesty: on desktop, mark pending until Rust confirms OS activation
                   // (never guess Live before `register_font_path` succeeds).
-                  ...(shouldAutoActivate
+                  ...(autoWaveIds.length
                     ? desktopShell
-                      ? withPending(Array.from(new Set([...s.pendingActivate, ...waveIds])))
-                      : withActivated(Array.from(new Set([...s.activated, ...waveIds])))
+                      ? withPending(Array.from(new Set([...s.pendingActivate, ...autoWaveIds])))
+                      : withActivated(Array.from(new Set([...s.activated, ...autoWaveIds])))
                     : {}),
                   collections,
                   scope: collectionId ? (`collection:${collectionId}` as const) : s.scope,

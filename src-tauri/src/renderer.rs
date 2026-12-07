@@ -89,10 +89,16 @@ enum WorkerMsg {
 
 static WORKER_TX: OnceLock<mpsc::Sender<WorkerMsg>> = OnceLock::new();
 static RENDERER_CACHE_LEN: AtomicUsize = AtomicUsize::new(0);
+static RENDERER_CACHE_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 /// Number of decoded Fontations font faces currently held in the render worker LRU cache.
 pub fn cache_len() -> usize {
     RENDERER_CACHE_LEN.load(Ordering::Relaxed)
+}
+
+/// Total decoded font bytes currently held in the Fontations render worker LRU cache.
+pub fn cache_bytes() -> usize {
+    RENDERER_CACHE_BYTES.load(Ordering::Relaxed)
 }
 
 fn normalize_path_str(p: &Path) -> String {
@@ -382,7 +388,7 @@ fn pick_face(candidates: &[(String, Option<FaceStyle>)], weight: f32, italic: bo
     })
 }
 
-fn load_font_from_path(path: &str) -> Result<FontationsFont, String> {
+fn load_font_from_path(path: &str) -> Result<(FontationsFont, usize), String> {
     let mut file = crate::fast_parse::open_shared_read(Path::new(path))
         .map_err(|e| format!("Failed to read font '{path}': {e}"))?;
     let mut raw = Vec::new();
@@ -397,8 +403,10 @@ fn load_font_from_path(path: &str) -> Result<FontationsFont, String> {
     } else {
         raw
     };
-    FontationsFont::new(bytes, 0)
-        .ok_or_else(|| format!("Fontations could not decode font '{path}'"))
+    let byte_len = bytes.len();
+    let font = FontationsFont::new(bytes, 0)
+        .ok_or_else(|| format!("Fontations could not decode font '{path}'"))?;
+    Ok((font, byte_len))
 }
 
 /// Sink that transforms Y-up Skrifa glyph outlines directly into Y-down `tiny_skia::PathBuilder`.
@@ -822,7 +830,8 @@ fn unpremultiply_rgba(premul: &[u8]) -> Vec<u8> {
 }
 
 struct Worker {
-    fonts: LruCache<String, FontationsFont>,
+    fonts: LruCache<String, (FontationsFont, usize)>,
+    fonts_bytes: usize,
     styles: LruCache<String, Option<FaceStyle>>,
     fallbacks: Option<Vec<FontationsFont>>,
 }
@@ -831,6 +840,7 @@ impl Worker {
     fn new(font_capacity: usize) -> Self {
         Self {
             fonts: LruCache::new(NonZeroUsize::new(font_capacity.max(1)).unwrap()),
+            fonts_bytes: 0,
             styles: LruCache::new(NonZeroUsize::new(STYLE_CACHE_CAPACITY).unwrap()),
             fallbacks: None,
         }
@@ -853,12 +863,24 @@ impl Worker {
     }
 
     fn font(&mut self, path: &str) -> Result<FontationsFont, String> {
-        if let Some(f) = self.fonts.get(path) {
+        if let Some((f, _)) = self.fonts.get(path) {
             return Ok(f.clone());
         }
-        let f = load_font_from_path(path)?;
-        self.fonts.put(path.to_string(), f.clone());
+        let (f, byte_len) = load_font_from_path(path)?;
+        if let Some((_, old_len)) = self.fonts.pop(path) {
+            self.fonts_bytes = self.fonts_bytes.saturating_sub(old_len);
+        }
+        while self.fonts.len() >= self.fonts.cap().get() && !self.fonts.is_empty() {
+            if let Some((_, (_, evicted_len))) = self.fonts.pop_lru() {
+                self.fonts_bytes = self.fonts_bytes.saturating_sub(evicted_len);
+            } else {
+                break;
+            }
+        }
+        self.fonts_bytes = self.fonts_bytes.saturating_add(byte_len);
+        self.fonts.put(path.to_string(), (f.clone(), byte_len));
         RENDERER_CACHE_LEN.store(self.fonts.len(), Ordering::Relaxed);
+        RENDERER_CACHE_BYTES.store(self.fonts_bytes, Ordering::Relaxed);
         Ok(f)
     }
 
@@ -871,7 +893,9 @@ impl Worker {
             .map(|(k, _)| k.clone())
             .collect();
         for k in font_keys {
-            self.fonts.pop(&k);
+            if let Some((_, len)) = self.fonts.pop(&k) {
+                self.fonts_bytes = self.fonts_bytes.saturating_sub(len);
+            }
         }
         let style_keys: Vec<String> = self
             .styles
@@ -883,6 +907,7 @@ impl Worker {
             self.styles.pop(&k);
         }
         RENDERER_CACHE_LEN.store(self.fonts.len(), Ordering::Relaxed);
+        RENDERER_CACHE_BYTES.store(self.fonts_bytes, Ordering::Relaxed);
     }
 
     fn evict_dir(&mut self, dir: &Path) {
@@ -901,7 +926,9 @@ impl Worker {
             .map(|(k, _)| k.clone())
             .collect();
         for k in font_keys {
-            self.fonts.pop(&k);
+            if let Some((_, len)) = self.fonts.pop(&k) {
+                self.fonts_bytes = self.fonts_bytes.saturating_sub(len);
+            }
         }
         let style_keys: Vec<String> = self
             .styles
@@ -916,6 +943,7 @@ impl Worker {
             self.styles.pop(&k);
         }
         RENDERER_CACHE_LEN.store(self.fonts.len(), Ordering::Relaxed);
+        RENDERER_CACHE_BYTES.store(self.fonts_bytes, Ordering::Relaxed);
     }
 
     fn render(&mut self, p: &RenderParams) -> Result<RenderOutput, String> {
@@ -1600,15 +1628,35 @@ mod tests {
         assert!(worker.style_of(&p).is_some());
         assert_eq!(worker.fonts.len(), 1);
         assert!(cache_len() >= 1);
+        assert!(cache_bytes() > 0);
 
         worker.evict_path(Path::new(&p));
         assert_eq!(worker.fonts.len(), 0);
         assert_eq!(worker.styles.len(), 0);
+        assert_eq!(cache_bytes(), 0);
 
         let _ = worker.font(&p).expect("reload fixture");
+        assert!(cache_bytes() > 0);
         let dir = Path::new(&p).parent().unwrap();
         worker.evict_dir(dir);
         assert_eq!(worker.fonts.len(), 0);
         assert_eq!(cache_len(), 0);
+        assert_eq!(cache_bytes(), 0);
+    }
+
+    #[test]
+    fn worker_caches_without_byte_cap_and_updates_bytes_on_lru_eviction() {
+        let mut worker = Worker::new(1);
+        let figtree = fixture("Figtree-wght.ttf");
+        let inter = fixture("Inter-opsz-wght.ttf");
+        let _ = worker.font(&figtree).expect("load figtree");
+        let fig_bytes = worker.fonts_bytes;
+        assert!(fig_bytes > 0);
+        assert_eq!(cache_bytes(), fig_bytes);
+
+        let _ = worker.font(&inter).expect("load inter");
+        assert_eq!(worker.fonts.len(), 1);
+        assert_ne!(worker.fonts_bytes, fig_bytes);
+        assert_eq!(cache_bytes(), worker.fonts_bytes);
     }
 }

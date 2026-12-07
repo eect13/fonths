@@ -406,10 +406,34 @@ export type DiagnosticsSnapshot = {
   gdiMapsFileCount: number;
   gdiMapsBytes: number;
   protocolCacheEntries: number;
+  protocolCacheBytes: number;
   rendererCacheEntries: number;
+  rendererCacheBytes: number;
   detectedCacheFiles: number;
   detectedCacheBytes: number;
+  cleanableCacheFiles: number;
+  cleanableCacheBytes: number;
+  blockedCacheFiles: number;
+  blockedCacheBytes: number;
+  runningBlockedProviders: string[];
+  staleHkcuCount: number;
+  orphanedStageFiles: number;
+  orphanedStageBytes: number;
+  fontCacheServiceStatus: string;
+  startupTaskStatus: string;
   elevated: boolean;
+};
+
+export type FontCacheRestartResponse = {
+  restarted: boolean;
+  outcome: string;
+  message: string;
+};
+
+export type ReconcileHkcuResult = {
+  synced: number;
+  pruned: number;
+  hkcuEntryCount: number;
 };
 
 export async function scanFontCaches(
@@ -426,6 +450,14 @@ export async function cleanFontCaches(
 
 export async function cancelFontCacheClean(): Promise<void> {
   await invoke<void>("cancel_font_cache_clean");
+}
+
+export async function restartWindowsFontCache(): Promise<FontCacheRestartResponse | null> {
+  return invoke<FontCacheRestartResponse>("restart_windows_font_cache");
+}
+
+export async function reconcileHkcuSession(): Promise<ReconcileHkcuResult | null> {
+  return invoke<ReconcileHkcuResult>("reconcile_hkcu_session");
 }
 
 export async function listenFontCacheProgress(

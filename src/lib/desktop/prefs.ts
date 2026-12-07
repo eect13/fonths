@@ -12,6 +12,7 @@ export type DesktopPrefs = {
   hkcuRegistrySync?: boolean;
   activationMode?: ActivationMode;
   cacheCleanScope?: CacheCleanScope;
+  neverPromptFontCacheRestart?: boolean;
 };
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
@@ -24,6 +25,7 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   hkcuRegistrySync: true,
   activationMode: "instant-zero-ram",
   cacheCleanScope: "standard",
+  neverPromptFontCacheRestart: false,
 };
 
 function coerceActivationMode(raw: unknown): ActivationMode {
@@ -62,26 +64,41 @@ export function coerceDesktopPrefs(raw: unknown): DesktopPrefs {
           : Boolean(o.hkcuRegistrySync),
     activationMode,
     cacheCleanScope: coerceCacheCleanScope(o.cacheCleanScope),
+    neverPromptFontCacheRestart: Boolean(o.neverPromptFontCacheRestart),
   };
 }
 
-/** Push prefs to the desktop shell. No-op in the browser preview. */
-export async function applyDesktopPrefs(prefs: DesktopPrefs): Promise<void> {
+let lastAppliedPrefsSig = "";
+
+/** Push prefs to the desktop shell (deduplicated across identical snapshots unless `force`). No-op in the browser preview. */
+export async function applyDesktopPrefs(
+  prefs: DesktopPrefs,
+  opts?: { force?: boolean },
+): Promise<void> {
+  const mode = coerceActivationMode(prefs.activationMode);
+  const payload = {
+    closeToTray: prefs.closeToTray,
+    startWithWindows: prefs.startWithWindows,
+    startMinimized: Boolean(prefs.startMinimized),
+    preferStaticFaces: Boolean(prefs.preferStaticFaces),
+    fastSessionResume: prefs.fastSessionResume !== false,
+    deleteMode: prefs.deleteMode === "permanent" ? "permanent" : "recycle",
+    hkcuRegistrySync: mode === "instant-zero-ram" ? true : prefs.hkcuRegistrySync !== false,
+    activationMode: mode,
+    neverPromptFontCacheRestart: Boolean(prefs.neverPromptFontCacheRestart),
+  };
+  const sig = JSON.stringify(payload);
+  if (!opts?.force && sig === lastAppliedPrefsSig) return;
   try {
     const { invoke, isTauri } = await import("@tauri-apps/api/core");
     if (typeof isTauri === "function" && !isTauri()) return;
-    const mode = coerceActivationMode(prefs.activationMode);
+    lastAppliedPrefsSig = sig;
     await invoke("set_desktop_prefs", {
-      closeToTray: prefs.closeToTray,
-      startWithWindows: prefs.startWithWindows,
-      startMinimized: Boolean(prefs.startMinimized),
-      preferStaticFaces: Boolean(prefs.preferStaticFaces),
-      fastSessionResume: prefs.fastSessionResume !== false,
-      deleteMode: prefs.deleteMode === "permanent" ? "permanent" : "recycle",
-      hkcuRegistrySync: mode === "instant-zero-ram" ? true : prefs.hkcuRegistrySync !== false,
-      activationMode: mode,
+      ...payload,
+      forceStartupSync: Boolean(opts?.force),
     });
   } catch {
+    lastAppliedPrefsSig = "";
     /* web / old installer */
   }
 }

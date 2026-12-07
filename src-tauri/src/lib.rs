@@ -131,6 +131,9 @@ fn daemon_status() -> bool {
     daemon::is_daemon_running()
 }
 
+/// 0 = uninitialized, 1 = off, 2 = on_normal, 3 = on_minimized
+static LAST_STARTUP_STATE: AtomicU8 = AtomicU8::new(0);
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn set_desktop_prefs(
@@ -142,6 +145,8 @@ fn set_desktop_prefs(
     delete_mode: Option<String>,
     hkcu_registry_sync: Option<bool>,
     activation_mode: Option<String>,
+    never_prompt_font_cache_restart: Option<bool>,
+    force_startup_sync: Option<bool>,
 ) {
     CLOSE_TO_TRAY.store(close_to_tray, Ordering::SeqCst);
     let minimized = start_minimized.unwrap_or(false);
@@ -149,7 +154,23 @@ fn set_desktop_prefs(
     if let Some(mode) = activation_mode {
         ACTIVATION_MODE.store(activate::set_activation_mode(&mode), Ordering::SeqCst);
     }
-    let _ = apply_start_with_windows(start_with_windows, minimized);
+    if let Some(never) = never_prompt_font_cache_restart {
+        activate::set_never_prompt_font_cache_restart(never);
+    }
+    let desired_startup: u8 = if start_with_windows {
+        if minimized { 3 } else { 2 }
+    } else {
+        1
+    };
+    let prev_startup = LAST_STARTUP_STATE.swap(desired_startup, Ordering::SeqCst);
+    let force_startup = force_startup_sync.unwrap_or(false);
+    if force_startup
+        || (prev_startup != desired_startup && !(prev_startup == 0 && desired_startup == 1))
+    {
+        std::thread::spawn(move || {
+            let _ = apply_start_with_windows(start_with_windows, minimized);
+        });
+    }
     activate::set_prefer_static_faces(prefer_static_faces.unwrap_or(false));
     activate::set_fast_session_resume(fast_session_resume.unwrap_or(true));
     // Zero-RAM Instant mode requires HKCU per-user font registration to keep fonts live with 0 MB RAM.
@@ -271,6 +292,85 @@ fn apply_start_with_windows(on: bool, start_minimized: bool) -> Result<(), Strin
     }
     let _ = (on, start_minimized);
     Ok(())
+}
+
+/// Remove Fonths startup task and Startup folder shortcut cleanly (called on uninstall).
+pub(crate) fn remove_startup_entries_headless() {
+    if activate::sandbox_active() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        const TASK_NAME: &str = "FonthsAutoStart";
+        const LEGACY_TASK_NAME: &str = "FontManagerAutoStart";
+        let _ = std::process::Command::new("schtasks.exe")
+            .args(["/Delete", "/TN", TASK_NAME, "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = std::process::Command::new("schtasks.exe")
+            .args(["/Delete", "/TN", LEGACY_TASK_NAME, "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let link = std::path::PathBuf::from(appdata)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs")
+                .join("Startup")
+                .join("Fonths.cmd");
+            if link.is_file() {
+                let exe_str = std::env::current_exe()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                let body = std::fs::read_to_string(&link).unwrap_or_default();
+                if body.to_ascii_lowercase().contains("fonths")
+                    || startup_cmd_is_ours(&body, &exe_str)
+                {
+                    let _ = std::fs::remove_file(&link);
+                }
+            }
+        }
+    }
+}
+
+/// Inspect active Windows startup registration (`task_scheduler`, `startup_folder`, `none`, or `sandbox`).
+pub fn startup_task_status_label() -> &'static str {
+    if activate::sandbox_active() {
+        return "sandbox";
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let link = std::path::PathBuf::from(appdata)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs")
+                .join("Startup")
+                .join("Fonths.cmd");
+            if link.is_file() {
+                return "startup_folder";
+            }
+        }
+        if let Ok(out) = std::process::Command::new("schtasks.exe")
+            .args(["/Query", "/TN", "FonthsAutoStart"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            && out.status.success()
+        {
+            return "task_scheduler";
+        }
+        "none"
+    }
+    #[cfg(not(windows))]
+    {
+        "none"
+    }
 }
 
 /// c255 P3: git commit this exe was built from (build.rs).
@@ -588,6 +688,8 @@ pub fn run() {
             activate::register_font_path,
             activate::register_font_paths,
             activate::flush_font_cache,
+            activate::restart_windows_font_cache,
+            activate::reconcile_hkcu_session,
             activate::save_library_file,
             activate::remove_library_file,
             activate::resolve_family_fetch_intent,

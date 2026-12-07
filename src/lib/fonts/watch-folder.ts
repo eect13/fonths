@@ -469,6 +469,13 @@ export async function rescanWatchedFolder(collectionId: string): Promise<void> {
   });
   try {
     await refreshWatchedFolders();
+    if (useFontStore.getState().offlineWatchIds.includes(collectionId)) {
+      toast.warning(`${folder.name} is offline`, {
+        id: "watch-folder-op",
+        description: `"${root}" could not be reached. Linked fonts stay preserved until it returns.`,
+      });
+      return;
+    }
     const after = useFontStore
       .getState()
       .localFonts.filter((f) => f.originPath && underWatch(f.originPath, root)).length;
@@ -506,6 +513,13 @@ export async function editWatchedFolderRules(collectionId: string): Promise<void
     listed = await listWatchFolder(root);
   } finally {
     toast.dismiss("watch-folder-op");
+  }
+  if (listed.exists === false) {
+    toast.warning(`${folder.name} is currently offline`, {
+      id: `watch-offline-${folder.id}`,
+      description: "Reconnect the drive or folder before editing import rules.",
+    });
+    return;
   }
   if (!listed.paths.length) {
     toast.message(`${folder.name} has no font files yet`);
@@ -588,6 +602,8 @@ export async function refreshWatchedFolders(): Promise<void> {
     const allOrigins: string[] = [];
     const allSizes: number[] = [];
     const allMtimes: number[] = [];
+    const offlineFolderIds = new Set<string>();
+    let anyReconnected = false;
     for (const folder of watched) {
       // If user stopped watching this folder while a refresh was running, skip it immediately.
       if (!useFontStore.getState().collections.some((c) => c.id === folder.id && c.watchPath)) {
@@ -604,6 +620,38 @@ export async function refreshWatchedFolders(): Promise<void> {
       const listed = await listWatchFolder(root);
       if (!useFontStore.getState().collections.some((c) => c.id === folder.id && c.watchPath)) {
         continue;
+      }
+      if (listed.exists === false) {
+        offlineFolderIds.add(folder.id);
+        const wasOffline = useFontStore.getState().offlineWatchIds.includes(folder.id);
+        useFontStore.getState().setWatchFolderOffline(folder.id, true);
+        if (!wasOffline) {
+          toast.warning(`Watched folder offline: ${folder.name}`, {
+            id: `watch-offline-${folder.id}`,
+            description: `"${root}" is unavailable right now. Linked fonts and active session stay preserved.`,
+          });
+        }
+        continue;
+      }
+      const wasOffline = useFontStore.getState().offlineWatchIds.includes(folder.id);
+      useFontStore.getState().setWatchFolderOffline(folder.id, false);
+      if (wasOffline) {
+        const key = norm(root);
+        const stop = unwatchers.get(key);
+        if (stop) {
+          try {
+            stop();
+          } catch {
+            /* ignore stale handle */
+          }
+          unwatchers.delete(key);
+        }
+        anyReconnected = true;
+        toast.dismiss(`watch-offline-${folder.id}`);
+        toast.success(`Watched folder back online: ${folder.name}`, {
+          id: `watch-online-${folder.id}`,
+          description: `"${root}" reconnected cleanly.`,
+        });
       }
       allOrigins.push(...listed.paths);
       allSizes.push(...listed.sizes);
@@ -834,6 +882,9 @@ export async function refreshWatchedFolders(): Promise<void> {
       }
     }
     schedulePersistWatchedSigs();
+    if (anyReconnected) {
+      void bindNativeWatch();
+    }
     const sig = signature(allOrigins, allSizes, allMtimes);
     if (sig === lastSig) return;
     lastSig = sig;
@@ -843,7 +894,9 @@ export async function refreshWatchedFolders(): Promise<void> {
       .localFonts.filter(
         (f) =>
           f.originPath &&
-          watched.some((w) => underWatch(f.originPath!, w.watchPath!)) &&
+          watched.some(
+            (w) => !offlineFolderIds.has(w.id) && underWatch(f.originPath!, w.watchPath!),
+          ) &&
           !live.has(norm(f.originPath)),
       )
       .map((f) => f.id);

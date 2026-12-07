@@ -182,10 +182,11 @@ export type WatchListing = {
   paths: string[];
   sizes: number[];
   mtimes: number[];
+  exists?: boolean;
 };
 
 export async function listWatchFolder(dir: string): Promise<WatchListing> {
-  const empty: WatchListing = { paths: [], sizes: [], mtimes: [] };
+  const empty: WatchListing = { paths: [], sizes: [], mtimes: [], exists: true };
   if (!(await inDesktopShell())) return empty;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -206,6 +207,7 @@ export async function listWatchFolder(dir: string): Promise<WatchListing> {
     try {
       entries = await readDir(current.path);
     } catch {
+      if (current.depth === 0) return { paths: [], sizes: [], mtimes: [], exists: false };
       continue;
     }
     for (const entry of entries) {
@@ -228,7 +230,7 @@ export async function listWatchFolder(dir: string): Promise<WatchListing> {
       }
     }
   }
-  return { paths, sizes, mtimes };
+  return { paths, sizes, mtimes, exists: true };
 }
 
 export async function readWatchFiles(

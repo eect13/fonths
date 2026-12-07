@@ -13,8 +13,6 @@ use tauri::http::{header, Request, Response, StatusCode};
 use tauri::UriSchemeResponder;
 
 const FONT_CACHE_CAPACITY: usize = 128;
-const MAX_CACHE_BYTES: usize = 96 * 1024 * 1024;
-const MAX_CACHEABLE_FILE_BYTES: usize = 16 * 1024 * 1024;
 
 struct BytesCache {
     entries: LruCache<PathBuf, Arc<Vec<u8>>>,
@@ -34,15 +32,10 @@ impl BytesCache {
     }
 
     fn put(&mut self, path: PathBuf, bytes: Arc<Vec<u8>>) {
-        if bytes.len() > MAX_CACHEABLE_FILE_BYTES {
-            return;
-        }
         if let Some(old) = self.entries.pop(&path) {
             self.total_bytes = self.total_bytes.saturating_sub(old.len());
         }
-        while self.entries.len() >= FONT_CACHE_CAPACITY
-            || (self.total_bytes + bytes.len() > MAX_CACHE_BYTES && !self.entries.is_empty())
-        {
+        while self.entries.len() >= FONT_CACHE_CAPACITY && !self.entries.is_empty() {
             if let Some((_, evicted)) = self.entries.pop_lru() {
                 self.total_bytes = self.total_bytes.saturating_sub(evicted.len());
             } else {
@@ -68,6 +61,11 @@ fn byte_cache() -> &'static Mutex<BytesCache> {
 /// Number of cached font payloads currently held in RAM by the `font://` protocol handler.
 pub fn cache_len() -> usize {
     byte_cache().lock().map(|g| g.entries.len()).unwrap_or(0)
+}
+
+/// Total payload bytes currently held in RAM by the `font://` protocol handler.
+pub fn cache_bytes() -> usize {
+    byte_cache().lock().map(|g| g.total_bytes).unwrap_or(0)
 }
 
 /// Percent-decode a URI path segment (UTF-8 safe).

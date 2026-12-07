@@ -144,7 +144,13 @@ function GroupTree({
       return;
     }
     const fontId = e.dataTransfer.getData(FONT_DRAG);
-    if (fontId.startsWith("g:") || fontId.startsWith("l:")) {
+    if (fontId.startsWith("g:") || fontId.startsWith("l-") || fontId.startsWith("l:")) {
+      if (isFolder) {
+        toast.message("Watched folders mirror real disk folders", {
+          description: "Drag font cards into a virtual Collection instead.",
+        });
+        return;
+      }
       useFontStore.getState().addToCollection(targetId, fontId);
       return;
     }
@@ -367,6 +373,9 @@ const GroupRow = memo(function GroupRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const skipBlur = useRef(false);
   const isFolder = kind === "folder";
+  const isOffline = useFontStore((s) =>
+    folder.watchPath ? s.offlineWatchIds.includes(folder.id) : false,
+  );
 
   useEffect(() => {
     if (renaming) setDraft(folder.name);
@@ -435,7 +444,17 @@ const GroupRow = memo(function GroupRow({
             />
           </span>
           <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-          {folder.watchPath ? <Eye className="size-3 shrink-0 text-muted-foreground" aria-hidden /> : null}
+          {isOffline ? (
+            <span
+              data-testid="watch-folder-offline-badge"
+              title={`"${folder.watchPath}" is currently offline/unavailable. Linked fonts stay preserved.`}
+              className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-500"
+            >
+              Offline
+            </span>
+          ) : folder.watchPath ? (
+            <Eye className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+          ) : null}
           <SidebarCount value={count} fadeOnHover hidden={menuOpen} />
         </button>
       )}

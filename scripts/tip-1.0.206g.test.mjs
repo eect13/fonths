@@ -33,7 +33,7 @@ test("206g keeps ProductVersion 1.0.206 (amend-style)", () => {
 });
 
 test("P2 race: soft Retry sets pending before/with Settled-drop around clearSessionGdiRefused", () => {
-  const toggleStart = store.indexOf("toggleActivated: (id) =>");
+  const toggleStart = store.indexOf("toggleActivated: (id, opts) =>");
   const body = store.slice(toggleStart, toggleStart + 3200);
   assert.match(body, /softSettledRetryTried/);
   assert.match(body, /await clearSessionGdiRefused\(font\.family\)/);
@@ -99,7 +99,7 @@ test("no reopen: provenance / Repair / modal / wave0 / Gidugu-hard / Retry clear
   );
   assert.match(hard, /Gidugu/);
   assert.doesNotMatch(hard, /Noto Color Emoji|Noto Emoji/);
-  const toggleStart = store.indexOf("toggleActivated: (id) =>");
+  const toggleStart = store.indexOf("toggleActivated: (id, opts) =>");
   const body = store.slice(toggleStart, toggleStart + 3200);
   assert.match(body, /await clearSessionGdiRefused/);
   assert.doesNotMatch(

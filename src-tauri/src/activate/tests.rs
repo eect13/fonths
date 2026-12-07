@@ -4247,12 +4247,12 @@ mod c263_tests {
         let lock_check = unload_body
             .find("let mut still = filter_still_write_locked(&unloaded_paths);")
             .expect("unload_now must check filter_still_write_locked first");
-        let svc_restart = unload_body
-            .find("winfont::restart_font_cache_service(font_cache_restart_budget())")
-            .expect("unload_now keeps service restart fallback for locked files");
+        let svc_prompt = unload_body
+            .find("emit_font_cache_lock_prompt_if_held(app, &still, \"deactivate\", 0)")
+            .expect("unload_now must prompt user instead of silently restarting FontCache");
         assert!(
-            lock_check < svc_restart,
-            "unload_now must only restart FontCache service when files are actually write-locked"
+            lock_check < svc_prompt,
+            "unload_now must check lock holders before prompting for FontCache restart"
         );
         let _ = fs::remove_dir_all(&root);
     }

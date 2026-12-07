@@ -1022,8 +1022,23 @@ pub mod winfont {
         loaded().lock().map(|g| g.is_empty()).unwrap_or(true)
     }
 
-    /// Query Windows Restart Manager (`rstrtmgr.dll`) for live process names holding `paths`.
-    pub fn query_file_lock_holders(paths: &[PathBuf]) -> Vec<String> {
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct LockHolderInfo {
+        pub app_name: String,
+        pub service_short_name: String,
+    }
+
+    pub fn is_font_cache_lock_holder(app_name: &str, service_short_name: &str) -> bool {
+        let svc = service_short_name.trim().to_ascii_lowercase();
+        if svc == "fontcache" || svc == "fontcache3.0.0.0" {
+            return true;
+        }
+        let app = app_name.trim().to_ascii_lowercase();
+        app.contains("windows font cache") || app.contains("fontcache")
+    }
+
+    /// Query Windows Restart Manager (`rstrtmgr.dll`) for live process + service info holding `paths`.
+    pub fn query_file_lock_holder_infos(paths: &[PathBuf]) -> Vec<LockHolderInfo> {
         if paths.is_empty() {
             return Vec::new();
         }
@@ -1050,7 +1065,7 @@ pub mod winfont {
                 })
                 .collect();
             let ptrs: Vec<*const u16> = wide_paths.iter().map(|v| v.as_ptr()).collect();
-            let mut raw_names: Vec<String> = Vec::new();
+            let mut raw_infos: Vec<LockHolderInfo> = Vec::new();
             if !ptrs.is_empty()
                 && RmRegisterResources(
                     handle,
@@ -1086,25 +1101,75 @@ pub mod winfont {
                     ];
                     count = cap as u32;
                     if RmGetList(handle, &mut needed, &mut count, buf.as_mut_ptr(), &mut reboot) == 0 {
+                        let mut seen = HashSet::new();
                         for info in buf.iter().take(count as usize) {
                             let end = info
                                 .strAppName
                                 .iter()
                                 .position(|&c| c == 0)
                                 .unwrap_or(info.strAppName.len());
-                            let app = String::from_utf16_lossy(&info.strAppName[..end])
+                            let app_name = String::from_utf16_lossy(&info.strAppName[..end])
                                 .trim()
                                 .to_string();
-                            if !app.is_empty() {
-                                raw_names.push(app);
+                            let svc_end = info
+                                .strServiceShortName
+                                .iter()
+                                .position(|&c| c == 0)
+                                .unwrap_or(info.strServiceShortName.len());
+                            let service_short_name = String::from_utf16_lossy(&info.strServiceShortName[..svc_end])
+                                .trim()
+                                .to_string();
+                            if app_name.is_empty() && service_short_name.is_empty() {
+                                continue;
+                            }
+                            let key = format!(
+                                "{}|{}",
+                                app_name.to_ascii_lowercase(),
+                                service_short_name.to_ascii_lowercase()
+                            );
+                            if seen.insert(key) {
+                                raw_infos.push(LockHolderInfo {
+                                    app_name,
+                                    service_short_name,
+                                });
                             }
                         }
                     }
                 }
             }
             let _ = RmEndSession(handle);
-            format_lock_holders(&raw_names)
+            raw_infos
         }
+    }
+
+    /// Format deduplicated human-readable lock holder labels from Restart Manager records.
+    pub fn format_lock_holder_infos(infos: &[LockHolderInfo]) -> Vec<String> {
+        let raw_names: Vec<String> = infos
+            .iter()
+            .filter_map(|info| {
+                if is_font_cache_lock_holder(&info.app_name, &info.service_short_name) {
+                    let svc = if info.service_short_name.is_empty() {
+                        "FontCache".to_string()
+                    } else {
+                        info.service_short_name.clone()
+                    };
+                    Some(format!("Windows Font Cache Service ({svc})"))
+                } else if !info.app_name.is_empty() {
+                    Some(info.app_name.clone())
+                } else if !info.service_short_name.is_empty() {
+                    Some(info.service_short_name.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        format_lock_holders(&raw_names)
+    }
+
+    /// Query Windows Restart Manager (`rstrtmgr.dll`) for live process names holding `paths`.
+    pub fn query_file_lock_holders(paths: &[PathBuf]) -> Vec<String> {
+        let infos = query_file_lock_holder_infos(paths);
+        format_lock_holder_infos(&infos)
     }
 
     pub fn format_lock_holders(raw: &[String]) -> Vec<String> {
@@ -1511,6 +1576,63 @@ pub mod winfont {
         worst
     }
 
+    pub fn query_windows_font_cache_service_status() -> &'static str {
+        if super::sandbox_active() {
+            return "sandbox";
+        }
+        #[cfg(test)]
+        {
+            "unknown"
+        }
+        #[cfg(not(test))]
+        {
+            let scm = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+            if scm == 0 {
+                let err = unsafe { GetLastError() };
+                return if err == ERROR_ACCESS_DENIED {
+                    "access_denied"
+                } else {
+                    "unknown"
+                };
+            }
+            let name_w = wide_z("FontCache");
+            let svc = unsafe { OpenServiceW(scm, name_w.as_ptr(), SERVICE_QUERY_STATUS) };
+            if svc == 0 {
+                let err = unsafe { GetLastError() };
+                unsafe {
+                    CloseServiceHandle(scm);
+                }
+                return match err {
+                    ERROR_ACCESS_DENIED => "access_denied",
+                    ERROR_SERVICE_DOES_NOT_EXIST => "not_found",
+                    _ => "unknown",
+                };
+            }
+            let mut status = ServiceStatus {
+                dw_service_type: 0,
+                dw_current_state: 0,
+                dw_controls_accepted: 0,
+                dw_win32_exit_code: 0,
+                dw_service_specific_exit_code: 0,
+                dw_check_point: 0,
+                dw_wait_hint: 0,
+            };
+            let ok = unsafe { QueryServiceStatus(svc, &mut status) };
+            unsafe {
+                CloseServiceHandle(svc);
+                CloseServiceHandle(scm);
+            }
+            if ok == 0 {
+                return "unknown";
+            }
+            match status.dw_current_state {
+                SERVICE_RUNNING => "running",
+                SERVICE_STOPPED => "stopped",
+                _ => "unknown",
+            }
+        }
+    }
+
     #[cfg(test)]
     mod persistent_tests {
         use super::*;
@@ -1588,6 +1710,17 @@ pub mod winfont {
             assert_eq!(adopted, vec!["Valid A".to_string()]);
 
             let _ = fs::remove_dir_all(&tmp);
+        }
+
+        #[test]
+        fn font_cache_lock_holder_matcher_distinguishes_svchost_fontcache_from_user_apps() {
+            assert!(is_font_cache_lock_holder("Windows Font Cache Service", "FontCache"));
+            assert!(is_font_cache_lock_holder("Host Process for Windows Services", "FontCache"));
+            assert!(is_font_cache_lock_holder("svchost.exe", "FontCache3.0.0.0"));
+            assert!(!is_font_cache_lock_holder("Microsoft Word", ""));
+            assert!(!is_font_cache_lock_holder("Adobe Photoshop 2025", ""));
+            assert!(!is_font_cache_lock_holder("Microsoft Edge WebView2", ""));
+            assert!(!is_font_cache_lock_holder("Service Host", "Dnscache"));
         }
     }
 }

@@ -19,6 +19,8 @@ commands.allow = [
   "register_font_path",
   "register_font_paths",
   "flush_font_cache",
+  "restart_windows_font_cache",
+  "reconcile_hkcu_session",
   "save_library_file",
   "remove_library_file",
   "resolve_family_fetch_intent",

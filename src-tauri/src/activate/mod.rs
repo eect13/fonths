@@ -1861,38 +1861,11 @@ fn delete_font_file(path: &Path) -> Result<(), String> {
             Err(err) => return Err(format!("could not delete {}: {err}", path.display())),
         }
     }
-    // When running elevated (requireAdministrator), release stubborn Windows Font Cache
-    // locks automatically via a bounded FontCache service restart and retry unlink.
-    #[cfg(all(windows, not(test)))]
-    if path.exists() && crate::is_elevated() {
-        let _ = winfont::restart_font_cache_service(Duration::from_secs(4));
-        unregister_path(path);
-        gdi_flush_local();
-        for attempt in 0..3u32 {
-            match fs::remove_file(path) {
-                Ok(()) => return Ok(()),
-                Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-                Err(err) if is_lock_err(&err) => {
-                    thread::sleep(Duration::from_millis(80 * u64::from(attempt + 1)));
-                }
-                Err(err) => return Err(format!("could not delete {}: {err}", path.display())),
-            }
-        }
-    }
     if path.exists() {
         return Err("files locked — close Word or Adobe, then Retry".into());
     }
     Ok(())
 }
-
-#[cfg(all(windows, not(test)))]
-pub(crate) fn restart_font_cache_for_unlock() {
-    let _ = winfont::restart_font_cache_service(Duration::from_secs(4));
-}
-
-#[cfg(not(all(windows, not(test))))]
-#[allow(dead_code)]
-pub(crate) fn restart_font_cache_for_unlock() {}
 
 /// User Delete: honors global Delete Mode (Recycle Bin vs. Permanent Delete).
 /// Temp `.part` / GDI maps always use `delete_font_file` (Permanent Delete).
@@ -2136,6 +2109,7 @@ pub fn font_cache_restart_budget() -> Duration {
 /// When to schedule a FontCache flush after Removes.
 /// Quit and live Deactivate both flush when we attempted any unload; quit path
 /// must stay inside `font_cache_restart_budget()` (no HWND_BROADCAST).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn plan_font_cache_flush(attempted_removes: usize) -> bool {
     attempted_removes > 0
 }
@@ -7936,6 +7910,8 @@ pub fn remove_library_file(app: AppHandle, family: String, file_name: String) ->
                 .unwrap_or_else(|_| PathBuf::from(&fname))
         });
     unregister_path(&path);
+    crate::font_protocol::evict_path(&path);
+    crate::renderer::evict_path(&path);
     intact_forget(&path);
     gdi_flush_local();
     crate::delete_ops::delete_user_file(&path, crate::delete_ops::is_permanent_delete())?;
@@ -8189,6 +8165,117 @@ fn unload_single_cut_item(
     k
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FontCacheRestartResponse {
+    pub restarted: bool,
+    pub outcome: String,
+    pub message: String,
+}
+
+#[tauri::command]
+pub async fn restart_windows_font_cache() -> Result<FontCacheRestartResponse, String> {
+    if sandbox_root().is_some() {
+        return Ok(FontCacheRestartResponse {
+            restarted: false,
+            outcome: "sandbox".into(),
+            message: "Skipped Windows FontCache service restart in sandbox mode.".into(),
+        });
+    }
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            let outcome = winfont::restart_font_cache_service(font_cache_restart_budget());
+            winfont::flush_cache();
+            match outcome {
+                winfont::FontCacheRestartOutcome::Restarted => FontCacheRestartResponse {
+                    restarted: true,
+                    outcome: "restarted".into(),
+                    message: "Windows Font Cache service restarted cleanly.".into(),
+                },
+                winfont::FontCacheRestartOutcome::AccessDenied => FontCacheRestartResponse {
+                    restarted: false,
+                    outcome: "access_denied".into(),
+                    message: "Administrator permission is required to restart Windows Font Cache.".into(),
+                },
+                winfont::FontCacheRestartOutcome::StopTimedOut
+                | winfont::FontCacheRestartOutcome::StartTimedOut => FontCacheRestartResponse {
+                    restarted: false,
+                    outcome: "timeout".into(),
+                    message: "Windows Font Cache service restart timed out.".into(),
+                },
+                winfont::FontCacheRestartOutcome::NotFound => FontCacheRestartResponse {
+                    restarted: false,
+                    outcome: "not_found".into(),
+                    message: "Windows Font Cache service is not available on this system.".into(),
+                },
+                winfont::FontCacheRestartOutcome::OpenFailed => FontCacheRestartResponse {
+                    restarted: false,
+                    outcome: "open_failed".into(),
+                    message: "Could not open Windows Font Cache service handle.".into(),
+                },
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(FontCacheRestartResponse {
+            restarted: false,
+            outcome: "unsupported".into(),
+            message: "Windows Font Cache service is only available on Windows.".into(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconcileHkcuResult {
+    pub synced: usize,
+    pub pruned: usize,
+    pub hkcu_entry_count: usize,
+}
+
+#[tauri::command]
+pub async fn reconcile_hkcu_session(_app: AppHandle) -> Result<ReconcileHkcuResult, String> {
+    if sandbox_root().is_some() {
+        return Ok(ReconcileHkcuResult {
+            synced: 0,
+            pruned: 0,
+            hkcu_entry_count: 0,
+        });
+    }
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            let stages = winfont::snapshot_stage_paths();
+            let (synced, deleted_diff) = if crate::session_stage::hkcu_sync_enabled() {
+                winfont::diff_reconcile_hkcu_entries(&stages)
+            } else {
+                (0, 0)
+            };
+            let (_, stale_removed) = prune_stale_hkcu_session_entries(false);
+            let hkcu_entry_count = winfont::count_hkcu_session_entries();
+            ReconcileHkcuResult {
+                synced,
+                pruned: deleted_diff.saturating_add(stale_removed),
+                hkcu_entry_count,
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(ReconcileHkcuResult {
+            synced: 0,
+            pruned: 0,
+            hkcu_entry_count: 0,
+        })
+    }
+}
+
 #[tauri::command]
 pub async fn flush_font_cache() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(flush_font_cache_blocking)
@@ -8197,10 +8284,12 @@ pub async fn flush_font_cache() -> Result<(), String> {
 }
 
 pub fn flush_font_cache_blocking() -> Result<(), String> {
+    if sandbox_root().is_some() {
+        return Ok(());
+    }
     #[cfg(windows)]
     {
         winfont::flush_local();
-        let _ = winfont::restart_font_cache_service(font_cache_restart_budget());
         winfont::flush_cache();
     }
     Ok(())
@@ -8523,20 +8612,12 @@ fn unload_now(app: &AppHandle, families: &[String], cuts: &[UnloadCutSpec], repo
                     }
                 }
             }
-            let access_denied = if !still.is_empty() && plan_font_cache_flush(still.len()) {
-                let outcome = winfont::restart_font_cache_service(font_cache_restart_budget());
-                still = filter_still_write_locked(&still);
-                matches!(outcome, winfont::FontCacheRestartOutcome::AccessDenied)
-            } else {
-                false
-            };
-            if font_cache_toast_needed(still.len(), access_denied) {
-                eprintln!("Fonths: {}", font_cache_held_message(still.len()));
-                emit_font_cache_held_toast(app, &still, access_denied);
-            } else if access_denied {
-                eprintln!(
-                    "Fonths: FontCache restart skipped (not elevated); 0 files locked — Deactivate complete"
-                );
+            if !still.is_empty() {
+                let prompted = emit_font_cache_lock_prompt_if_held(app, &still, "deactivate", 0);
+                if !prompted && font_cache_toast_needed(still.len(), false) {
+                    eprintln!("Fonths: {}", font_cache_held_message(still.len()));
+                    emit_font_cache_held_toast(app, &still, false);
+                }
             }
             persist_activation_sidecars(app);
         }

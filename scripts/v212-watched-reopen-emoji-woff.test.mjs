@@ -169,7 +169,7 @@ test("v2.12.2 WOFF/WOFF2 lossless unpack notices and Watched Folder UX fixes", (
 
   // 2. Block nesting watched folders while keeping card drag-drop intact
   assert.match(folderTree, /Watched folders cannot be nested/);
-  assert.match(folderTree, /if \(fontId\.startsWith\("g:"\) \|\| fontId\.startsWith\("l:"\)\)/);
+  assert.match(folderTree, /if \(fontId\.startsWith\("g:"\) \|\| fontId\.startsWith\("l-"\) \|\| fontId\.startsWith\("l:"\)\)/);
 
   // 3. Confirm before Stop watching & Explorer reveal
   assert.match(folderTree, /Stop watching \$\{pendingDelete\?\.name \?\? noun\}\?/);
