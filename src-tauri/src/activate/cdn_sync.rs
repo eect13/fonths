@@ -141,22 +141,48 @@ pub struct GoogleCdnCheckResult {
     pub incomplete_families: Vec<String>,
 }
 
-fn dir_has_any_intact_font(dir: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let ok_ext = p
+pub(super) fn dir_integrity_ok_for_cdn(family_dir: &Path, family: &str) -> bool {
+    let mut files = Vec::new();
+    walk_font_files(family_dir, &mut files);
+    let mut intact = 0usize;
+    let mut corrupt = 0usize;
+    for path in &files {
+        let ext = path
             .extension()
             .and_then(|e| e.to_str())
-            .map(|e| matches!(e.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc"))
-            .unwrap_or(false);
-        if ok_ext && p.is_file() && ttf_intact(&p) {
-            return true;
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ttf_intact(path) {
+            intact += 1;
+        } else if !matches!(ext.as_str(), "woff" | "woff2") {
+            corrupt += 1;
         }
     }
-    false
+    if intact == 0 || corrupt > 0 {
+        return false;
+    }
+    if family_soft_try_add_then_settle(family) && soft_emoji_full_face_ok(family_dir, family) {
+        return true;
+    }
+    if !dir_is_complete(family_dir) || gfsource::dir_is_web_build(family_dir) {
+        return false;
+    }
+    if dir_has_undersized_google_static(family_dir, family) {
+        return false;
+    }
+    let has_var = dir_has_intact_variable(family_dir)
+        || (catalog_variable_expects_public_vf(family)
+            && !dir_static_first_blocks_vf(family_dir)
+            && dir_has_fvar_ttf(family_dir));
+    if dir_missing_variable(family_dir, family, has_var, intact) {
+        return false;
+    }
+    if let Some(keys) = read_google_planned_keys(family_dir)
+        && count_intact_planned_keys(family_dir, &keys) < keys.len()
+    {
+        return false;
+    }
+    true
 }
 
 enum CdnDirStatus {
@@ -201,12 +227,7 @@ pub fn find_google_families_needing_cdn_update_in(
             {
                 return Some(CdnDirStatus::UpToDate);
             }
-            if !dir_is_complete(dir) && !family_soft_try_add_then_settle(&family) {
-                heal_preexisting_google_plan(dir, &family);
-            }
-            let soft_emoji_complete =
-                family_soft_try_add_then_settle(&family) && soft_emoji_full_face_ok(dir, &family);
-            if (!dir_is_complete(dir) && !soft_emoji_complete) || !dir_has_any_intact_font(dir) {
+            if !dir_integrity_ok_for_cdn(dir, &family) {
                 return Some(CdnDirStatus::Incomplete(family));
             }
             if force {

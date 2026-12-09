@@ -18,10 +18,5 @@ test-results/
 .vscode/*
 !.vscode/extensions.json
 !.vscode/tasks.json
-.grok/preview.pid
-.grok/status
-.grok/project_memory.md
-.project_id
-attachments/
-artifacts/searched_images/
 /screenshots/
+Releases/

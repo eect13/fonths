@@ -12,8 +12,16 @@
  * `ARABIC_NAME` (uploads also need Arabic in the cmap), and a cmap with
  * Arabic but no Latin. No glyph-count ratio.
  */
-import { catalogHasLatinSubset } from "./primary-script";
-import { ARABIC_PANGRAM, scriptKindOf, type ScriptTarget } from "./scripts";
+import { catalogHasLatinSubset } from "./primary-script.ts";
+import {
+  ARABIC_PANGRAM,
+  sampleMatchesScript,
+  scriptDir,
+  scriptKindOf,
+  scriptLang,
+  scriptSampleText,
+  type ScriptTarget,
+} from "./scripts.ts";
 
 export { ARABIC_PANGRAM };
 
@@ -30,8 +38,15 @@ export interface ArabicPreviewLines {
   secondary?: PreviewLine;
 }
 
-/** U+0600–06FF, 0750–077F, 08A0–08FF, FB50–FDFF, FE70–FEFF. */
-const ARABIC_TEXT = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const BILINGUAL_SKIP_SCRIPTS = new Set([
+  "latin",
+  "other",
+  "emoji",
+  "symbols",
+  "symbols2",
+  "math",
+  "music",
+]);
 
 export function isArabicPrimary(font: ArabicTarget): boolean {
   return scriptKindOf(font) === "arabic";
@@ -42,12 +57,31 @@ function faceCoversLatin(font: ArabicTarget): boolean {
   return catalogHasLatinSubset(font.family);
 }
 
-/** The two preview lines for an Arabic-primary face, or null to keep today's preview. */
-export function arabicPreviewLines(font: ArabicTarget, sample: string): ArabicPreviewLines | null {
-  if (!isArabicPrimary(font)) return null;
-  if (ARABIC_TEXT.test(sample)) return { primary: { text: sample, dir: "rtl", lang: "ar" } };
-  const primary: PreviewLine = { text: ARABIC_PANGRAM, dir: "rtl", lang: "ar" };
+/**
+ * Bilingual two-line preview for Arabic and other non-Latin writing-system faces
+ * (Arabic, Hebrew, Thai, CJK, Devanagari, etc.), or null when standard single-line
+ * preview applies.
+ */
+export function bilingualPreviewLines(
+  font: ArabicTarget,
+  sample: string,
+): ArabicPreviewLines | null {
+  const kind = scriptKindOf(font);
+  if (BILINGUAL_SKIP_SCRIPTS.has(kind)) return null;
+  const dir = scriptDir(font);
+  const lang = scriptLang(font) ?? "und";
+  if (sampleMatchesScript(kind, sample)) {
+    return { primary: { text: sample, dir, lang } };
+  }
+  const primaryText = scriptSampleText(font);
+  if (!primaryText) return null;
+  const primary: PreviewLine = { text: primaryText, dir, lang };
   const text = sample.trim() ? sample : "";
   if (!text || !faceCoversLatin(font)) return { primary };
   return { primary, secondary: { text, dir: "ltr", lang: "en" } };
+}
+
+/** The two preview lines for an Arabic-primary (or bilingual non-Latin) face, or null to keep today's preview. */
+export function arabicPreviewLines(font: ArabicTarget, sample: string): ArabicPreviewLines | null {
+  return bilingualPreviewLines(font, sample);
 }

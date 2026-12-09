@@ -5,9 +5,8 @@
  *   node scripts/tauri-before-build.mjs          # beforeBuildCommand — Vite SPA
  *   node scripts/tauri-before-build.mjs bundle   # beforeBundleCommand — after cargo
  *
- * `npm run build` still exists for the website (Nitro + migrate). Desktop
- * must not run that: it would rename the Windows tab to `db:migrate` and
- * print a fake DATABASE_URL warning after the UI is already packed.
+ * `npm run build` produces the web preview bundle (Nitro + SPA). Desktop
+ * must not run that directly: Tauri bundles the desktop HTML entrypoint.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -54,7 +53,7 @@ const tauriEnv = {
 
 const vite = spawnSync(
   process.execPath,
-  [join(ROOT, "scripts", "with-app-env.mjs"), "vite", "build"],
+  [join(ROOT, "node_modules", "vite", "bin", "vite.js"), "build"],
   { cwd: ROOT, stdio: "inherit", env: tauriEnv },
 );
 if ((vite.status ?? 1) !== 0) {

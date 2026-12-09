@@ -41,10 +41,12 @@ import {
   purgeNonGoogleFonts,
   reconcileHkcuSession,
   scanFontCaches,
+  verifyAllGoogleFiles,
   type DiagnosticsSnapshot,
   type DWriteEngineInfo,
   type FontCacheProgressEvent,
   type FontCacheScanResult,
+  type GoogleIntegrityReport,
   type PurgeNonGoogleResult,
 } from "@/lib/fonts/native-parse";
 import {
@@ -59,6 +61,7 @@ import {
   getGdiSessionState,
   openActivatedFolder,
   peekDocsVfSyncCancelPending,
+  repairIncompleteFamilies,
   syncDocumentsVfPolicy,
   syncManagedDocumentsRoot,
   type GdiSessionState,
@@ -92,6 +95,8 @@ export function DesktopSettings() {
   const [cacheProgress, setCacheProgress] = useState<FontCacheProgressEvent | null>(null);
   const [cachePreview, setCachePreview] = useState<FontCacheScanResult | null>(null);
   const [syncingCdn, setSyncingCdn] = useState(false);
+  const [verifyingGoogle, setVerifyingGoogle] = useState(false);
+  const [verifyReport, setVerifyReport] = useState<GoogleIntegrityReport | null>(null);
   const [purgingNonGoogle, setPurgingNonGoogle] = useState(false);
   const [purgePreview, setPurgePreview] = useState<PurgeNonGoogleResult | null>(null);
 
@@ -196,12 +201,12 @@ export function DesktopSettings() {
     {
       id: "standard",
       label: "Standard",
-      hint: "Recommended: Minimal + Adobe CoolType, Figma, Affinity temp, Corel & Office font caches + Windows FontCache flush.",
+      hint: "Recommended: Minimal + Adobe CoolType (CT Font Cache / TypeSupport) & Microsoft DirectWrite/Office FontCache indexes + Windows font change broadcast.",
     },
     {
       id: "deep",
       label: "Deep Safe",
-      hint: "Standard + rebuildable Adobe CoreSync/Typekit indexes (never deletes real font binaries, presets, or brushes).",
+      hint: "Standard + rebuildable Adobe CoreSync/Typekit cache indexes (never deletes real font binaries, presets, or brushes).",
     },
   ];
 
@@ -315,6 +320,34 @@ export function DesktopSettings() {
       await syncGoogleCdnFiles(false);
     } finally {
       setSyncingCdn(false);
+    }
+  };
+
+  const handleVerifyGoogleFiles = async () => {
+    setVerifyingGoogle(true);
+    try {
+      const report = await verifyAllGoogleFiles();
+      if (!report) {
+        toast.error("Google integrity verification is only available in the Windows desktop app.");
+        return;
+      }
+      if (report.checkedFamilies === 0) {
+        toast.message("No downloaded Google Fonts folders found to verify.", { id: "fm-google-verify" });
+        return;
+      }
+      if (report.issueCount === 0) {
+        toast.success(
+          `Verified ${report.checkedFiles.toLocaleString()} SFNT files across ${report.checkedFamilies.toLocaleString()} Google families — all healthy.`,
+          { id: "fm-google-verify" },
+        );
+        return;
+      }
+      await syncManagedDocumentsRoot().catch(() => undefined);
+      setVerifyReport(report);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not verify Google Fonts files.");
+    } finally {
+      setVerifyingGoogle(false);
     }
   };
 
@@ -570,7 +603,7 @@ export function DesktopSettings() {
           <div className="min-w-0">
             <p className="text-sm font-medium flex items-center gap-1.5">
               <Sparkles className="size-3.5" />
-              Font Cache Hygiene (Universal)
+              Font Cache Hygiene
             </p>
             <p className="text-xs text-muted-foreground">{activeCacheScopeHint}</p>
           </div>
@@ -937,6 +970,18 @@ export function DesktopSettings() {
               type="button"
               size="sm"
               variant="outline"
+              disabled={verifyingGoogle || syncingCdn}
+              data-testid="verify-google-files-btn"
+              title="Parse every downloaded Google TTF/OTF header and OpenType table directory to catch corrupt or incomplete files"
+              onClick={() => void handleVerifyGoogleFiles()}
+            >
+              <ShieldCheck className="size-3.5 mr-1" />
+              {verifyingGoogle ? "Verifying…" : "Verify integrity"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
               disabled={purgingNonGoogle}
               data-testid="purge-non-google-btn"
               onClick={() => void handleScanNonGoogle()}
@@ -1263,6 +1308,60 @@ export function DesktopSettings() {
               onClick={() => void handleConfirmPurgeNonGoogle()}
             >
               {purgePreview?.permanent ? "Permanently purge" : "Move to Recycle Bin"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(verifyReport)} onOpenChange={(next) => !next && setVerifyReport(null)}>
+        <DialogContent data-testid="verify-google-report-dialog">
+          <DialogHeader>
+            <DialogTitle>
+              Found {verifyReport?.issueCount ?? 0} Google famil{(verifyReport?.issueCount ?? 0) === 1 ? "y" : "ies"} with integrity issues
+            </DialogTitle>
+            <DialogDescription>
+              Deep-verified {(verifyReport?.checkedFiles ?? 0).toLocaleString()} font files across{" "}
+              {(verifyReport?.checkedFamilies ?? 0).toLocaleString()} families (
+              {(verifyReport?.healthyFamilies ?? 0).toLocaleString()} healthy).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="fm-scroll max-h-60 space-y-1.5 overflow-y-auto rounded-md border border-border bg-secondary/40 p-2.5 text-xs">
+            {verifyReport?.issues.map((issue) => (
+              <div key={issue.family} className="rounded bg-background/60 px-2.5 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-foreground">{issue.family}</span>
+                  <span className="font-mono text-[11px] text-amber-500">
+                    {issue.corruptFiles > 0 ? `${issue.corruptFiles} corrupt` : `${issue.intactFiles} intact`}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-muted-foreground">{issue.reason}</p>
+                {issue.brokenFiles.length > 0 ? (
+                  <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
+                    {issue.brokenFiles.slice(0, 3).join("; ")}
+                  </p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+          <div className="fm-dialog-footer">
+            <Button type="button" variant="ghost" onClick={() => setVerifyReport(null)}>
+              Close
+            </Button>
+            <Button
+              type="button"
+              data-testid="verify-google-repair-btn"
+              disabled={syncingCdn}
+              onClick={() => {
+                const targets = (verifyReport?.issues ?? []).map((i) => i.family);
+                setVerifyReport(null);
+                if (!targets.length) return;
+                setSyncingCdn(true);
+                void repairIncompleteFamilies(targets)
+                  .then(() => syncManagedDocumentsRoot().catch(() => undefined))
+                  .finally(() => setSyncingCdn(false));
+              }}
+            >
+              Repair affected ({verifyReport?.issueCount ?? 0})
             </Button>
           </div>
         </DialogContent>

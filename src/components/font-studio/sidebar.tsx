@@ -1,18 +1,47 @@
 import {
+  Asterisk,
+  Barcode,
+  BookOpen,
+  Brush,
   ChevronDown,
   ChevronRight,
+  Circle,
   Clock,
+  Code2,
+  Cpu,
+  Crown,
   BadgeCheck,
   Briefcase,
   CircleHelp,
+  Eye,
+  Feather,
+  FoldHorizontal,
+  Gem,
   Gift,
   Globe,
+  Grid2x2,
   Heart,
+  Languages,
   Library,
+  Link2,
+  Music,
+  Newspaper,
+  Palette,
+  PenLine,
+  PenTool,
   Power,
+  Puzzle,
+  Radio,
+  RectangleHorizontal,
   RefreshCw,
+  Shapes,
+  Sigma,
+  Signature,
+  Smile,
   Sparkles,
+  Square,
   Tag,
+  Terminal,
   Type,
   User,
   Monitor,
@@ -37,9 +66,60 @@ import {
 import { UNTRUSTED_FONT_SOURCES } from "@/lib/fonts/style-tags";
 import { filterLibrary, poolForScope, tagsFor, useFontStore, visibleSettledFamilies } from "@/lib/fonts/store";
 import { openSystemFontsFolder } from "@/lib/fonts/system-fonts";
-import type { FontLicense, FontRecord, LibraryFacet, LibraryScope } from "@/lib/fonts/types";
+import type { FontCategory, FontLicense, FontRecord, LibraryFacet, LibraryScope } from "@/lib/fonts/types";
 import { CATEGORY_LABEL, CATEGORY_ORDER, LICENSE_LABEL, TAG_ORDER } from "@/lib/fonts/types";
 import { cn } from "@/lib/utils";
+
+const CATEGORY_ICON: Record<FontCategory, typeof Type> = {
+  sans: Type,
+  serif: BookOpen,
+  display: Sparkles,
+  handwriting: PenTool,
+  mono: Code2,
+  icons: Shapes,
+  other: Puzzle,
+};
+
+const TAG_ICON: Record<string, typeof Tag> = {
+  geometric: Shapes,
+  humanist: Feather,
+  grotesque: Square,
+  "neo-grotesque": Square,
+  editorial: Newspaper,
+  condensed: FoldHorizontal,
+  slab: RectangleHorizontal,
+  didone: Gem,
+  rounded: Circle,
+  coding: Terminal,
+  script: Signature,
+  handwritten: PenLine,
+  brush: Brush,
+  blackletter: Crown,
+  pixel: Grid2x2,
+  retro: Radio,
+  technical: Cpu,
+  accessible: Eye,
+  noto: Globe,
+  emoji: Smile,
+  color: Palette,
+  symbols: Asterisk,
+  ligatures: Link2,
+  arabic: Languages,
+  hebrew: Languages,
+  thai: Languages,
+  cjk: Languages,
+  indic: Languages,
+  cyrillic: Languages,
+  greek: Languages,
+  barcode: Barcode,
+  math: Sigma,
+  music: Music,
+};
+
+function renderTagIcon(tag: string) {
+  const Icon = TAG_ICON[tag] ?? Tag;
+  return <Icon className="size-3 shrink-0" />;
+}
 
 const LICENSE_NAV: { id: FontLicense; icon: typeof Library }[] = [
   { id: "free", icon: BadgeCheck },
@@ -414,17 +494,20 @@ export function Sidebar({
                 <SidebarHint label={STYLE_TIP} ariaLabel="About style classification" icon={<CircleHelp className="size-3" />} />
               </div>
               {styleOpen || facet.startsWith("category:")
-                ? CATEGORY_ORDER.filter((category) => counts.category[category] > 0).map((category) => (
-                    <SidebarRow
-                      key={category}
-                      active={facet === `category:${category}`}
-                      onClick={() => goFacet(`category:${category}`)}
-                      icon={<Type className="size-4 shrink-0" />}
-                      label={CATEGORY_LABEL[category]}
-                      count={counts.category[category]}
-                      mainProps={{ "aria-label": CATEGORY_LABEL[category] }}
-                    />
-                  ))
+                ? CATEGORY_ORDER.filter((category) => counts.category[category] > 0).map((category) => {
+                    const CategoryIcon = CATEGORY_ICON[category] ?? Type;
+                    return (
+                      <SidebarRow
+                        key={category}
+                        active={facet === `category:${category}`}
+                        onClick={() => goFacet(`category:${category}`)}
+                        icon={<CategoryIcon className="size-4 shrink-0" />}
+                        label={CATEGORY_LABEL[category]}
+                        count={counts.category[category]}
+                        mainProps={{ "aria-label": CATEGORY_LABEL[category] }}
+                      />
+                    );
+                  })
                 : null}
             </section>
           ) : null}
@@ -496,7 +579,7 @@ export function Sidebar({
                           : "bg-secondary text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <Tag className="size-2.5" />
+                      {renderTagIcon(tag)}
                       {tag}
                       <span className="tabular-nums opacity-70">{counts.tags.get(tag)}</span>
                     </button>
@@ -516,7 +599,7 @@ export function Sidebar({
                             : "bg-secondary text-muted-foreground hover:text-foreground",
                         )}
                       >
-                        <Tag className="size-2.5" />
+                        {renderTagIcon(tag)}
                         {tag}
                         <span className="tabular-nums opacity-70">{counts.tags.get(tag)}</span>
                       </button>

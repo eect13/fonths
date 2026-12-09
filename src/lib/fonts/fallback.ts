@@ -1,6 +1,6 @@
-import type { FontCategory, FontRecord } from "./types";
-import { colorKindOf } from "./color-font";
-import { scriptKindOf, scriptSampleText, scriptStack } from "./scripts";
+import type { FontCategory, FontRecord } from "./types.ts";
+import { colorKindOf } from "./color-font.ts";
+import { sampleMatchesScript, scriptKindOf, scriptSampleText, scriptStack } from "./scripts.ts";
 
 function isEmoji(font: Pick<FontRecord, "family" | "tags">) {
   return /emoji/i.test(font.family) || (font.tags ?? []).includes("emoji");
@@ -17,16 +17,22 @@ const STACK: Record<FontCategory, string> = {
   icons: '"Segoe UI Symbol", "Segoe UI", sans-serif',
 };
 
-export function scriptSample(font: Pick<FontRecord, "family" | "tags" | "script">): string | null {
+export function scriptSample(
+  font: Pick<FontRecord, "family" | "tags" | "script" | "customSample">,
+): string | null {
   return scriptSampleText(font);
 }
 
 export function previewFallbackSample(
-  font: Pick<FontRecord, "family" | "tags" | "colorKind" | "script">,
+  font: Pick<FontRecord, "family" | "tags" | "colorKind" | "script" | "customSample">,
   sample: string,
 ) {
-  if (isEmoji(font) || font.script === "emoji") {
-    return scriptSampleText(font) ?? "😀 🥰 🎉";
+  const kind = scriptKindOf(font);
+  if (sample.trim() && kind !== "latin" && kind !== "other" && sampleMatchesScript(kind, sample)) {
+    return sample;
+  }
+  if (isEmoji(font) || kind === "emoji") {
+    return scriptSampleText(font) ?? "😀 🥰 🎉 ✨ 🌟";
   }
   return scriptSample(font) ?? sample;
 }

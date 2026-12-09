@@ -1,3 +1,4 @@
+import { startTransition, useEffect, useRef, useState } from "react";
 import { AlignCenter, AlignLeft, AlignRight, Check, ChevronsUpDown, Italic, LayoutGrid, List, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,13 +41,164 @@ export function PreviewToolbar() {
   const sort = preview.sort ?? "name-asc";
   const align = preview.align ?? "left";
 
+  const [sampleText, setSampleText] = useState(preview.sampleText);
+  const [fontSize, setFontSize] = useState(preview.fontSize);
+  const [letterSpacing, setLetterSpacing] = useState(preview.letterSpacing);
+  const [lineHeight, setLineHeight] = useState(preview.lineHeight);
+
+  const sampleTimer = useRef<number | null>(null);
+  const sizeTimer = useRef<number | null>(null);
+  const spacingTimer = useRef<number | null>(null);
+  const lineHeightTimer = useRef<number | null>(null);
+
+  const latestSample = useRef(preview.sampleText);
+  const latestSize = useRef(preview.fontSize);
+  const latestSpacing = useRef(preview.letterSpacing);
+  const latestLineHeight = useRef(preview.lineHeight);
+  const setPreviewRef = useRef(setPreview);
+  setPreviewRef.current = setPreview;
+
+  useEffect(() => {
+    if (sampleTimer.current === null) {
+      latestSample.current = preview.sampleText;
+      setSampleText(preview.sampleText);
+    }
+  }, [preview.sampleText]);
+  useEffect(() => {
+    if (sizeTimer.current === null) {
+      latestSize.current = preview.fontSize;
+      setFontSize(preview.fontSize);
+    }
+  }, [preview.fontSize]);
+  useEffect(() => {
+    if (spacingTimer.current === null) {
+      latestSpacing.current = preview.letterSpacing;
+      setLetterSpacing(preview.letterSpacing);
+    }
+  }, [preview.letterSpacing]);
+  useEffect(() => {
+    if (lineHeightTimer.current === null) {
+      latestLineHeight.current = preview.lineHeight;
+      setLineHeight(preview.lineHeight);
+    }
+  }, [preview.lineHeight]);
+
+  function flushPending() {
+    const patch: Partial<{ sampleText: string; fontSize: number; letterSpacing: number; lineHeight: number }> = {};
+    let dirty = false;
+    if (sampleTimer.current !== null) {
+      window.clearTimeout(sampleTimer.current);
+      sampleTimer.current = null;
+      patch.sampleText = latestSample.current;
+      dirty = true;
+    }
+    if (sizeTimer.current !== null) {
+      window.clearTimeout(sizeTimer.current);
+      sizeTimer.current = null;
+      patch.fontSize = latestSize.current;
+      dirty = true;
+    }
+    if (spacingTimer.current !== null) {
+      window.clearTimeout(spacingTimer.current);
+      spacingTimer.current = null;
+      patch.letterSpacing = latestSpacing.current;
+      dirty = true;
+    }
+    if (lineHeightTimer.current !== null) {
+      window.clearTimeout(lineHeightTimer.current);
+      lineHeightTimer.current = null;
+      patch.lineHeight = latestLineHeight.current;
+      dirty = true;
+    }
+    if (dirty) setPreviewRef.current(patch);
+  }
+
+  useEffect(() => {
+    return () => {
+      flushPending();
+    };
+  }, []);
+
+  function commitSampleDebounced(next: string) {
+    latestSample.current = next;
+    setSampleText(next);
+    if (sampleTimer.current !== null) window.clearTimeout(sampleTimer.current);
+    sampleTimer.current = window.setTimeout(() => {
+      sampleTimer.current = null;
+      startTransition(() => setPreview({ sampleText: next }));
+    }, 60);
+  }
+
+  function commitSampleImmediate(next: string) {
+    if (sampleTimer.current !== null) {
+      window.clearTimeout(sampleTimer.current);
+      sampleTimer.current = null;
+    }
+    latestSample.current = next;
+    setSampleText(next);
+    startTransition(() => setPreview({ sampleText: next }));
+  }
+
+  function scheduleSizeCommit(next: number) {
+    setFontSize(next);
+    latestSize.current = next;
+    if (sizeTimer.current !== null) return;
+    sizeTimer.current = window.setTimeout(() => {
+      sizeTimer.current = null;
+      startTransition(() => setPreview({ fontSize: latestSize.current }));
+    }, 32);
+  }
+
+  function scheduleSpacingCommit(next: number) {
+    setLetterSpacing(next);
+    latestSpacing.current = next;
+    if (spacingTimer.current !== null) return;
+    spacingTimer.current = window.setTimeout(() => {
+      spacingTimer.current = null;
+      startTransition(() => setPreview({ letterSpacing: latestSpacing.current }));
+    }, 32);
+  }
+
+  function scheduleLineHeightCommit(next: number) {
+    setLineHeight(next);
+    latestLineHeight.current = next;
+    if (lineHeightTimer.current !== null) return;
+    lineHeightTimer.current = window.setTimeout(() => {
+      lineHeightTimer.current = null;
+      startTransition(() => setPreview({ lineHeight: latestLineHeight.current }));
+    }, 32);
+  }
+
+  function resetTypography() {
+    if (sizeTimer.current !== null) {
+      window.clearTimeout(sizeTimer.current);
+      sizeTimer.current = null;
+    }
+    if (spacingTimer.current !== null) {
+      window.clearTimeout(spacingTimer.current);
+      spacingTimer.current = null;
+    }
+    if (lineHeightTimer.current !== null) {
+      window.clearTimeout(lineHeightTimer.current);
+      lineHeightTimer.current = null;
+    }
+    latestSize.current = 36;
+    latestLineHeight.current = 1.3;
+    latestSpacing.current = 0;
+    setFontSize(36);
+    setLineHeight(1.3);
+    setLetterSpacing(0);
+    setPreview({ fontSize: 36, lineHeight: 1.3, letterSpacing: 0 });
+  }
+
   return (
     <div className="fm-preview-toolbar flex flex-col border-b border-border bg-background/90 backdrop-blur-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <div className="flex min-w-[180px] flex-1 items-center gap-1">
           <Input
-            value={preview.sampleText}
-            onChange={(e) => setPreview({ sampleText: e.target.value })}
+            value={sampleText}
+            onChange={(e) => commitSampleDebounced(e.target.value)}
+            onBlur={flushPending}
             placeholder="Type to preview…"
             className="h-8 bg-card"
             aria-label="Preview text"
@@ -60,9 +212,9 @@ export function PreviewToolbar() {
             <DropdownMenuContent align="start" className="max-w-80">
               <DropdownMenuLabel>Sample</DropdownMenuLabel>
               {SAMPLE_PRESETS.map((preset) => (
-                <DropdownMenuItem key={preset} onSelect={() => setPreview({ sampleText: preset })}>
+                <DropdownMenuItem key={preset} onSelect={() => commitSampleImmediate(preset)}>
                   <span className="min-w-0 flex-1 truncate font-serif">{preset}</span>
-                  {preview.sampleText === preset ? <Check className="size-3.5" /> : null}
+                  {sampleText === preset ? <Check className="size-3.5" /> : null}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -73,30 +225,30 @@ export function PreviewToolbar() {
         <div className="flex shrink-0 items-center gap-2 rounded-md bg-secondary px-2 py-0.5">
           <div className="flex w-28 items-center gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
             <span className="w-6 shrink-0 text-right text-xs tabular-nums text-muted-foreground" title="Preview size (px)">
-              {preview.fontSize}
+              {fontSize}
             </span>
             <Slider
               min={14}
               max={96}
               step={1}
-              value={[preview.fontSize]}
-              onValueChange={([fontSize]) => {
-                if (typeof fontSize === "number") setPreview({ fontSize });
+              value={[fontSize]}
+              onValueChange={([next]) => {
+                if (typeof next === "number") scheduleSizeCommit(next);
               }}
               aria-label="Font size"
             />
           </div>
           <div className="hidden w-24 items-center gap-1.5 lg:flex" onPointerDown={(e) => e.stopPropagation()}>
             <span className="w-8 shrink-0 text-right font-mono text-[10px] tabular-nums text-muted-foreground" title="Letter spacing (em)">
-              {preview.letterSpacing.toFixed(2)}
+              {letterSpacing.toFixed(2)}
             </span>
             <Slider
               min={-0.06}
               max={0.25}
               step={0.005}
-              value={[preview.letterSpacing]}
-              onValueChange={([letterSpacing]) => {
-                if (typeof letterSpacing === "number") setPreview({ letterSpacing });
+              value={[letterSpacing]}
+              onValueChange={([next]) => {
+                if (typeof next === "number") scheduleSpacingCommit(next);
               }}
               aria-label="Letter spacing"
             />
@@ -146,7 +298,7 @@ export function PreviewToolbar() {
               <DropdownMenuLabel className="flex items-center justify-between">
                 <span>Line height</span>
                 <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                  {preview.lineHeight.toFixed(2)}
+                  {lineHeight.toFixed(2)}
                 </span>
               </DropdownMenuLabel>
               <div className="px-2 py-1.5" onPointerDown={(e) => e.stopPropagation()}>
@@ -154,9 +306,9 @@ export function PreviewToolbar() {
                   min={0.9}
                   max={2}
                   step={0.05}
-                  value={[preview.lineHeight]}
-                  onValueChange={([lineHeight]) => {
-                    if (typeof lineHeight === "number") setPreview({ lineHeight });
+                  value={[lineHeight]}
+                  onValueChange={([next]) => {
+                    if (typeof next === "number") scheduleLineHeightCommit(next);
                   }}
                   aria-label="Line height"
                 />
@@ -165,7 +317,7 @@ export function PreviewToolbar() {
                 <DropdownMenuLabel className="flex items-center justify-between">
                   <span>Letter spacing</span>
                   <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                    {preview.letterSpacing.toFixed(2)}em
+                    {letterSpacing.toFixed(2)}em
                   </span>
                 </DropdownMenuLabel>
                 <div className="px-2 py-1.5" onPointerDown={(e) => e.stopPropagation()}>
@@ -173,22 +325,22 @@ export function PreviewToolbar() {
                     min={-0.06}
                     max={0.25}
                     step={0.005}
-                    value={[preview.letterSpacing]}
-                    onValueChange={([letterSpacing]) => {
-                      if (typeof letterSpacing === "number") setPreview({ letterSpacing });
+                    value={[letterSpacing]}
+                    onValueChange={([next]) => {
+                      if (typeof next === "number") scheduleSpacingCommit(next);
                     }}
                     aria-label="Letter spacing"
                   />
                 </div>
               </div>
-              {preview.fontSize !== 36 || preview.lineHeight !== 1.3 || preview.letterSpacing !== 0 ? (
+              {fontSize !== 36 || lineHeight !== 1.3 || letterSpacing !== 0 ? (
                 <div className="px-2 pb-1">
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
                     className="h-7 w-full text-xs"
-                    onClick={() => setPreview({ fontSize: 36, lineHeight: 1.3, letterSpacing: 0 })}
+                    onClick={resetTypography}
                   >
                     Reset size &amp; spacing
                   </Button>

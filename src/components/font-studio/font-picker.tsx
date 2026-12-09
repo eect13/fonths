@@ -5,9 +5,11 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { fontDisplayName } from "@/lib/fonts/axes";
-import { cssFamilyStack, loadFont } from "@/lib/fonts/loader";
+import { loadFont } from "@/lib/fonts/loader";
 import { loadGlyphAtlas } from "@/lib/fonts/glyph-map";
-import { allFonts, findFont, tagsFor, useFontStore } from "@/lib/fonts/store";
+import { filterFontsWithIndex } from "@/lib/fonts/search-index";
+import { loadSystemFonts } from "@/lib/fonts/system-fonts";
+import { allFonts, findFont, useFontStore } from "@/lib/fonts/store";
 import { isGoogleCatalog } from "@/lib/fonts/catalog";
 import type { FontRecord } from "@/lib/fonts/types";
 import { CATEGORY_LABEL } from "@/lib/fonts/types";
@@ -52,17 +54,10 @@ export function FontPicker({
 
   const filtered = useMemo(() => {
     if (!open) return [];
-    const query = deferredQ.trim().toLowerCase();
-    const match = (f: FontRecord) => {
-      if (!query && f.source === "google" && !activatedSet.has(f.id) && !topGoogleIds.has(f.id)) return false;
-      if (!query) return true;
-      if (f.family.toLowerCase().includes(query)) return true;
-      if (f.fullName?.toLowerCase().includes(query)) return true;
-      if (f.category.includes(query)) return true;
-      if (CATEGORY_LABEL[f.category]?.toLowerCase().includes(query)) return true;
-      return tagsFor(f, customTags).some((tag) => tag.includes(query));
-    };
-    const hits = fonts.filter(match);
+    const query = deferredQ.trim();
+    const hits = query
+      ? filterFontsWithIndex(fonts, query, customTags).slice()
+      : fonts.filter((f) => f.source !== "google" || activatedSet.has(f.id) || topGoogleIds.has(f.id));
     hits.sort((a, b) => {
       const rank = (font: FontRecord) =>
         font.source === "local" ? 0 : activatedSet.has(font.id) ? 1 : font.source === "system" ? 2 : 3;
@@ -73,26 +68,66 @@ export function FontPicker({
     return hits;
   }, [open, fonts, deferredQ, activatedSet, topGoogleIds, customTags]);
 
-  const visible = useMemo(() => {
-    if (!open) return [];
+  const { groups, remaining } = useMemo(() => {
+    if (!open) return { groups: [] as { label: string; items: FontRecord[] }[], remaining: 0 };
+    const query = deferredQ.trim();
+    if (!query && pageSize > 0) {
+      const allGfonts = filtered.filter(isGoogleCatalog);
+      const allUploaded = filtered.filter((f) => f.source === "local");
+      const allWindows = filtered.filter((f) => f.source === "system");
+      const nonEmpty = [allGfonts, allUploaded, allWindows].filter((g) => g.length > 0).length;
+      const perGroup = Math.max(12, Math.ceil(shown / Math.max(1, nonEmpty)));
+
+      let gfonts = allGfonts.slice(0, perGroup);
+      let uploaded = allUploaded.slice(0, perGroup);
+      let windows = allWindows.slice(0, perGroup);
+
+      if (selected) {
+        if (isGoogleCatalog(selected) && !gfonts.some((f) => f.id === selected.id)) {
+          gfonts = [selected, ...gfonts];
+        } else if (selected.source === "local" && !uploaded.some((f) => f.id === selected.id)) {
+          uploaded = [selected, ...uploaded];
+        } else if (selected.source === "system" && !windows.some((f) => f.id === selected.id)) {
+          windows = [selected, ...windows];
+        }
+      }
+
+      const out = [
+        { label: "Google Fonts", items: gfonts },
+        { label: "Local Files", items: uploaded },
+        { label: "System", items: windows },
+      ].filter((g) => g.items.length > 0);
+      const leftCount =
+        Math.max(0, allGfonts.length - gfonts.length) +
+        Math.max(0, allUploaded.length - uploaded.length) +
+        Math.max(0, allWindows.length - windows.length);
+      return { groups: out, remaining: leftCount };
+    }
+
     const cap = pageSize > 0 ? shown : filtered.length;
     const slice = filtered.slice(0, Math.min(filtered.length, cap));
-    if (selected && !slice.some((f) => f.id === selected.id)) {
-      return [selected, ...slice];
+    if (selected && !slice.some((f) => f.id === selected.id) && (!query || filtered.some((f) => f.id === selected.id))) {
+      slice.unshift(selected);
     }
-    return slice;
-  }, [open, filtered, shown, pageSize, selected]);
-
-  const groups = useMemo(() => {
-    const windows = visible.filter((f) => f.source === "system");
-    const uploaded = visible.filter((f) => f.source === "local");
-    const gfonts = visible.filter(isGoogleCatalog);
-    return [
+    const gfonts = slice.filter(isGoogleCatalog);
+    const uploaded = slice.filter((f) => f.source === "local");
+    const windows = slice.filter((f) => f.source === "system");
+    const out = [
       { label: "Google Fonts", items: gfonts },
       { label: "Local Files", items: uploaded },
       { label: "System", items: windows },
-    ].filter((g) => g.items.length);
-  }, [visible]);
+    ].filter((g) => g.items.length > 0);
+    return {
+      groups: out,
+      remaining: pageSize > 0 ? Math.max(0, filtered.length - slice.length) : 0,
+    };
+  }, [open, filtered, shown, pageSize, deferredQ, selected]);
+
+  useEffect(() => {
+    if (open && systemFonts.length === 0) {
+      void loadSystemFonts();
+    }
+  }, [open, systemFonts.length]);
 
   useEffect(() => {
     setShown(pageSize > 0 ? pageSize : Number.POSITIVE_INFINITY);
@@ -114,13 +149,12 @@ export function FontPicker({
   }
 
   function scheduleWarm(font: FontRecord) {
-    if (hoverTimerRef.current !== null) {
-      window.clearTimeout(hoverTimerRef.current);
-    }
+    cancelWarm();
+    if (!prefetchAtlas) return;
     hoverTimerRef.current = window.setTimeout(() => {
       hoverTimerRef.current = null;
-      warm(font);
-    }, 80);
+      void loadGlyphAtlas(font);
+    }, 150);
   }
 
   function cancelWarm() {
@@ -144,13 +178,18 @@ export function FontPicker({
     setShown((n) => Math.min(filtered.length, (Number.isFinite(n) ? n : pageSize) + pageSize));
   }
 
-  const remaining = Math.max(0, filtered.length - shown);
-
   return (
-    <Popover open={open} onOpenChange={setOpen} modal={false}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) setQ("");
+      }}
+      modal={false}
+    >
       <PopoverTrigger asChild>
         <Button variant="outline" className="h-11 w-full justify-between font-normal">
-          <span className="truncate" style={{ fontFamily: selected ? cssFamilyStack(selected) : undefined }}>
+          <span className="truncate">
             {selected ? fontDisplayName(selected) : label}
           </span>
           <ChevronsUpDown className="size-4 text-muted-foreground" />
@@ -175,7 +214,7 @@ export function FontPicker({
                 <p className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                   {group.label}
                 </p>
-                {group.items.map((font, idx) => (
+                {group.items.map((font) => (
                   <button
                     key={font.id}
                     type="button"
@@ -187,14 +226,7 @@ export function FontPicker({
                       font.id === value && "bg-accent",
                     )}
                   >
-                    <span
-                      className="truncate"
-                      style={
-                        idx < 30 || font.id === value
-                          ? { fontFamily: cssFamilyStack(font) }
-                          : undefined
-                      }
-                    >
+                    <span className="truncate">
                       {fontDisplayName(font)}
                     </span>
                     <span className="shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">

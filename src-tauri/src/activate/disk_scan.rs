@@ -477,13 +477,33 @@ pub fn mtime_secs_nanos(meta: &fs::Metadata) -> (u64, u64) {
         .unwrap_or((0, 0))
 }
 
-/// Folder fingerprint: (dir_mtime_secs, dir_mtime_nanos, entry_count, marker_mtime_hash).
-/// Any file add/remove or marker update changes the stamp and invalidates the cached row.
+/// Folder fingerprint: (dir_mtime_secs, dir_mtime_nanos, entry_count, marker_and_font_file_hash).
+/// Any file add/remove, marker update, or in-place font file size/mtime modification changes the stamp.
 pub fn dir_scan_stamp(dir: &Path) -> Option<(u64, u64, usize, u64)> {
+    use std::hash::{Hash, Hasher};
     let dir_meta = fs::metadata(dir).ok()?;
     let (secs, nanos) = mtime_secs_nanos(&dir_meta);
-    let entry_count = fs::read_dir(dir).ok()?.count();
-    let mut marker_hash = 0u64;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut entry_count = 0usize;
+    let mut font_rows: Vec<(String, u64, u64, u64)> = Vec::new();
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        entry_count += 1;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if matches!(ext.as_str(), "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2")
+            && let Ok(meta) = entry.metadata()
+        {
+            let (ms, mn) = mtime_secs_nanos(&meta);
+            font_rows.push((name, meta.len(), ms, mn));
+        }
+    }
+    font_rows.sort();
+    font_rows.hash(&mut hasher);
     for marker in [
         ".complete",
         ".google-planned",
@@ -496,10 +516,13 @@ pub fn dir_scan_stamp(dir: &Path) -> Option<(u64, u64, usize, u64)> {
         let p = dir.join(marker);
         if let Ok(m) = fs::metadata(&p) {
             let (ms, mn) = mtime_secs_nanos(&m);
-            marker_hash = marker_hash.wrapping_mul(1315423911).wrapping_add(ms ^ mn ^ m.len());
+            marker.hash(&mut hasher);
+            m.len().hash(&mut hasher);
+            ms.hash(&mut hasher);
+            mn.hash(&mut hasher);
         }
     }
-    Some((secs, nanos, entry_count, marker_hash))
+    Some((secs, nanos, entry_count, hasher.finish()))
 }
 
 pub fn load_scan_index_map(path: Option<&Path>) -> HashMap<String, DiskScanCacheEntry> {
@@ -1178,6 +1201,238 @@ pub fn cleanup_temp_stage_files_blocking(app: AppHandle) -> Result<TempStageClea
 #[tauri::command]
 pub async fn cleanup_temp_stage_files(app: AppHandle) -> Result<TempStageCleanupResult, String> {
     tauri::async_runtime::spawn_blocking(move || cleanup_temp_stage_files_blocking(app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoogleIntegrityIssue {
+    pub family: String,
+    pub reason: String,
+    pub intact_files: usize,
+    pub corrupt_files: usize,
+    pub broken_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoogleIntegrityReport {
+    pub checked_families: usize,
+    pub checked_files: usize,
+    pub healthy_families: usize,
+    pub issue_count: usize,
+    pub issues: Vec<GoogleIntegrityIssue>,
+}
+
+fn deep_sfnt_bytes_ok(bytes: &[u8]) -> Result<(), String> {
+    use read_fonts::{FileRef, TableProvider};
+    if bytes.len() < 12 {
+        return Err("truncated (< 12 bytes)".into());
+    }
+    let fref = FileRef::new(bytes).map_err(|e| format!("invalid SFNT directory: {e}"))?;
+    let face = match fref {
+        FileRef::Font(f) => f,
+        FileRef::Collection(c) => {
+            if c.is_empty() {
+                return Err("empty font collection".into());
+            }
+            c.get(0).map_err(|e| format!("corrupt collection face 0: {e}"))?
+        }
+    };
+    face.head().map_err(|e| format!("bad head table: {e}"))?;
+    face.maxp().map_err(|e| format!("bad maxp table: {e}"))?;
+    face.hhea().map_err(|e| format!("bad hhea table: {e}"))?;
+    face.cmap().map_err(|e| format!("bad cmap table: {e}"))?;
+    face.name().map_err(|e| format!("bad name table: {e}"))?;
+    Ok(())
+}
+
+fn deep_sfnt_file_ok(path: &Path) -> Result<(), String> {
+    let meta = fs::metadata(path).map_err(|e| format!("stat failed: {e}"))?;
+    if meta.len() < 12 {
+        return Err("truncated (< 12 bytes)".into());
+    }
+    let file = crate::fast_parse::open_shared_read(path).map_err(|e| format!("open failed: {e}"))?;
+    if let Ok(mmap) = unsafe { memmap2::Mmap::map(&file) } {
+        return deep_sfnt_bytes_ok(&mmap);
+    }
+    let data = fs::read(path).map_err(|e| format!("read failed: {e}"))?;
+    deep_sfnt_bytes_ok(&data)
+}
+
+pub fn verify_all_google_files_in(docs_root: &Path) -> GoogleIntegrityReport {
+    let google_dir = google_container_path(docs_root);
+    if !google_dir.is_dir() {
+        return GoogleIntegrityReport {
+            checked_families: 0,
+            checked_files: 0,
+            healthy_families: 0,
+            issue_count: 0,
+            issues: Vec::new(),
+        };
+    }
+    let Ok(rd) = fs::read_dir(&google_dir) else {
+        return GoogleIntegrityReport {
+            checked_families: 0,
+            checked_files: 0,
+            healthy_families: 0,
+            issue_count: 0,
+            issues: Vec::new(),
+        };
+    };
+    let dirs: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_dir()
+                && !p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|n| n.starts_with('.'))
+                    .unwrap_or(true)
+        })
+        .collect();
+
+    let per_dir: Vec<(usize, Option<GoogleIntegrityIssue>)> = dirs
+        .par_iter()
+        .map(|dir| {
+            let family = dir_family_name(dir);
+            let mut files = Vec::new();
+            walk_font_files(dir, &mut files);
+            let mut sfnt_checked = 0usize;
+            let mut intact = 0usize;
+            let mut corrupt = 0usize;
+            let mut broken_files = Vec::new();
+            for path in &files {
+                let ext = path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if matches!(ext.as_str(), "woff" | "woff2") {
+                    continue;
+                }
+                sfnt_checked += 1;
+                match deep_sfnt_file_ok(path) {
+                    Ok(()) => intact += 1,
+                    Err(err) => {
+                        corrupt += 1;
+                        intact_forget(path);
+                        let fname = path
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("unknown")
+                            .to_string();
+                        broken_files.push(format!("{fname}: {err}"));
+                    }
+                }
+            }
+            if corrupt > 0 {
+                clear_complete_marker(dir);
+                return (
+                    sfnt_checked,
+                    Some(GoogleIntegrityIssue {
+                        family,
+                        reason: format!("{corrupt} corrupt or unreadable font file(s)"),
+                        intact_files: intact,
+                        corrupt_files: corrupt,
+                        broken_files,
+                    }),
+                );
+            }
+            if intact == 0 {
+                return (
+                    sfnt_checked,
+                    Some(GoogleIntegrityIssue {
+                        family,
+                        reason: "no valid TTF/OTF files found in family folder".into(),
+                        intact_files: 0,
+                        corrupt_files: 0,
+                        broken_files,
+                    }),
+                );
+            }
+            let settled_ok = (family_known_gdi_session_incapable(&family)
+                || family_settled_add_zero_marker(dir).is_file())
+                && !dir_has_undersized_google_static(dir, &family);
+            if settled_ok {
+                return (sfnt_checked, None);
+            }
+            let soft_ok = family_soft_try_add_then_settle(&family) && soft_emoji_full_face_ok(dir, &family);
+            if soft_ok {
+                return (sfnt_checked, None);
+            }
+            let mut reasons: Vec<&'static str> = Vec::new();
+            if gfsource::dir_is_web_build(dir) {
+                reasons.push("css2 web-build cut");
+            }
+            if !dir_is_complete(dir) {
+                reasons.push("missing .complete marker");
+            }
+            if dir_has_undersized_google_static(dir, &family) {
+                reasons.push("undersized latin/subset static");
+            }
+            let family_dir = dir;
+            let has_var = dir_has_intact_variable(family_dir)
+                || (catalog_variable_expects_public_vf(&family)
+                    && !dir_static_first_blocks_vf(family_dir)
+                    && dir_has_fvar_ttf(family_dir));
+            if dir_missing_variable(family_dir, &family, has_var, intact) {
+                reasons.push("missing catalog Variable TTF");
+            }
+            if let Some(keys) = read_google_planned_keys(dir)
+                && count_intact_planned_keys(dir, &keys) < keys.len()
+            {
+                reasons.push("missing planned font file(s)");
+            }
+            if reasons.is_empty() {
+                (sfnt_checked, None)
+            } else {
+                clear_complete_marker(dir);
+                (
+                    sfnt_checked,
+                    Some(GoogleIntegrityIssue {
+                        family,
+                        reason: reasons.join(", "),
+                        intact_files: intact,
+                        corrupt_files: 0,
+                        broken_files,
+                    }),
+                )
+            }
+        })
+        .collect();
+
+    let checked_families = dirs.len();
+    let mut checked_files = 0usize;
+    let mut issues = Vec::new();
+    for (file_count, issue_opt) in per_dir {
+        checked_files = checked_files.saturating_add(file_count);
+        if let Some(issue) = issue_opt {
+            issues.push(issue);
+        }
+    }
+    issues.sort_by_key(|i| i.family.to_ascii_lowercase());
+    let issue_count = issues.len();
+    let healthy_families = checked_families.saturating_sub(issue_count);
+    GoogleIntegrityReport {
+        checked_families,
+        checked_files,
+        healthy_families,
+        issue_count,
+        issues,
+    }
+}
+
+pub fn verify_all_google_files_blocking(app: AppHandle) -> Result<GoogleIntegrityReport, String> {
+    let root = documents_root(&app)?;
+    Ok(verify_all_google_files_in(&root))
+}
+
+#[tauri::command]
+pub async fn verify_all_google_files(app: AppHandle) -> Result<GoogleIntegrityReport, String> {
+    tauri::async_runtime::spawn_blocking(move || verify_all_google_files_blocking(app))
         .await
         .map_err(|e| e.to_string())?
 }

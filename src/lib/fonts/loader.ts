@@ -102,6 +102,7 @@ function rememberFace(family: string, face: FontFace, blobUrl?: string) {
     if (!oldest || oldest === family) break;
     evictFamily(oldest);
   }
+  onGlobalFontLoadingDone();
 }
 
 function replaceStaticIfVariable(family: string, variable?: boolean, style?: string) {
@@ -376,6 +377,7 @@ function rememberLocalFace(id: string, face: FontFace, url = "") {
     localFaces.delete(oldest);
     loadedLocal.delete(oldest);
   }
+  onGlobalFontLoadingDone();
 }
 
 const MAX_CSS = 16;
@@ -396,6 +398,27 @@ function withCssSlot<T>(fn: () => Promise<T>): Promise<T> {
     };
     if (cssActive < MAX_CSS) run();
     else cssWait.push(run);
+  });
+}
+
+const MAX_LOCAL_PREVIEW_CONCURRENCY = 4;
+let localPreviewActive = 0;
+const localPreviewWait: Array<() => void> = [];
+
+function withLocalPreviewSlot<T>(fn: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = () => {
+      localPreviewActive += 1;
+      fn()
+        .then(resolve, reject)
+        .finally(() => {
+          localPreviewActive -= 1;
+          const next = localPreviewWait.shift();
+          if (next) next();
+        });
+    };
+    if (localPreviewActive < MAX_LOCAL_PREVIEW_CONCURRENCY) run();
+    else localPreviewWait.push(run);
   });
 }
 
@@ -500,15 +523,18 @@ function previewFamilyParam(font: FontRecord, italic = false): string {
 
 /** Library CSS2: Regular 400 + `text=` of the specimen — not the full unicode-range sheet.
  *  Noto Sans JP CSS2 without text= is 100+ faces and freezes WebView2. */
-export function googlePreviewTextQuery(font: ScriptTarget) {
+export function googlePreviewTextQuery(
+  font: ScriptTarget | (Exclude<ScriptTarget, string> & { coversLatin?: boolean }),
+) {
   const sample = scriptSampleText(font);
   const subset = scriptSubset(font);
   const latin = subset === "latin";
   const pangram = "The quick brown fox jumps over the lazy dog ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789";
-  // FORM-S12 §4: Arabic-primary previews the Arabic pangram and the user's Latin
-  // sample, so fetch both (93 unique characters; the cap is 100).
-  const arabic = subset === "arabic" && sample;
-  const raw = latin ? pangram : arabic ? `${sample} ${pangram}` : sample || pangram;
+  // FORM-S12 §4 + bilingual scripts: when a non-Latin font also covers Latin, include both scripts (cap 100).
+  const coversLatin =
+    typeof font !== "string" && Boolean((font as { coversLatin?: boolean }).coversLatin);
+  const bilingual = Boolean(sample) && (subset === "arabic" || coversLatin);
+  const raw = latin ? pangram : bilingual ? `${sample} ${pangram}` : sample || pangram;
   let out = "";
   const seen = new Set<string>();
   for (const ch of raw) {
@@ -522,7 +548,7 @@ export function googlePreviewTextQuery(font: ScriptTarget) {
 
 export function googlePreviewCssHref(
   font: Pick<FontRecord, "family" | "italic" | "catalogVariable" | "variable" | "weights" | "axes"> &
-    Partial<Pick<FontRecord, "source" | "script">>,
+    Partial<Pick<FontRecord, "source" | "script" | "coversLatin">>,
   italic = false,
 ) {
   const family = font.family.replace(/ /g, "+");
@@ -757,6 +783,77 @@ function familyLoaded(family: string, probe: string) {
   }
 }
 
+type FontReadySub = {
+  family: string;
+  probe: string;
+  onReady: () => void;
+};
+
+const fontReadySubs = new Set<FontReadySub>();
+let fontListenerAttached = false;
+let fontNotifyHandle = 0;
+
+function flushFontReadySubs() {
+  fontNotifyHandle = 0;
+  if (typeof document === "undefined" || !document.fonts?.check) return;
+  for (const sub of [...fontReadySubs]) {
+    if (!fontReadySubs.has(sub)) continue;
+    try {
+      if (document.fonts.check(`24px ${JSON.stringify(sub.family)}`, sub.probe)) {
+        fontReadySubs.delete(sub);
+        sub.onReady();
+      }
+    } catch {
+      /* ignore malformed family checks */
+    }
+  }
+  if (fontReadySubs.size === 0 && fontListenerAttached) {
+    document.fonts.removeEventListener?.("loadingdone", onGlobalFontLoadingDone);
+    fontListenerAttached = false;
+  }
+}
+
+function onGlobalFontLoadingDone() {
+  if (fontNotifyHandle || fontReadySubs.size === 0) return;
+  if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+    fontNotifyHandle = window.requestAnimationFrame(flushFontReadySubs);
+  } else {
+    fontNotifyHandle = 1;
+    queueMicrotask(flushFontReadySubs);
+  }
+}
+
+/**
+ * Subscribe to a single shared `document.fonts` `"loadingdone"` listener for
+ * visible specimen cards so dozens of cards don't register redundant listeners.
+ */
+export function subscribeFontReady(family: string, probe: string, onReady: () => void): () => void {
+  if (typeof document === "undefined" || !document.fonts?.check) return () => {};
+  const cleanProbe = probe.slice(0, 64) || " ";
+  try {
+    if (document.fonts.check(`24px ${JSON.stringify(family)}`, cleanProbe)) {
+      onReady();
+      return () => {};
+    }
+  } catch {
+    return () => {};
+  }
+  if (!document.fonts.addEventListener) return () => {};
+  const sub: FontReadySub = { family, probe: cleanProbe, onReady };
+  fontReadySubs.add(sub);
+  if (!fontListenerAttached) {
+    document.fonts.addEventListener("loadingdone", onGlobalFontLoadingDone);
+    fontListenerAttached = true;
+  }
+  return () => {
+    fontReadySubs.delete(sub);
+    if (fontReadySubs.size === 0 && fontListenerAttached) {
+      document.fonts.removeEventListener?.("loadingdone", onGlobalFontLoadingDone);
+      fontListenerAttached = false;
+    }
+  };
+}
+
 function waitForFamily(family: string, probe: string, ms: number): Promise<void> {
   if (typeof document === "undefined" || !document.fonts?.load) return Promise.resolve();
   return Promise.race([
@@ -801,13 +898,9 @@ function variableSourceUrls(family: string, italic = false) {
 
 function specialSourceUrls(family: string) {
   const slug = slugFamily(family);
-  const urls = [
-    `https://cdn.jsdelivr.net/fontsource/fonts/${slug}@latest/emoji-400-normal.woff2`,
-    `https://cdn.jsdelivr.net/fontsource/fonts/${slug}@latest/latin-400-normal.woff2`,
-    `https://cdn.jsdelivr.net/npm/@fontsource/${slug}/files/${slug}-latin-400-normal.woff2`,
-  ];
+  const urls: string[] = [];
   if (slug === "noto-color-emoji") {
-    urls.unshift(
+    urls.push(
       "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/2D/fonts/NotoColorEmoji_WindowsCompatible.ttf",
       "https://raw.githubusercontent.com/googlefonts/noto-emoji/main/2D/fonts/NotoColorEmoji_WindowsCompatible.ttf",
       "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/fonts/Noto-COLRv1.ttf",
@@ -815,16 +908,15 @@ function specialSourceUrls(family: string) {
       "https://raw.githubusercontent.com/googlefonts/noto-emoji/main/2D/fonts/NotoColorEmoji.ttf",
     );
   } else if (slug === "noto-emoji") {
-    urls.unshift(
+    urls.push(
       "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",
       "https://raw.githubusercontent.com/google/fonts/main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",
     );
-  } else if (/emoji/i.test(family)) {
-    urls.unshift(
-      `https://cdn.jsdelivr.net/fontsource/fonts/${slug}@latest/emoji-400-normal.ttf`,
-      `https://cdn.jsdelivr.net/npm/@fontsource/${slug}/files/${slug}-emoji-400-normal.ttf`,
-    );
   }
+  urls.push(
+    `https://cdn.jsdelivr.net/fontsource/fonts/${slug}@latest/latin-400-normal.woff2`,
+    `https://cdn.jsdelivr.net/npm/@fontsource/${slug}/files/${slug}-latin-400-normal.woff2`,
+  );
   return urls;
 }
 
@@ -884,27 +976,29 @@ async function loadGooglePreviewFromLocal(font: FontRecord): Promise<boolean> {
     return true;
   }
   if (!(await inTauri()) || !likelyOnDisk(font)) return false;
-  try {
-    const { invoke, convertFileSrc } = await import("@tauri-apps/api/core");
-    const path = await invoke<string>("read_family_font", { family: font.family });
-    if (/unifont|cjk|emoji|noto-sans-jp|noto-serif-jp|noto-sans-kr|noto-serif-kr|noto-sans-sc|noto-serif-sc|noto-sans-tc|noto-serif-tc|chiron/i.test(path)) {
+  return withLocalPreviewSlot(async () => {
+    try {
+      const { invoke, convertFileSrc } = await import("@tauri-apps/api/core");
+      const path = await invoke<string>("read_family_font", { family: font.family });
+      if (/unifont|cjk|emoji|noto-sans-jp|noto-serif-jp|noto-sans-kr|noto-serif-kr|noto-sans-sc|noto-serif-sc|noto-sans-tc|noto-serif-tc|chiron/i.test(path)) {
+        return false;
+      }
+      const url = convertFileSrc(path, "font");
+      const face = new FontFace(font.family, `url(${JSON.stringify(url)})`, {
+        display: "swap",
+        style: isVf ? vfStyleDescriptor(font) : "normal",
+        weight: isVf ? vfWeight(font) : "400",
+        ...(isVf ? { stretch: "50% 200%" } : {}),
+      });
+      await face.load();
+      replaceStaticIfVariable(font.family, isVf, isVf ? vfStyleDescriptor(font) : "normal");
+      document.fonts.add(face);
+      rememberFace(font.family, face);
+      return true;
+    } catch {
       return false;
     }
-    const url = convertFileSrc(path, "font");
-    const face = new FontFace(font.family, `url(${JSON.stringify(url)})`, {
-      display: "swap",
-      style: isVf ? vfStyleDescriptor(font) : "normal",
-      weight: isVf ? vfWeight(font) : "400",
-      ...(isVf ? { stretch: "50% 200%" } : {}),
-    });
-    await face.load();
-    replaceStaticIfVariable(font.family, isVf, isVf ? vfStyleDescriptor(font) : "normal");
-    document.fonts.add(face);
-    rememberFace(font.family, face);
-    return true;
-  } catch {
-    return false;
-  }
+  });
 }
 
 function ensureCatalogCss(font: FontRecord) {
@@ -975,9 +1069,9 @@ export function loadGoogleFont(font: FontRecord, mode: FontLoadMode = "preview")
       if (ok) loadedGoogle.set(font.id, "preview");
       return;
     }
-    // Full mode (Playground / Inspector): prefer the actual on-disk variable TTF first so all
-    // fvar axes (wght, opsz, SOFT, WONK, slnt, wdth) animate with 100% fidelity and zero network wait.
-    if (!special && (await loadGoogleFromLocal(font, "full"))) {
+    // Full mode (Playground / Inspector): prefer the actual on-disk variable/color TTF first so
+    // fvar axes and color/emoji glyphs render with 100% fidelity and zero network wait.
+    if (await loadGoogleFromLocal(font, "full")) {
       dropCssForFont(font.id);
       return;
     }
@@ -1005,7 +1099,8 @@ export function loadGoogleFont(font: FontRecord, mode: FontLoadMode = "preview")
       }
     }
     const net = special ? specialSourceUrls(font.family) : latinSourceUrls(font.family);
-    if (!wantVf && (await fetchFaceAndCache(font, net))) {
+    const skipSpecialDirectUrl = special && !isEmojiFamily(font.family);
+    if (!wantVf && !skipSpecialDirectUrl && (await fetchFaceAndCache(font, net))) {
       loadedGoogle.set(font.id, special || font.variable ? "full" : mode);
       if (!special && !font.variable) {
         if (font.italic) void fetchFaceAndCache(font, latinSourceUrls(font.family, true, 400), "italic", 400);
@@ -1066,7 +1161,7 @@ export async function loadLocalFont(font: FontRecord): Promise<void> {
   const pending = inflight.get(font.id);
   if (pending) return pending;
 
-  const promise = (async () => {
+  const promise = withLocalPreviewSlot(async () => {
     const family = font.cssFamily || font.family;
     const isVf = Boolean(font.variable || font.axes?.length);
     const localItalic = Boolean(font.italic || isItalicOnlyFace(font));
@@ -1125,7 +1220,7 @@ export async function loadLocalFont(font: FontRecord): Promise<void> {
     await face.load();
     document.fonts.add(face);
     rememberLocalFace(font.id, face, url);
-  })()
+  })
     .catch(() => {
       if (!previewFailNotified.has(font.id)) {
         previewFailNotified.add(font.id);
@@ -1162,7 +1257,7 @@ async function loadPathFont(font: FontRecord): Promise<void> {
   if (typeof document === "undefined") return;
   const pending = inflight.get(font.id);
   if (pending) return pending;
-  const promise = (async () => {
+  const promise = withLocalPreviewSlot(async () => {
     const { convertFileSrc } = await import("@tauri-apps/api/core");
     const url = convertFileSrc(font.originPath!, "font");
     const family = font.cssFamily || font.family;
@@ -1177,7 +1272,7 @@ async function loadPathFont(font: FontRecord): Promise<void> {
     await face.load();
     document.fonts.add(face);
     rememberLocalFace(font.id, face);
-  })().catch(() => {
+  }).catch(() => {
     /* system font still types in other apps */
   });
   inflight.set(font.id, promise);

@@ -130,7 +130,9 @@ export function metaSample(kind: ScriptKind): string | undefined {
 }
 
 /** A family name, or a record whose import-time cmap script (Card 36) wins. */
-export type ScriptTarget = string | { family: string; script?: ScriptKind; source?: string };
+export type ScriptTarget =
+  | string
+  | { family: string; script?: ScriptKind; source?: string; customSample?: string };
 
 function familyOf(t: ScriptTarget) {
   return typeof t === "string" ? t : t.family;
@@ -347,11 +349,201 @@ function metaFor(t: ScriptTarget): ScriptMeta | null {
   return META[k];
 }
 
+const ISO_SCRIPT_MAP: Record<string, ScriptKind> = {
+  arab: "arabic",
+  hebr: "hebrew",
+  thai: "thai",
+  laoo: "lao",
+  khmr: "khmer",
+  mymr: "myanmar",
+  deva: "devanagari",
+  taml: "tamil",
+  beng: "bengali",
+  gujr: "gujarati",
+  guru: "gurmukhi",
+  knda: "kannada",
+  mlym: "malayalam",
+  orya: "oriya",
+  telu: "telugu",
+  sinh: "sinhala",
+  tibt: "tibetan",
+  jpan: "jp",
+  kana: "jp",
+  hira: "jp",
+  kore: "kr",
+  hang: "kr",
+  hans: "sc",
+  hant: "tc",
+  hani: "sc",
+  ethi: "ethiopic",
+  geor: "georgian",
+  armn: "armenian",
+  thaa: "thaana",
+  nkoo: "nko",
+  adlm: "adlam",
+  cher: "cherokee",
+  mong: "mongolian",
+  cyrl: "cyrillic",
+  grek: "greek",
+  zsym: "symbols",
+  zsye: "emoji",
+  zmth: "math",
+  bali: "balinese",
+  java: "javanese",
+  tglg: "tagalog",
+  syrc: "syriac",
+  copt: "coptic",
+  tfng: "tifinagh",
+  cans: "canadian",
+  runr: "runic",
+  egyp: "hieroglyphs",
+  xsux: "cuneiform",
+  latn: "latin",
+};
+
+/** Map an ISO 15924 4-letter script tag (from Google `primaryScript`) to `ScriptKind`. */
+export function isoScriptToKind(iso?: string | null): ScriptKind | null {
+  if (!iso) return null;
+  const k = iso.trim().toLowerCase();
+  return ISO_SCRIPT_MAP[k] ?? null;
+}
+
+/** True when a user-supplied preview sample contains characters belonging to `kind`. */
+export function sampleMatchesScript(kind: ScriptKind, sample: string): boolean {
+  if (!sample.trim()) return false;
+  switch (kind) {
+    case "latin":
+    case "other":
+      return true;
+    case "emoji":
+      return /[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u.test(sample);
+    case "arabic":
+      return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(sample);
+    case "hebrew":
+      return /[\u0590-\u05FF]/.test(sample);
+    case "thai":
+      return /[\u0E00-\u0E7F]/.test(sample);
+    case "lao":
+      return /[\u0E80-\u0EFF]/.test(sample);
+    case "khmer":
+      return /[\u1780-\u17FF]/.test(sample);
+    case "myanmar":
+      return /[\u1000-\u109F]/.test(sample);
+    case "devanagari":
+      return /[\u0900-\u097F]/.test(sample);
+    case "bengali":
+      return /[\u0980-\u09FF]/.test(sample);
+    case "gurmukhi":
+      return /[\u0A00-\u0A7F]/.test(sample);
+    case "gujarati":
+      return /[\u0A80-\u0AFF]/.test(sample);
+    case "oriya":
+      return /[\u0B00-\u0B7F]/.test(sample);
+    case "tamil":
+      return /[\u0B80-\u0BFF]/.test(sample);
+    case "telugu":
+      return /[\u0C00-\u0C7F]/.test(sample);
+    case "kannada":
+      return /[\u0C80-\u0CFF]/.test(sample);
+    case "malayalam":
+      return /[\u0D00-\u0D7F]/.test(sample);
+    case "sinhala":
+      return /[\u0D80-\u0DFF]/.test(sample);
+    case "tibetan":
+      return /[\u0F00-\u0FFF]/.test(sample);
+    case "jp":
+      return /[\u3040-\u30FF\u4E00-\u9FFF]/.test(sample);
+    case "kr":
+      return /[\u1100-\u11FF\uAC00-\uD7AF]/.test(sample);
+    case "sc":
+    case "tc":
+    case "hk":
+      return /[\u4E00-\u9FFF\u3400-\u4DBF]/.test(sample);
+    case "cyrillic":
+      return /[\u0400-\u052F]/.test(sample);
+    case "greek":
+      return /[\u0370-\u03FF\u1F00-\u1FFF]/.test(sample);
+    case "georgian":
+      return /[\u10A0-\u10FF]/.test(sample);
+    case "armenian":
+      return /[\u0530-\u058F]/.test(sample);
+    case "ethiopic":
+      return /[\u1200-\u137F]/.test(sample);
+    case "cherokee":
+      return /[\u13A0-\u13FF]/.test(sample);
+    case "math":
+      return /[\u2200-\u22FF]/.test(sample);
+    case "music":
+      return /[\u2669-\u266F\u{1D100}-\u{1D1FF}]/u.test(sample);
+    case "symbols":
+    case "symbols2":
+      return /[\u2190-\u2BFF]/.test(sample);
+    default:
+      return false;
+  }
+}
+
+const SCRIPT_BADGE: Partial<Record<ScriptKind, string>> = {
+  emoji: "Emoji",
+  arabic: "AR",
+  hebrew: "עב",
+  thai: "ไทย",
+  lao: "ລາວ",
+  khmer: "ខ្មែរ",
+  myanmar: "မြန်",
+  devanagari: "हिं",
+  tamil: "த",
+  bengali: "বাং",
+  gujarati: "ગુ",
+  gurmukhi: "ਪੰ",
+  kannada: "ಕ",
+  malayalam: "മ",
+  oriya: "ଓ",
+  telugu: "తె",
+  sinhala: "සිං",
+  tibetan: "བོད་",
+  jp: "日本語",
+  kr: "한국",
+  sc: "简",
+  tc: "繁",
+  hk: "港繁",
+  cyrillic: "АБ",
+  greek: "ΑΒ",
+  ethiopic: "ግዕዝ",
+  georgian: "ქარ",
+  armenian: "Հայ",
+  mongolian: "ᠮᠣᠩ",
+  cherokee: "ᏣᎳᎩ",
+  math: "∑",
+  music: "𝄞",
+  symbols: "★",
+  symbols2: "★",
+};
+
+/** Short badge pill code for non-Latin scripts, or null for Latin/other. */
+export function scriptBadgeCode(kind: ScriptKind): string | null {
+  return SCRIPT_BADGE[kind] ?? null;
+}
+
 const CUSTOM_OTHER_KIND = new Set(["allkin"]);
 
 const CUSTOM_SAMPLES: Record<string, string> = {
   allkin: "\uE000 \uE001 \uE002 \uE003 \uE004 \uE005 \uE006 \uE007 \uE008 \uE009 \uE00A \uE00B",
   "libre barcode ean13 text": "9780201379624",
+  "libre barcode 39": "*FONTHS*",
+  "libre barcode 39 text": "*FONTHS*",
+  "libre barcode 39 extended": "*FONTHS*",
+  "libre barcode 39 extended text": "*FONTHS*",
+  "libre barcode 128": "FONTHS123",
+  "libre barcode 128 text": "FONTHS123",
+  "material symbols outlined": "home search settings favorite star check_circle",
+  "material symbols rounded": "home search settings favorite star check_circle",
+  "material symbols sharp": "home search settings favorite star check_circle",
+  "material icons": "home search settings favorite star check_circle",
+  "material icons outlined": "home search settings favorite star check_circle",
+  "material icons round": "home search settings favorite star check_circle",
+  "material icons sharp": "home search settings favorite star check_circle",
+  "material icons two tone": "home search settings favorite star check_circle",
   "noto sans tamil supplement": "𑿀 𑿁 𑿂 𑿃 𑿄 𑿅 𑿆 𑿇 𑿈 𑿉 𑿊 𑿋",
   "noto sans lycian": "𐊀 𐊁 𐊂 𐊃 𐊄 𐊅 𐊆 𐊇 𐊈 𐊉 𐊊 𐊋",
   "noto serif dives akuru": "𑤀 𑤂 𑤄 𑤆 𑤉 𑤌 𑤎 𑤐 𑤖 𑤘 𑤙 𑤚",
@@ -361,6 +553,7 @@ const CUSTOM_SAMPLES: Record<string, string> = {
 export function scriptSampleText(t: ScriptTarget): string | null {
   const custom = CUSTOM_SAMPLES[familyOf(t).trim().toLowerCase()];
   if (custom) return custom;
+  if (typeof t !== "string" && t.customSample) return t.customSample;
   const meta = metaFor(t);
   if (meta) return meta.sample;
   const noto = catalogNotoSample(familyOf(t));

@@ -1,6 +1,7 @@
 import type { FontCategory } from "./types.ts";
 import { TAG_ORDER } from "./types.ts";
 import { readPanose } from "./panose.ts";
+import { scriptKindOf, type ScriptKind } from "./scripts.ts";
 
 function push(tags: string[], tag: string) {
   if (!tags.includes(tag)) tags.push(tag);
@@ -40,7 +41,7 @@ const UNICODE_WRITING_SYSTEM_RE =
 
 function categoryFromName(hay: string): NameHit | null {
   const tags: string[] = [];
-  if (/\b(material symbols|material icons|font awesome|icon font|codicon|icons?)\b/i.test(hay)) {
+  if (/\b(material symbols|material icons|font awesome|icon font|codicon|icons?|allkin)\b/i.test(hay)) {
     return { category: "icons", tags: ["symbols"], strong: true };
   }
   if (/\b(dingbat|dingbats|symbol|ornament|initials|icon[- ]?set|barcode)\b/i.test(hay)) {
@@ -98,7 +99,12 @@ const EXTRA_TAGS: [RegExp, string][] = [
   [/\b(handwritten|handwriting|hand[- ]?drawn)\b/i, "handwritten"],
   [/\b(atkinson|lexend|hyperlegible|dyslex\w*)\b/i, "accessible"],
   [/\bnoto\b/i, "noto"],
-  [/\b(colrv?1|emoji)\b/i, "color"],
+  [/\bcolrv?[01]\b/i, "color"],
+  [/\bcolor\s+emoji\b/i, "color"],
+  [/\bemoji\b/i, "emoji"],
+  [/\bbarcode\b/i, "barcode"],
+  [/\bmath\b/i, "math"],
+  [/\b(music|musical|bravura|petaluma)\b/i, "music"],
 ];
 
 export function normalizeCustomTag(raw: string): string {
@@ -120,9 +126,40 @@ export function parseTagInput(raw: string): string[] {
   return out;
 }
 
+const SCRIPT_TO_TAG: Partial<Record<ScriptKind, string>> = {
+  arabic: "arabic",
+  hebrew: "hebrew",
+  thai: "thai",
+  cyrillic: "cyrillic",
+  greek: "greek",
+  jp: "cjk",
+  kr: "cjk",
+  sc: "cjk",
+  tc: "cjk",
+  hk: "cjk",
+  devanagari: "indic",
+  tamil: "indic",
+  bengali: "indic",
+  gujarati: "indic",
+  gurmukhi: "indic",
+  kannada: "indic",
+  malayalam: "indic",
+  oriya: "indic",
+  telugu: "indic",
+  sinhala: "indic",
+  music: "music",
+  math: "math",
+};
+
+function scriptTagForFamily(family: string): string | null {
+  return SCRIPT_TO_TAG[scriptKindOf({ family })] ?? null;
+}
+function fromIbmWithClass(sFamilyClass?: number) {
+  return typeof sFamilyClass === "number" ? (sFamilyClass >> 8) & 0xff : 0;
+}
+
 function ibmClass(sFamilyClass?: number) {
-  if (sFamilyClass == null) return 0;
-  return (sFamilyClass >> 8) & 0xff;
+  return fromIbmWithClass(sFamilyClass);
 }
 
 function ibmSubclass(sFamilyClass?: number) {
@@ -224,6 +261,8 @@ export function inferLocalStyle(input: LocalStyleInput): {
   }
   if (input.hasLigatures) push(tags, "ligatures");
   if (category === "mono") push(tags, "coding");
+  const scriptTag = scriptTagForFamily(input.family);
+  if (scriptTag) push(tags, scriptTag);
 
   return { category, tags: canonicalTags(tags), fromName: Boolean(named?.strong) };
 }

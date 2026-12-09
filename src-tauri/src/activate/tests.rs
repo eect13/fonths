@@ -5346,5 +5346,57 @@ mod c263_tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn cdn_refresh_pending_and_scan_stamp_and_deep_sfnt_verify_work() {
+        clear_all_cdn_refresh_pending();
+        mark_cdn_refresh_pending(&["  Inter  ".to_string(), "Roboto".to_string()]);
+        assert!(is_cdn_refresh_pending("inter"));
+        assert!(is_cdn_refresh_pending("ROBOTO"));
+        clear_cdn_refresh_pending("Inter");
+        assert!(!is_cdn_refresh_pending("inter"));
+        assert!(is_cdn_refresh_pending("roboto"));
+        clear_all_cdn_refresh_pending();
+
+        let root = temp_v2_dir("audit-verify-and-stamp");
+        let google_dir = google_container_path(&root);
+
+        let good_dir = google_dir.join("Good Sans");
+        fs::create_dir_all(&good_dir).unwrap();
+        let good_ttf = good_dir.join("goodsans-400-normal.ttf");
+        let sfnt = include_bytes!("../../../tests/fixtures/Figtree-wght.ttf").to_vec();
+        fs::write(&good_ttf, &sfnt).unwrap();
+        mark_family_complete(&good_dir, 1);
+        let stamp_before = dir_scan_stamp(&good_dir);
+
+        // Appending bytes to the existing file without adding/removing entries must change dir_scan_stamp.
+        let mut modified = sfnt.clone();
+        modified.extend_from_slice(&[0u8; 64]);
+        fs::write(&good_ttf, &modified).unwrap();
+        let stamp_after = dir_scan_stamp(&good_dir);
+        assert_ne!(stamp_before, stamp_after, "in-place font file change must invalidate dir_scan_stamp");
+
+        assert!(dir_integrity_ok_for_cdn(&good_dir, "Good Sans"));
+
+        let bad_dir = google_dir.join("Broken Serif");
+        fs::create_dir_all(&bad_dir).unwrap();
+        fs::write(bad_dir.join("broken-400-normal.ttf"), b"not-a-valid-sfnt").unwrap();
+        assert!(!dir_integrity_ok_for_cdn(&bad_dir, "Broken Serif"));
+
+        assert!(dir_has_fvar_ttf(&good_dir), "header scanner must detect fvar in real VF TTF");
+
+        let static_dir = google_dir.join("Static Only");
+        fs::create_dir_all(&static_dir).unwrap();
+        fs::write(static_dir.join("static-400-normal.ttf"), c253_tests::sfnt_with_glyphs(250)).unwrap();
+        assert!(!dir_has_fvar_ttf(&static_dir), "static SFNT without fvar must return false");
+
+        let report = verify_all_google_files_in(&root);
+        assert_eq!(report.checked_families, 3);
+        assert_eq!(report.healthy_families, 1);
+        assert_eq!(report.issue_count, 2);
+        assert!(report.issues.iter().any(|i| i.family == "Broken Serif" && i.corrupt_files == 1));
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }
 

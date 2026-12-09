@@ -67,8 +67,8 @@ import { AxisSliders } from "./axis-sliders";
 import { HelpTip } from "./help-tip";
 import { LicenseBadge } from "./license-badge";
 import { cn } from "@/lib/utils";
-import { previewSample } from "@/lib/fonts/emoji";
-import { scriptDir, scriptLang } from "@/lib/fonts/scripts";
+import { isEmojiFamily, previewSample } from "@/lib/fonts/emoji";
+import { scriptBadgeCode, scriptDir, scriptKindOf, scriptLang } from "@/lib/fonts/scripts";
 import { arabicPreviewLines } from "@/lib/fonts/arabic-preview";
 import { ArabicPreviewText } from "./arabic-preview-text";
 import { colorKindLabel, colorKindOf, windowsColorNote } from "@/lib/fonts/color-font";
@@ -652,10 +652,10 @@ export function FontInspector() {
         <div className="shrink-0 border-b border-border bg-card">
           <div className="fm-inspector-head flex items-start justify-between gap-2 pb-2">
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <h2
                   className="font-heading min-w-0 max-w-full overflow-hidden text-lg leading-snug break-words text-foreground"
-                  style={{ fontFamily: stack, overflowWrap: "anywhere" }}
+                  style={{ overflowWrap: "anywhere" }}
                 >
                   {displayName}
                 </h2>
@@ -669,6 +669,54 @@ export function FontInspector() {
                     Italic
                   </Badge>
                 ) : null}
+                {(() => {
+                  const ck = colorKindOf(font);
+                  const emoji =
+                    isEmojiFamily(font.family) ||
+                    font.script === "emoji" ||
+                    (font.tags ?? []).includes("emoji");
+                  const sk = scriptKindOf(font);
+                  const sc = scriptBadgeCode(sk);
+                  return (
+                    <>
+                      {ck !== "none" && emoji ? (
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 border-amber-500/40 px-1.5 text-[10px] text-amber-600 dark:text-amber-400"
+                          title={colorKindLabel(ck)}
+                        >
+                          Color Emoji
+                        </Badge>
+                      ) : ck !== "none" ? (
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 border-amber-500/40 px-1.5 text-[10px] text-amber-600 dark:text-amber-400"
+                          title={colorKindLabel(ck)}
+                        >
+                          Color
+                        </Badge>
+                      ) : emoji ? (
+                        <Badge variant="outline" className="shrink-0 px-1.5 text-[10px] text-muted-foreground">
+                          Emoji
+                        </Badge>
+                      ) : null}
+                      {font.category === "icons" && !emoji ? (
+                        <Badge variant="outline" className="shrink-0 px-1.5 text-[10px] text-muted-foreground">
+                          Icons
+                        </Badge>
+                      ) : null}
+                      {sc && sc !== "Emoji" && sc !== "★" ? (
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 px-1.5 text-[10px] text-muted-foreground"
+                          title={`Primary script: ${sk}`}
+                        >
+                          {sc}
+                        </Badge>
+                      ) : null}
+                    </>
+                  );
+                })()}
               </div>
               <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
                 <span>{sourceLabel}</span>
@@ -1189,7 +1237,7 @@ export function FontInspector() {
                 {colorKindOf(font) !== "none" ? (
                   <section className="space-y-1.5 rounded-md bg-secondary/60 px-3 py-2.5">
                     <Label className="text-xs">Color font · {colorKindLabel(colorKindOf(font))}</Label>
-                    <p className="text-xs text-muted-foreground">{windowsColorNote(colorKindOf(font), font.source)}</p>
+                    <p className="text-xs text-muted-foreground">{windowsColorNote(colorKindOf(font), font.source, font.family)}</p>
                   </section>
                 ) : null}
               </div>

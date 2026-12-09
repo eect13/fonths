@@ -1,4 +1,4 @@
-name: CI
+name: Fonths CI
 
 on:
   push:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   web:
-    name: Web (npm ci, lint, typecheck, test, build)
+    name: Web (Lint, Typecheck, Test, Build)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -36,7 +36,7 @@ jobs:
       - run: npm run test:e2e
 
   rust:
-    name: Rust (cargo test, src-tauri)
+    name: Rust (Linux cargo test)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -57,7 +57,7 @@ jobs:
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
   rust-windows:
-    name: Rust on Windows (cargo test, src-tauri)
+    name: Rust (Windows cargo test & clippy)
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -65,15 +65,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Rust stable (MSVC)
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
   windows-installer:
-    name: Windows installer (tauri build, NSIS)
-    # PRs, main, and a manual run. Unsigned; no release.
+    name: Windows Installer (NSIS Preview Artifact)
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: windows-latest
     timeout-minutes: 60
@@ -91,11 +91,10 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
-      # Unsigned NSIS build; no release, no publish, no signing secrets.
       - run: npx tauri build --bundles nsis
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: fonths-windows-nsis-setup
+          name: Fonths-Windows-x64-Setup
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 14

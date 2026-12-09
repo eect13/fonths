@@ -519,7 +519,7 @@ try {
     assert.match(hex, /^[0-9a-f]{64}$/i, "Expected 64-char SHA-256 hex");
   }
 
-  // Verify v2.5.0 Playground Fontations canvas toggle & local font switch without hang
+  // Verify v2.5.0 Playground local font switch & live DOM rendering without hang
   await p2.getByRole("link", { name: "Playground" }).click();
   await p2.waitForSelector('[data-testid="playground-top-controls"]', { timeout: 10_000 });
   const headingPickerBtn = p2.locator('[data-testid="playground-top-controls"] button[aria-haspopup="dialog"]').first();
@@ -530,13 +530,6 @@ try {
   await p2.waitForTimeout(300);
   const pickedHeading = await headingPickerBtn.innerText();
   assert.ok(pickedHeading.includes("Figtree"), `Expected Figtree picked in Playground, got: ${pickedHeading}`);
-
-  await p2.waitForSelector('[data-testid="playground-fontations-toggle"]', { timeout: 10_000 });
-  await p2.click('[data-testid="playground-fontations-toggle"]');
-  const fontationsPressed = await p2.locator('[data-testid="playground-fontations-toggle"]').getAttribute("aria-pressed");
-  assert.equal(fontationsPressed, "true");
-  await p2.waitForSelector('[data-testid="playground-viewport-primary"] canvas', { timeout: 10_000 });
-  await p2.click('[data-testid="playground-fontations-toggle"]');
 
   // Verify v2.5.0 Glyphs tab inspects library/local/system fonts without requiring prior activation
   await p2.getByRole("link", { name: "Glyphs" }).click();

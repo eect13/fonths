@@ -147,6 +147,17 @@ export function AppShell({ children: _children }: { children: ReactNode }) {
               <Menu />
             </Button>
             <Link to="/" className="flex min-w-0 items-baseline gap-2 no-underline">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 32 32"
+                className="size-[18px] shrink-0 self-center rounded-[4px] border border-border bg-card text-foreground"
+                aria-hidden="true"
+              >
+                <path
+                  fill="currentColor"
+                  d="M9 6.4h15.2v3.6h-2l-.4 1H15.6V14.8h5.6v3.2h-5.6V23.4h2.4v2.6H9v-2.6h2.4V10H9z"
+                />
+              </svg>
               <span className="truncate font-heading text-xl leading-none tracking-tight text-foreground">
                 {APP_NAME}
               </span>
@@ -250,12 +261,13 @@ export function AppShell({ children: _children }: { children: ReactNode }) {
                   key={item.to}
                   to={item.to}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-sm no-underline transition-colors duration-150",
+                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm no-underline transition-colors duration-150",
                     item.match(pathname)
                       ? "bg-accent text-foreground"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
+                  <item.icon className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
                   {item.label}
                   {item.beta ? (
                     <span className="rounded bg-secondary px-1 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">

@@ -12,6 +12,7 @@ import {
   snapshotToRecord,
 } from "./catalog";
 import { CATALOG_CACHE_VERSION, healCachedCatalogFont } from "./heal-catalog";
+import { guessGoogleColorKind } from "./color-font";
 import { idbGet, idbPut } from "./idb";
 import { tagsForGoogleFamily } from "./style-tags";
 import type { FontRecord } from "./types";
@@ -133,7 +134,20 @@ export async function loadCachedCatalog(): Promise<boolean> {
         const bundled = bundledVar.get(font.family.toLowerCase());
         const healed = healCachedCatalogFont(font, bundled);
         const category = bundled?.category ?? font.category;
-        const tags = bundled?.tags ?? tagsForGoogleFamily(font.family, category, font.tags ?? []);
+        const isMonoNotoEmoji =
+          font.family.trim().toLowerCase() === "noto emoji" && font.colorKind !== "colrv1";
+        const colorKind = isMonoNotoEmoji
+          ? ("none" as const)
+          : font.colorKind && font.colorKind !== "none"
+            ? font.colorKind
+            : guessGoogleColorKind(font.family);
+        const rawTags = isMonoNotoEmoji
+          ? (font.tags ?? []).filter((t) => t !== "color")
+          : (font.tags ?? []);
+        const tags = bundled?.tags ?? tagsForGoogleFamily(font.family, category, rawTags);
+        const script = font.script ?? bundled?.script;
+        const coversLatin =
+          typeof font.coversLatin === "boolean" ? font.coversLatin : bundled?.coversLatin;
         return {
           ...font,
           source: "google" as const,
@@ -144,6 +158,9 @@ export async function loadCachedCatalog(): Promise<boolean> {
           weights: font.weights?.length ? font.weights : [400],
           catalogVariable: healed.catalogVariable,
           variable: false,
+          colorKind,
+          ...(script ? { script } : {}),
+          ...(typeof coversLatin === "boolean" ? { coversLatin } : {}),
         };
       })
       .filter(isGoogleCatalog);

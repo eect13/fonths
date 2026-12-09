@@ -4281,6 +4281,7 @@ fn download_google_variable_ttfs(
     family: &str,
     slug: &str,
     root: &Path,
+    force_refetch: bool,
 ) -> (Vec<String>, HealStats) {
     if !family_ensures_google_vf(family) {
         return (Vec::new(), HealStats::default());
@@ -4333,7 +4334,7 @@ fn download_google_variable_ttfs(
                 };
                 let dest_name = variable_face_filename(slug, &axes_label, *italic);
                 let dest = root.join(&dest_name);
-                if !bulk().bust.load(Ordering::SeqCst) && ttf_intact(&dest) {
+                if !force_refetch && !bulk().bust.load(Ordering::SeqCst) && ttf_intact(&dest) {
                     // Intact vars from prior installs may still mash id1
                     // ("Nunito ExtraLight"). Heal name only — keep fvar.
                     // Never call register_path here: download_family's final register
@@ -4394,7 +4395,7 @@ fn download_google_variable_ttfs(
                     if wrote.iter().any(|w| w == &dest_name) {
                         continue;
                     }
-                    if !bulk().bust.load(Ordering::SeqCst) && ttf_intact(&dest) {
+                    if !force_refetch && !bulk().bust.load(Ordering::SeqCst) && ttf_intact(&dest) {
                         heal.add(heal_google_variable_face_file(&dest, family, italic));
                         register_path(&dest);
                         wrote.push(dest_name);
@@ -4464,6 +4465,84 @@ fn dir_has_intact_variable(dir: &Path) -> bool {
             .and_then(|s| s.to_str())
             .map(|n| is_variable_face_filename(n) && ttf_intact(p))
             .unwrap_or(false)
+    })
+}
+
+fn sfnt_header_has_table(bytes: &[u8], offset: usize, tag: &[u8; 4]) -> bool {
+    if bytes.len() < offset + 12 {
+        return false;
+    }
+    let sfnt = &bytes[offset..offset + 4];
+    if !matches!(sfnt, b"\x00\x01\x00\x00" | b"OTTO" | b"true" | b"typ1") {
+        return false;
+    }
+    let num_tables = u16::from_be_bytes([bytes[offset + 4], bytes[offset + 5]]) as usize;
+    if num_tables == 0 || num_tables > 256 {
+        return false;
+    }
+    let dir_end = offset + 12 + num_tables * 16;
+    if bytes.len() < dir_end {
+        return false;
+    }
+    for i in 0..num_tables {
+        let entry = offset + 12 + i * 16;
+        if &bytes[entry..entry + 4] == tag {
+            return true;
+        }
+    }
+    false
+}
+
+fn sfnt_file_has_fvar_table(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = crate::fast_parse::open_shared_read(path) else {
+        return false;
+    };
+    let mut buf = [0u8; 4096];
+    let Ok(n) = f.read(&mut buf) else {
+        return false;
+    };
+    let head = &buf[..n];
+    if head.len() < 12 {
+        return false;
+    }
+    if &head[0..4] == b"ttcf" {
+        if head.len() < 16 {
+            return false;
+        }
+        let num_fonts = u32::from_be_bytes([head[8], head[9], head[10], head[11]]) as usize;
+        for idx in 0..num_fonts.min(16) {
+            let off_pos = 12 + idx * 4;
+            if head.len() < off_pos + 4 {
+                break;
+            }
+            let face_off = u32::from_be_bytes([
+                head[off_pos],
+                head[off_pos + 1],
+                head[off_pos + 2],
+                head[off_pos + 3],
+            ]) as usize;
+            if sfnt_header_has_table(head, face_off, b"fvar") {
+                return true;
+            }
+        }
+        return false;
+    }
+    sfnt_header_has_table(head, 0, b"fvar")
+}
+
+pub(super) fn dir_has_fvar_ttf(dir: &Path) -> bool {
+    let mut files = Vec::new();
+    walk_font_files(dir, &mut files);
+    files.iter().any(|p| {
+        let ext = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        !matches!(ext.as_str(), "woff" | "woff2")
+            && sfnt_file_has_fvar_table(p)
+            && ttf_intact(p)
     })
 }
 
@@ -4930,7 +5009,7 @@ fn ensure_catalog_variable_faces(
     }
 
     // Missing vars (complete statics-only Nunito, etc.) — fetch without busting statics.
-    let (var_files, heal) = download_google_variable_ttfs(client, family, &slug, &root);
+    let (var_files, heal) = download_google_variable_ttfs(client, family, &slug, &root, false);
     if var_files.is_empty() {
         // Loud fail: catalog expects a public VF and CDN returned nothing.
         if catalog_variable_expects_public_vf(family)
@@ -6223,6 +6302,7 @@ impl FaceFallbacks<'_> {
 /// Fetch listed Google instance TTFs to `root` (c258: manifest/repo first, css2
 /// last), patching name tables for Illustrator-friendly family/style split.
 /// Every download is checked against the face it would replace (item 3).
+#[allow(clippy::too_many_arguments)]
 fn download_listed_faces_to_dir(
     client: &reqwest::blocking::Client,
     family: &str,
@@ -6231,6 +6311,7 @@ fn download_listed_faces_to_dir(
     listed: Vec<(String, String, String)>,
     source: ListingSource,
     lic: Option<&str>,
+    force_refetch: bool,
 ) -> ListedDownload {
     let mut out = ListedDownload { all_full: source.is_full(), ..Default::default() };
     if listed.is_empty() {
@@ -6249,7 +6330,7 @@ fn download_listed_faces_to_dir(
         let intact = !bulk().bust.load(Ordering::SeqCst) && ttf_intact(&path);
         // Undersized vs full Google (latin/subset remnant): never keep, never a reference.
         let cut = intact && face_should_replace_as_tiny_cjk(family, &path);
-        if intact && !cut {
+        if !force_refetch && intact && !cut {
             let cached = gfsource::source_url_for(root, &name).as_deref() == Some(url.as_str());
             if cached || !source.is_full() {
                 // URL cache hit (or css2-only listing): keep, re-patch names in place.
@@ -6355,6 +6436,7 @@ fn fetch_google_family_faces_to_dir(
     family: &str,
     slug: &str,
     root: &Path,
+    force_refetch: bool,
 ) -> FetchedGoogleFaces {
     let official = is_official_google_family(family);
     let ensure_vf = family_ensures_google_vf(family);
@@ -6378,7 +6460,7 @@ fn fetch_google_family_faces_to_dir(
     let statics_full = !listed.is_empty() && source.is_full();
     let want_vf = ensure_vf && gfsource::use_variable(prefer_variable_fonts(), statics_full);
     let (var_files, var_heal) = if want_vf {
-        download_google_variable_ttfs(client, family, slug, root)
+        download_google_variable_ttfs(client, family, slug, root, force_refetch)
     } else {
         (Vec::new(), HealStats::default())
     };
@@ -6388,7 +6470,7 @@ fn fetch_google_family_faces_to_dir(
     let dl = if listed.is_empty() {
         ListedDownload::default()
     } else {
-        download_listed_faces_to_dir(client, family, slug, root, listed.clone(), source, lic)
+        download_listed_faces_to_dir(client, family, slug, root, listed.clone(), source, lic, force_refetch)
     };
     heal.add(dl.heal);
     if dl.all_full && !dl.web_build {
@@ -6920,10 +7002,16 @@ fn split_ready_missing(
 ) -> (Vec<String>, Vec<String>, Option<DiskIndex>) {
     // Targeted path checks only. A full Documents walk of 2,000+ folders made
     // Activate look like a download even when every family was already there.
+    // Families queued via `cdn_refresh_pending` must bypass `ready` so they reach `download_family`.
+    let check_pool: Vec<String> = families
+        .iter()
+        .filter(|family| !downloads::is_cdn_refresh_pending(family))
+        .cloned()
+        .collect();
     let ready = if bust {
         Vec::new()
     } else {
-        filter_ready_families_parallel(app, &families)
+        filter_ready_families_parallel(app, &check_pool)
     };
     let ready_set: HashSet<String> = ready.iter().map(|n| n.trim().to_ascii_lowercase()).collect();
     let missing: Vec<String> = families

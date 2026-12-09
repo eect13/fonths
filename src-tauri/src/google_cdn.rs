@@ -302,7 +302,10 @@ pub fn parse_live_catalog_json(
             .and_then(|v| v.as_array())
             .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
             .unwrap_or_default();
-        let is_symbols = classifications.iter().any(|c| c.eq_ignore_ascii_case("Symbols"));
+        let is_symbols = classifications
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case("Symbols"))
+            || fam_lower == "allkin";
         let is_icon_family = is_symbols
             || fam_lower.starts_with("noto emoji")
             || fam_lower.starts_with("noto color emoji")
@@ -354,11 +357,42 @@ pub fn parse_live_catalog_json(
             .and_then(|v| v.as_u64())
             .unwrap_or(9999);
         let stroke = item.get("stroke").and_then(|v| v.as_str()).unwrap_or("");
-        let has_color = item
+        let color_kind: Option<&'static str> = item
             .get("colorCapabilities")
             .and_then(|v| v.as_array())
-            .map(|arr| !arr.is_empty())
-            .unwrap_or(false);
+            .and_then(|arr| {
+                let has = |needle: &str| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .any(|s| s.eq_ignore_ascii_case(needle))
+                };
+                if has("COLRV1") {
+                    Some("colrv1")
+                } else if has("OTSVG") || has("SVG") {
+                    Some("svg")
+                } else if has("CBDT") || has("SBIX") {
+                    Some("cbdt")
+                } else if has("COLRV0") {
+                    Some("colrv0")
+                } else {
+                    None
+                }
+            });
+        let has_color = color_kind.is_some();
+        let primary_script = item
+            .get("primaryScript")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let covers_latin: Option<bool> = item
+            .get("subsets")
+            .and_then(|v| v.as_array())
+            .filter(|arr| !arr.is_empty())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .any(|s| matches!(s, "latin" | "latin-ext"))
+            });
         let is_noto_meta = item.get("isNoto").and_then(|v| v.as_bool()).unwrap_or(false);
         let mut tags: Vec<&'static str> = Vec::new();
         let mut push_tag = |tag: &'static str| {
@@ -387,6 +421,37 @@ pub fn parse_live_catalog_json(
         if has_condensed_wdth {
             push_tag("condensed");
         }
+        if fam_lower.contains("barcode") {
+            push_tag("barcode");
+        }
+        if classifications.iter().any(|c| c.eq_ignore_ascii_case("Math"))
+            || fam_lower
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|tok| tok == "math")
+        {
+            push_tag("math");
+        }
+        if fam_lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| matches!(tok, "music" | "musical" | "bravura" | "petaluma"))
+        {
+            push_tag("music");
+        }
+        if let Some(script) = primary_script {
+            match script.to_ascii_lowercase().as_str() {
+                "arab" => push_tag("arabic"),
+                "hebr" => push_tag("hebrew"),
+                "thai" => push_tag("thai"),
+                "cyrl" => push_tag("cyrillic"),
+                "grek" => push_tag("greek"),
+                "hani" | "hant" | "hans" | "jpan" | "kore" | "hang" | "kana" | "hira" => {
+                    push_tag("cjk")
+                }
+                "deva" | "beng" | "guru" | "gujr" | "orya" | "taml" | "telu" | "knda"
+                | "mlym" | "sinh" => push_tag("indic"),
+                _ => {}
+            }
+        }
         rows.push(serde_json::json!([
             family,
             category,
@@ -394,7 +459,10 @@ pub fn parse_live_catalog_json(
             italic,
             variable,
             popularity,
-            tags
+            tags,
+            color_kind,
+            primary_script,
+            covers_latin
         ]));
     }
     if rows.len() < 1000 {
@@ -437,6 +505,32 @@ mod tests {
             "axes": [],
             "fonts": { "400": {} }
         }));
+        items.push(serde_json::json!({
+            "family": "Noto Emoji",
+            "category": "Sans Serif",
+            "isNoto": true,
+            "colorCapabilities": [],
+            "subsets": ["emoji"],
+            "popularity": 103,
+            "axes": [],
+            "fonts": { "400": {} }
+        }));
+        items.push(serde_json::json!({
+            "family": "Cairo",
+            "category": "Sans Serif",
+            "primaryScript": "Arab",
+            "subsets": ["arabic", "latin"],
+            "popularity": 104,
+            "axes": [],
+            "fonts": { "400": {} }
+        }));
+        items.push(serde_json::json!({
+            "family": "Allkin",
+            "category": "Display",
+            "popularity": 105,
+            "axes": [],
+            "fonts": { "400": {} }
+        }));
         for i in 0..1000 {
             items.push(serde_json::json!({
                 "family": format!("Catalog Family {i}"),
@@ -448,16 +542,29 @@ mod tests {
         }
         let body = format!("{}{}", ")]}'\n", serde_json::json!({ "familyMetadataList": items }));
         let (rows, revs) = parse_live_catalog_json(&body).expect("parse");
-        assert_eq!(rows.len(), 1003);
+        assert_eq!(rows.len(), 1006);
         assert_eq!(revs.get("agrave pro").map(String::as_str), Some("2026-04-01"));
         assert_eq!(revs.get("firjar").map(String::as_str), Some("2026-04-02"));
         // Handwriting does not blindly emit "script"
         assert_eq!(rows[0][6], serde_json::json!([]));
-        // Slab + COLRV1 + wdth<=85 emit slab, color, condensed
+        // Slab + COLRV1 + wdth<=85 emit slab, color, condensed and live colorKind
         assert_eq!(rows[1][6], serde_json::json!(["slab", "color", "condensed"]));
+        assert_eq!(rows[1][7], serde_json::json!("colrv1"));
         // Symbols classification promotes to icons category with symbols + noto tags
         assert_eq!(rows[2][1], serde_json::json!("icons"));
         assert_eq!(rows[2][6], serde_json::json!(["symbols", "noto"]));
+        // Monochrome Noto Emoji gets emoji + noto tags, NOT color tag, and null colorKind
+        assert_eq!(rows[3][1], serde_json::json!("icons"));
+        assert_eq!(rows[3][6], serde_json::json!(["emoji", "noto"]));
+        assert_eq!(rows[3][7], serde_json::json!(null));
+        assert_eq!(rows[3][9], serde_json::json!(false));
+        // Arab primaryScript + subsets populate script tag + primaryScript + coversLatin
+        assert_eq!(rows[4][6], serde_json::json!(["arabic"]));
+        assert_eq!(rows[4][8], serde_json::json!("Arab"));
+        assert_eq!(rows[4][9], serde_json::json!(true));
+        // Allkin PUA hand-gesture pictogram font is reclassified as icons + symbols
+        assert_eq!(rows[5][1], serde_json::json!("icons"));
+        assert_eq!(rows[5][6], serde_json::json!(["symbols"]));
 
         register_live_families(["Agrave Pro", "Firjar"], None);
         assert!(is_in_live_directory("Agrave Pro", None));

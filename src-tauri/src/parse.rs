@@ -9,8 +9,11 @@ use crate::scanner::read_name_string;
 use flate2::read::ZlibDecoder;
 use memmap2::Mmap;
 use read_fonts::{
-    tables::cmap::{CmapSubtable, PlatformId},
-    types::{NameId, Tag},
+    tables::{
+        cmap::{CmapSubtable, PlatformId},
+        post::Post,
+    },
+    types::{GlyphId16, NameId, Tag},
     FileRef, FontRef, TableProvider,
 };
 use serde::Serialize;
@@ -27,6 +30,8 @@ pub struct CmapGlyph {
     pub gid: u16,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty", rename = "unicodeName")]
+    pub unicode_name: String,
 }
 
 #[derive(Debug, Serialize, serde::Deserialize, Clone)]
@@ -235,14 +240,117 @@ fn is_unicode_cmap_encoding(platform_id: PlatformId, encoding_id: u16) -> bool {
         || (platform_id == PlatformId::Windows && matches!(encoding_id, 1 | 10))
 }
 
+fn is_preserved_unicode_acronym(upper: &str) -> bool {
+    matches!(
+        upper,
+        "CJK"
+            | "ASCII"
+            | "ID"
+            | "OK"
+            | "SOS"
+            | "ATM"
+            | "VIP"
+            | "VS"
+            | "NG"
+            | "CL"
+            | "WC"
+            | "JP"
+            | "KR"
+            | "US"
+            | "UK"
+            | "TV"
+            | "CD"
+            | "DVD"
+            | "PC"
+            | "DJ"
+            | "II"
+            | "III"
+            | "IV"
+            | "VI"
+            | "VII"
+            | "VIII"
+            | "IX"
+            | "XI"
+            | "XII"
+    )
+}
+
+fn title_case_segment(seg: &str, is_first_word: bool) -> String {
+    if seg.is_empty() {
+        return String::new();
+    }
+    let upper = seg.to_ascii_uppercase();
+    if is_preserved_unicode_acronym(&upper) {
+        return upper;
+    }
+    let lower = seg.to_ascii_lowercase();
+    if !is_first_word && matches!(lower.as_str(), "of" | "with" | "and" | "on" | "in" | "for" | "to") {
+        return lower;
+    }
+    let mut chars = lower.chars();
+    match chars.next() {
+        Some(first) => {
+            let mut out = String::with_capacity(lower.len());
+            out.extend(first.to_uppercase());
+            out.push_str(chars.as_str());
+            out
+        }
+        None => String::new(),
+    }
+}
+
+pub(crate) fn format_unicode_name(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for (idx, word) in raw.split_whitespace().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        if word.contains('-') {
+            for (seg_idx, seg) in word.split('-').enumerate() {
+                if seg_idx > 0 {
+                    out.push('-');
+                }
+                out.push_str(&title_case_segment(seg, idx == 0 && seg_idx == 0));
+            }
+        } else {
+            out.push_str(&title_case_segment(word, idx == 0));
+        }
+    }
+    out
+}
+
+pub(crate) fn unicode_display_name(cp: u32) -> String {
+    char::from_u32(cp)
+        .and_then(unicode_names2::name)
+        .map(|n| format_unicode_name(&n.to_string()))
+        .unwrap_or_default()
+}
+
+fn glyph_post_name(post: Option<&Post<'_>>, gid: u16) -> String {
+    let Some(p) = post else {
+        return String::new();
+    };
+    let Some(name) = p.glyph_name(GlyphId16::new(gid)) else {
+        return String::new();
+    };
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed == ".notdef" {
+        String::new()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn cmap_from_face(font: &FontRef<'_>) -> Vec<CmapGlyph> {
     let Ok(cmap) = font.cmap() else {
         return Vec::new();
     };
     const CMAP_GLYPH_CAP: usize = 8192;
+    let post = font.post().ok();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     let data = cmap.offset_data();
+    let mut subtables: Vec<(u8, CmapSubtable<'_>)> = Vec::new();
     for rec in cmap.encoding_records() {
         if !is_unicode_cmap_encoding(rec.platform_id(), rec.encoding_id()) {
             continue;
@@ -250,6 +358,16 @@ fn cmap_from_face(font: &FontRef<'_>) -> Vec<CmapGlyph> {
         let Ok(subtable) = rec.subtable(data) else {
             continue;
         };
+        let rank = match &subtable {
+            CmapSubtable::Format12(_) => 0u8,
+            CmapSubtable::Format4(_) => 1u8,
+            _ => 2u8,
+        };
+        subtables.push((rank, subtable));
+    }
+    subtables.sort_by_key(|(rank, _)| *rank);
+
+    for (_, subtable) in subtables {
         let mut push_pair = |cp: u32, gid: u32| -> bool {
             if out.len() >= CMAP_GLYPH_CAP {
                 return true;
@@ -260,10 +378,12 @@ fn cmap_from_face(font: &FontRef<'_>) -> Vec<CmapGlyph> {
             if !seen.insert(cp) {
                 return false;
             }
+            let gid16 = gid.min(u32::from(u16::MAX)) as u16;
             out.push(CmapGlyph {
                 cp,
-                gid: gid.min(u32::from(u16::MAX)) as u16,
-                name: String::new(),
+                gid: gid16,
+                name: glyph_post_name(post.as_ref(), gid16),
+                unicode_name: unicode_display_name(cp),
             });
             out.len() >= CMAP_GLYPH_CAP
         };
@@ -658,7 +778,7 @@ pub async fn parse_family_cmap(app: AppHandle, family: String) -> Result<Vec<Cma
 }
 
 pub fn parse_family_cmap_blocking(app: AppHandle, family: String) -> Result<Vec<CmapGlyph>, String> {
-    let key = family.to_ascii_lowercase();
+    let key = format!("fam:{}", family.to_ascii_lowercase());
     if let Ok(cache) = cmap_cache().lock()
         && let Some(hit) = cache.get(&key) {
             return Ok(hit.clone());
@@ -672,7 +792,44 @@ pub fn parse_family_cmap_blocking(app: AppHandle, family: String) -> Result<Vec<
         with_face(&data, cmap_from_face)?
     };
     if let Ok(mut cache) = cmap_cache().lock() {
+        if cache.len() >= 128 {
+            cache.clear();
+        }
         cache.insert(key, glyphs.clone());
+    }
+    Ok(glyphs)
+}
+
+#[tauri::command]
+pub async fn parse_font_cmap_path(path: String) -> Result<Vec<CmapGlyph>, String> {
+    tauri::async_runtime::spawn_blocking(move || parse_font_cmap_path_blocking(path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub fn parse_font_cmap_path_blocking(path: String) -> Result<Vec<CmapGlyph>, String> {
+    let p = Path::new(&path);
+    let key = path_mtime_size_key(p).map(|(norm, m, s)| format!("path:{norm}:{m}:{s}"));
+    if let Some(ref k) = key
+        && let Ok(cache) = cmap_cache().lock()
+        && let Some(hit) = cache.get(k)
+    {
+        return Ok(hit.clone());
+    }
+    let file = crate::fast_parse::open_shared_read(p).map_err(|e| e.to_string())?;
+    let glyphs = if let Ok(mmap) = unsafe { Mmap::map(&file) } {
+        with_face(&mmap, cmap_from_face)?
+    } else {
+        let data = std::fs::read(p).map_err(|e| e.to_string())?;
+        with_face(&data, cmap_from_face)?
+    };
+    if let Some(k) = key
+        && let Ok(mut cache) = cmap_cache().lock()
+    {
+        if cache.len() >= 128 {
+            cache.clear();
+        }
+        cache.insert(k, glyphs.clone());
     }
     Ok(glyphs)
 }
@@ -1772,5 +1929,17 @@ pub(crate) mod tests {
         assert!(empty.exists);
         assert!(empty.paths.is_empty());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn unicode_display_names_format_emoji_and_latin_cleanly() {
+        assert_eq!(unicode_display_name(0x1F600), "Grinning Face");
+        assert_eq!(unicode_display_name(0x1F389), "Party Popper");
+        assert_eq!(unicode_display_name('A' as u32), "Latin Capital Letter A");
+        assert_eq!(format_unicode_name("SQUARED SOS"), "Squared SOS");
+        assert_eq!(
+            format_unicode_name("WOMAN TECHNOLOGIST: MEDIUM SKIN TONE"),
+            "Woman Technologist: Medium Skin Tone"
+        );
     }
 }

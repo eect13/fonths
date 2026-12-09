@@ -46,11 +46,15 @@ function useScroller() {
     const measure = () => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
-        setBox({
-          width: scroller.clientWidth || window.innerWidth,
-          height: scroller.clientHeight || Math.max(320, window.innerHeight - 220),
-          scrollTop: scroller.scrollTop,
-        });
+        const nextWidth = scroller.clientWidth || window.innerWidth;
+        const nextHeight = scroller.clientHeight || Math.max(320, window.innerHeight - 220);
+        const rawTop = scroller.scrollTop;
+        const nextScrollTop = rawTop <= 1 ? 0 : Math.floor(rawTop / 24) * 24;
+        setBox((prev) =>
+          prev.width === nextWidth && prev.height === nextHeight && prev.scrollTop === nextScrollTop
+            ? prev
+            : { width: nextWidth, height: nextHeight, scrollTop: nextScrollTop },
+        );
       });
     };
     measure();
@@ -81,6 +85,7 @@ export function LibraryGrid() {
   const deferredQuery = useDeferredValue(query);
   const customTags = useFontStore((s) => s.customTags);
   const preview = useFontStore((s) => s.preview);
+  const deferredPreview = useDeferredValue(preview);
   const activated = useFontStore((s) => s.activated);
   const favorites = useFontStore((s) => (s.scope === "favorites" ? s.favorites : EMPTY_IDS));
   const collections = useFontStore((s) =>
@@ -203,7 +208,10 @@ export function LibraryGrid() {
   primeSliceRef.current = primeSlice;
 
   useEffect(() => {
-    void primeGooglePreview(primeSliceRef.current);
+    const timer = window.setTimeout(() => {
+      void primeGooglePreview(primeSliceRef.current);
+    }, 120);
+    return () => window.clearTimeout(timer);
   }, [primeIds]);
 
   useEffect(() => {
@@ -443,7 +451,7 @@ export function LibraryGrid() {
           }
         >
           {shown.map((font) => (
-            <FontCard key={font.id} font={font} preview={preview} layout={preview.view} />
+            <FontCard key={font.id} font={font} preview={deferredPreview} layout={preview.view} />
           ))}
         </div>
       </div>

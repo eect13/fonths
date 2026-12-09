@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, ChevronDown, ChevronUp, Columns2, Copy, Cpu, Lock, RotateCcw, Sparkles, Square, Unlock, ZoomIn } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, ChevronUp, Columns2, Copy, Lock, RotateCcw, Shuffle, Sparkles, Square, Undo2, Unlock, X, ZoomIn } from "lucide-react";
 import { toast } from "sonner";
 import { copyText } from "@/lib/copy-text";
 import { Badge } from "@/components/ui/badge";
@@ -7,13 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { FontPicker } from "./font-picker";
-import { SkiaFontCanvas } from "./skia-font-canvas";
 import { inDesktopShell } from "@/lib/desktop/open-fonts";
+import { colorKindOf } from "@/lib/fonts/color-font";
+import { isEmojiFamily } from "@/lib/fonts/emoji";
 import { googleFontId } from "@/lib/fonts/catalog";
 import { cssFamilyStack, loadFont, loadFontWeight } from "@/lib/fonts/loader";
 import { nativeFamilyLayout } from "@/lib/fonts/native-parse";
 import { HIDDEN as HIDDEN_OT_TAGS, labelForFeature } from "@/lib/fonts/ot-features";
-import { familyFontFiles } from "@/lib/fonts/skia-engine";
+import { scriptDir, scriptLang } from "@/lib/fonts/scripts";
 import { loadSystemFonts } from "@/lib/fonts/system-fonts";
 import { synthesisForFont } from "@/lib/fonts/synthesis";
 import { allFonts, findFont, useFontStore } from "@/lib/fonts/store";
@@ -27,13 +28,19 @@ import {
   variationStyle,
 } from "@/lib/fonts/axes";
 import {
+  bestBodyWeight,
+  bestHeadingWeight,
   computePairingMatrix,
+  PAIRING_MOODS,
   PAIRING_PRESETS,
   pickNextCompanion,
   suggestCompanionCandidates,
   suggestHeadingCandidates,
   suggestRandomIdealPair,
+  suggestTopPairs,
+  type PairingMood,
   type PairingPreset,
+  type SuggestedPair,
 } from "@/lib/fonts/pairing";
 import { AxisSliders } from "./axis-sliders";
 import { cn } from "@/lib/utils";
@@ -98,12 +105,6 @@ function loadFontBounded(font: FontRecord, ms = 4000): Promise<void> {
   ]);
 }
 
-function resolveFontPaths(font: FontRecord | undefined): Promise<string[]> {
-  if (!font) return Promise.resolve([]);
-  if (font.originPath) return Promise.resolve([font.originPath]);
-  return familyFontFiles(font.family);
-}
-
 function buildFeatureSettings(map: Record<string, boolean>): string | undefined {
   const parts: string[] = [];
   for (const [tag, enabled] of Object.entries(map)) {
@@ -118,12 +119,16 @@ function AutoTextarea({
   value,
   onChange,
   "aria-label": ariaLabel,
+  dir,
+  lang,
   className,
   style,
 }: {
   value: string;
   onChange: (next: string) => void;
   "aria-label": string;
+  dir?: "rtl" | "ltr";
+  lang?: string;
   className?: string;
   style?: React.CSSProperties;
 }) {
@@ -149,6 +154,8 @@ function AutoTextarea({
       ref={ref}
       value={value}
       aria-label={ariaLabel}
+      dir={dir}
+      lang={lang}
       rows={1}
       onChange={(e) => onChange(e.target.value)}
       className={cn(
@@ -225,9 +232,6 @@ export function Playground() {
   const [controlsCollapsed, setControlsCollapsed] = useState(false);
   const [singlePane, setSinglePane] = useState(false);
   const [desktopShell, setDesktopShell] = useState(false);
-  const [useFontations, setUseFontations] = useState(false);
-  const [leftPaths, setLeftPaths] = useState<string[]>([]);
-  const [rightPaths, setRightPaths] = useState<string[]>([]);
   const [discoveredOtTags, setDiscoveredOtTags] = useState<string[]>([]);
 
   useEffect(() => {
@@ -404,22 +408,6 @@ export function Playground() {
     };
   }, [leftId, rightId, desktopShell]);
 
-  useEffect(() => {
-    if (!useFontations || !desktopShell) return;
-    let cancelled = false;
-    void Promise.all([resolveFontPaths(leftRef.current), resolveFontPaths(rightRef.current)]).then(
-      ([lp, rp]) => {
-        if (!cancelled) {
-          setLeftPaths(lp);
-          setRightPaths(rp);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [useFontations, leftId, rightId, desktopShell]);
-
   const featureSettings = useMemo(() => buildFeatureSettings(otFeatures), [otFeatures]);
 
   const css = useMemo(() => {
@@ -457,8 +445,146 @@ export function Playground() {
   ]);
 
   const [suggestIdx, setSuggestIdx] = useState(0);
+  const [mood, setMood] = useState<PairingMood>("all");
+  const [suggestPoolScope, setSuggestPoolScope] = useState<"all" | "my">("all");
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [suggestPage, setSuggestPage] = useState(0);
+  const [pairHistory, setPairHistory] = useState<
+    Array<{
+      leftId: string;
+      rightId: string;
+      leftWeight: number;
+      rightWeight: number;
+      leftSize: number;
+      rightSize: number;
+      leftAxes: Record<string, number>;
+      rightAxes: Record<string, number>;
+    }>
+  >([]);
+
+  function pushPairHistory() {
+    setPairHistory((prev) => {
+      const entry = {
+        leftId,
+        rightId,
+        leftWeight,
+        rightWeight,
+        leftSize,
+        rightSize,
+        leftAxes: { ...leftAxes },
+        rightAxes: { ...rightAxes },
+      };
+      const top = prev[prev.length - 1];
+      if (
+        top &&
+        top.leftId === entry.leftId &&
+        top.rightId === entry.rightId &&
+        top.leftWeight === entry.leftWeight &&
+        top.rightWeight === entry.rightWeight &&
+        JSON.stringify(top.leftAxes) === JSON.stringify(entry.leftAxes) &&
+        JSON.stringify(top.rightAxes) === JSON.stringify(entry.rightAxes)
+      ) {
+        return prev;
+      }
+      return [...prev.slice(-19), entry];
+    });
+  }
+
+  function goBackPair() {
+    setPairHistory((prev) => {
+      const last = prev[prev.length - 1];
+      if (!last) return prev;
+      keepLeftPresetRef.current = last.leftId !== leftId;
+      keepRightPresetRef.current = last.rightId !== rightId;
+      setLeftId(last.leftId);
+      setRightId(last.rightId);
+      setLeftWeight(last.leftWeight);
+      setRightWeight(last.rightWeight);
+      setLeftSize(last.leftSize);
+      setRightSize(last.rightSize);
+      setLeftAxes(last.leftAxes);
+      setRightAxes(last.rightAxes);
+      return prev.slice(0, -1);
+    });
+  }
+
+  const effectivePairPool = useMemo(() => {
+    const allPool = allFonts(localFonts, googleFonts);
+    if (suggestPoolScope === "my") {
+      const byId = new Map<string, FontRecord>();
+      for (const f of [...activatedFonts, ...localFonts, ...systemFonts]) {
+        if (!byId.has(f.id)) byId.set(f.id, f);
+      }
+      const myPool = Array.from(byId.values());
+      if (myPool.length >= 2) return myPool;
+    }
+    return allPool.length >= 2 ? allPool : activatedFonts;
+  }, [suggestPoolScope, localFonts, googleFonts, activatedFonts, systemFonts]);
+
+  const filteredPresets = useMemo(
+    () => (mood === "all" ? PAIRING_PRESETS : PAIRING_PRESETS.filter((p) => p.mood === mood)),
+    [mood],
+  );
+
+  const topPairSuggestions = useMemo(() => {
+    if (!suggestionsOpen) return [];
+    return suggestTopPairs({
+      pool: effectivePairPool,
+      activatedIds: activatedSet,
+      left,
+      right,
+      lockHeading,
+      lockBody,
+      mood,
+      leftSize,
+      rightSize,
+      leftWeight: leftAxes.wght ?? leftWeight,
+      rightWeight: rightAxes.wght ?? rightWeight,
+      limit: 8,
+      offset: suggestPage * 8,
+    });
+  }, [
+    suggestionsOpen,
+    effectivePairPool,
+    activatedSet,
+    left,
+    right,
+    lockHeading,
+    lockBody,
+    mood,
+    leftSize,
+    rightSize,
+    leftWeight,
+    rightWeight,
+    leftAxes.wght,
+    rightAxes.wght,
+    suggestPage,
+  ]);
+
+  function applySuggestedPair(pair: SuggestedPair) {
+    pushPairHistory();
+    keepLeftPresetRef.current = pair.heading.id !== leftId;
+    keepRightPresetRef.current = pair.body.id !== rightId;
+    setLeftId(pair.heading.id);
+    setRightId(pair.body.id);
+    setLeftWeight(pair.headingWeight);
+    setRightWeight(pair.bodyWeight);
+    setLeftAxes({
+      ...defaultAxisValues(axesForFont(pair.heading), instancesForFont(pair.heading)),
+      wght: pair.headingWeight,
+    });
+    setRightAxes({
+      ...defaultAxisValues(axesForFont(pair.body), instancesForFont(pair.body)),
+      wght: pair.bodyWeight,
+    });
+    toast.message(`Applied pair: ${pair.heading.family} + ${pair.body.family}`, {
+      id: "fm-pair-suggest",
+      description: `Score ${pair.score}/100 · ${pair.reason}`,
+    });
+  }
 
   function swap() {
+    pushPairHistory();
     keepLeftPresetRef.current = true;
     keepRightPresetRef.current = true;
     setLeftId(rightId);
@@ -476,6 +602,7 @@ export function Playground() {
   }
 
   function applyPreset(preset: PairingPreset) {
+    pushPairHistory();
     const pool = allFonts(localFonts, googleFonts);
     const hFont =
       pool.find((f) => f.family.toLowerCase() === preset.headingFamily.toLowerCase()) ??
@@ -507,8 +634,8 @@ export function Playground() {
       });
       return;
     }
-    const allPool = allFonts(localFonts, googleFonts);
-    const pool = allPool.length >= 2 ? allPool : activatedFonts;
+    setSuggestionsOpen(true);
+    const pool = effectivePairPool;
 
     if (lockHeading && !lockBody) {
       if (!left) return;
@@ -519,13 +646,15 @@ export function Playground() {
         leftSize,
         rightSize,
         leftWeight: leftAxes.wght ?? leftWeight,
+        mood,
       });
       const pick = pickNextCompanion(candidates, suggestIdx, rightId);
       if (!pick) return;
+      pushPairHistory();
       setSuggestIdx((n) => n + 1);
       keepRightPresetRef.current = pick.font.id !== rightId;
       setRightId(pick.font.id);
-      const nextWeight = pick.font.weights.includes(400) ? 400 : defaultWeightForFont(pick.font);
+      const nextWeight = bestBodyWeight(pick.font);
       setRightWeight(nextWeight);
       setRightAxes({
         ...defaultAxisValues(axesForFont(pick.font), instancesForFont(pick.font)),
@@ -547,17 +676,15 @@ export function Playground() {
         leftSize,
         rightSize,
         rightWeight: rightAxes.wght ?? rightWeight,
+        mood,
       });
       const pick = pickNextCompanion(candidates, suggestIdx, leftId);
       if (!pick) return;
+      pushPairHistory();
       setSuggestIdx((n) => n + 1);
       keepLeftPresetRef.current = pick.font.id !== leftId;
       setLeftId(pick.font.id);
-      const nextWeight = pick.font.weights.includes(700)
-        ? 700
-        : pick.font.weights.includes(600)
-          ? 600
-          : defaultWeightForFont(pick.font);
+      const nextWeight = bestHeadingWeight(pick.font);
       setLeftWeight(nextWeight);
       setLeftAxes({
         ...defaultAxisValues(axesForFont(pick.font), instancesForFont(pick.font)),
@@ -578,8 +705,10 @@ export function Playground() {
       rightSize,
       currentLeftId: leftId,
       currentRightId: rightId,
+      mood,
     });
     if (!pair) return;
+    pushPairHistory();
     setSuggestIdx((n) => n + 1);
     keepLeftPresetRef.current = pair.heading.id !== leftId;
     keepRightPresetRef.current = pair.body.id !== rightId;
@@ -642,6 +771,11 @@ export function Playground() {
 
   const surface = hasCustomColors ? "" : invert ? "bg-ink text-paper" : "bg-paper text-ink";
 
+  const leftColor = left ? colorKindOf(left) : "none";
+  const leftIsMonoEmoji = left ? isEmojiFamily(left.family) && leftColor === "none" : false;
+  const rightColor = right ? colorKindOf(right) : "none";
+  const rightIsMonoEmoji = right ? isEmojiFamily(right.family) && rightColor === "none" : false;
+
   const headingBaseStyle: React.CSSProperties = {
     fontFamily: left ? cssFamilyStack(left) : undefined,
     fontSize: leftSize,
@@ -650,6 +784,8 @@ export function Playground() {
     fontWeight: leftAxes.wght ?? leftWeight,
     fontSynthesis: left ? synthesisForFont(left, { weight: leftAxes.wght ?? leftWeight }) : "weight",
     fontFeatureSettings: featureSettings,
+    fontPalette: leftColor !== "none" ? "normal" : undefined,
+    fontVariantEmoji: leftIsMonoEmoji ? "text" : leftColor !== "none" ? "emoji" : undefined,
   };
 
   const bodyBaseStyle: React.CSSProperties = {
@@ -660,16 +796,9 @@ export function Playground() {
     fontWeight: rightAxes.wght ?? rightWeight,
     fontSynthesis: right ? synthesisForFont(right, { weight: rightAxes.wght ?? rightWeight }) : "weight",
     fontFeatureSettings: featureSettings,
+    fontPalette: rightColor !== "none" ? "normal" : undefined,
+    fontVariantEmoji: rightIsMonoEmoji ? "text" : rightColor !== "none" ? "emoji" : undefined,
   };
-
-  const numericOtFeatures = useMemo(() => {
-    const out: Record<string, number> = {};
-    for (const [tag, enabled] of Object.entries(otFeatures)) {
-      if (enabled) out[tag] = 1;
-      else if (tag === "liga") out.liga = 0;
-    }
-    return out;
-  }, [otFeatures]);
 
   const allOtPills = useMemo(() => {
     const seen = new Set(OT_TOGGLES.map((t) => t.tag));
@@ -790,8 +919,27 @@ export function Playground() {
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Pairing mood">
+            {PAIRING_MOODS.map((m) => (
+              <Button
+                key={m.id}
+                type="button"
+                size="sm"
+                variant={mood === m.id ? "secondary" : "ghost"}
+                className="h-6 px-2 text-[11px]"
+                data-testid={`pair-mood-${m.id}`}
+                onClick={() => {
+                  setMood(m.id);
+                  setSuggestPage(0);
+                }}
+              >
+                {m.label}
+              </Button>
+            ))}
+          </div>
+          <span className="hidden h-3.5 w-px bg-border sm:inline-block" aria-hidden />
           <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Curated pairing presets">
-            {PAIRING_PRESETS.map((preset) => (
+            {filteredPresets.map((preset) => (
               <Button
                 key={preset.id}
                 type="button"
@@ -806,6 +954,38 @@ export function Playground() {
             ))}
           </div>
           <span className="hidden h-3.5 w-px bg-border sm:inline-block" aria-hidden />
+          <Button
+            type="button"
+            size="sm"
+            variant={suggestPoolScope === "my" ? "default" : "outline"}
+            className="h-6 px-2 text-[11px]"
+            data-testid="suggest-pool-toggle"
+            title={
+              suggestPoolScope === "my"
+                ? "Suggesting from your Activated, Uploaded & System fonts"
+                : "Suggesting across the entire font catalog"
+            }
+            onClick={() => {
+              setSuggestPoolScope((prev) => (prev === "all" ? "my" : "all"));
+              setSuggestPage(0);
+            }}
+          >
+            {suggestPoolScope === "my" ? "My fonts" : "All fonts"}
+          </Button>
+          {pairHistory.length > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-[11px]"
+              data-testid="pair-history-back-btn"
+              title="Restore previous font pair"
+              onClick={goBackPair}
+            >
+              <Undo2 className="size-3" />
+              Back
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="sm"
@@ -826,22 +1006,19 @@ export function Playground() {
             <Sparkles className="size-3" />
             Suggest pair
           </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={suggestionsOpen ? "default" : "outline"}
+            className="h-6 px-2 text-[11px]"
+            data-testid="playground-suggestions-toggle"
+            aria-expanded={suggestionsOpen}
+            title="Show top curated pair suggestions strip"
+            onClick={() => setSuggestionsOpen((v) => !v)}
+          >
+            Pairs
+          </Button>
           <span className="hidden h-3.5 w-px bg-border sm:inline-block" aria-hidden />
-          {desktopShell ? (
-            <Button
-              type="button"
-              size="sm"
-              variant={useFontations ? "default" : "outline"}
-              className="h-6 px-2 text-[11px]"
-              aria-pressed={useFontations}
-              data-testid="playground-fontations-toggle"
-              title="Render Heading and Body via Rust Fontations (HarfRust + Skrifa) canvas"
-              onClick={() => setUseFontations((v) => !v)}
-            >
-              <Cpu className="size-3" />
-              Fontations
-            </Button>
-          ) : null}
           <Button
             type="button"
             size="sm"
@@ -869,6 +1046,81 @@ export function Playground() {
         </div>
       </div>
 
+      {suggestionsOpen ? (
+        <div
+          className="shrink-0 border-b border-border bg-secondary/20 px-4 py-2.5 md:px-6"
+          data-testid="playground-suggestions-strip"
+        >
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-foreground">Top pair suggestions</span>
+              <Badge variant="outline" className="text-[10px]">
+                {mood === "all" ? "All moods" : mood} · {suggestPoolScope === "my" ? "My fonts" : "All fonts"}
+              </Badge>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px]"
+                data-testid="shuffle-suggestions-btn"
+                onClick={() => setSuggestPage((p) => p + 1)}
+              >
+                <Shuffle className="size-3" />
+                Shuffle more
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="size-6 p-0"
+                aria-label="Close suggestions"
+                onClick={() => setSuggestionsOpen(false)}
+              >
+                <X className="size-3.5" />
+              </Button>
+            </div>
+          </div>
+          {topPairSuggestions.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              Need at least 2 fonts in this pool to generate pairing suggestions.
+            </p>
+          ) : (
+            <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+              {topPairSuggestions.map((item) => {
+                const active = item.heading.id === leftId && item.body.id === rightId;
+                return (
+                  <button
+                    key={`${item.heading.id}::${item.body.id}`}
+                    type="button"
+                    onClick={() => applySuggestedPair(item)}
+                    className={cn(
+                      "flex flex-col items-start gap-0.5 rounded-md border px-2.5 py-1.5 text-left transition-colors",
+                      active
+                        ? "border-primary bg-primary/10"
+                        : "border-border bg-card hover:bg-accent/50",
+                    )}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1">
+                      <span className="truncate text-xs font-medium text-foreground">
+                        {item.heading.family} + {item.body.family}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+                        {item.score}/100
+                      </span>
+                    </div>
+                    <span className="w-full truncate text-[10px] text-muted-foreground">
+                      {item.reason}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : null}
+
       <div
         className={cn(
           "fm-scroll grid min-h-[260px] flex-1 gap-px overflow-auto bg-border",
@@ -881,73 +1133,29 @@ export function Playground() {
           data-testid="playground-viewport-primary"
         >
           <div style={zoomWrapperStyle}>
-            {useFontations && leftPaths.length > 0 ? (
-              <div className="mb-2" style={headingBaseStyle}>
-                <SkiaFontCanvas
-                  slot="playground-heading-primary"
-                  fontPaths={leftPaths}
-                  text={heading}
-                  fontSize={leftSize}
-                  lineHeight={leftLineHeight}
-                  letterSpacing={leftTracking}
-                  weight={leftAxes.wght ?? leftWeight}
-                  features={numericOtFeatures}
-                  variations={leftAxes}
-                  themeKey={invert ? "ink" : "paper"}
-                />
-              </div>
-            ) : null}
             <AutoTextarea
               value={heading}
               onChange={setHeading}
               aria-label="Heading sample"
-              className={cn(
-                "outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                useFontations && leftPaths.length > 0 && "rounded border border-border/50 px-2 py-1 text-xs opacity-75",
-              )}
-              style={
-                useFontations && leftPaths.length > 0
-                  ? { fontSize: 12, lineHeight: 1.4 }
-                  : {
-                      ...headingBaseStyle,
-                      ...(leftVarStyle ?? {}),
-                    }
-              }
+              dir={left ? scriptDir(left) : undefined}
+              lang={left ? scriptLang(left) : undefined}
+              className="outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              style={{
+                ...headingBaseStyle,
+                ...(leftVarStyle ?? {}),
+              }}
             />
-            {useFontations && rightPaths.length > 0 ? (
-              <div className="mt-4 mb-2" style={bodyBaseStyle}>
-                <SkiaFontCanvas
-                  slot="playground-body-primary"
-                  fontPaths={rightPaths}
-                  text={body}
-                  fontSize={rightSize}
-                  lineHeight={rightLineHeight}
-                  letterSpacing={rightTracking}
-                  weight={rightAxes.wght ?? rightWeight}
-                  features={numericOtFeatures}
-                  variations={rightAxes}
-                  themeKey={invert ? "ink" : "paper"}
-                />
-              </div>
-            ) : null}
             <AutoTextarea
               value={body}
               onChange={setBody}
               aria-label="Body sample"
-              className={cn(
-                "outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                useFontations && rightPaths.length > 0
-                  ? "mt-2 rounded border border-border/50 px-2 py-1 text-xs opacity-75"
-                  : "mt-4",
-              )}
-              style={
-                useFontations && rightPaths.length > 0
-                  ? { fontSize: 12, lineHeight: 1.4 }
-                  : {
-                      ...bodyBaseStyle,
-                      ...(rightVarStyle ?? {}),
-                    }
-              }
+              dir={right ? scriptDir(right) : undefined}
+              lang={right ? scriptLang(right) : undefined}
+              className="mt-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              style={{
+                ...bodyBaseStyle,
+                ...(rightVarStyle ?? {}),
+              }}
             />
           </div>
         </article>
@@ -967,58 +1175,28 @@ export function Playground() {
           data-testid="playground-viewport-inverted"
         >
           <div style={zoomWrapperStyle}>
-            {useFontations && leftPaths.length > 0 ? (
-              <div style={headingBaseStyle}>
-                <SkiaFontCanvas
-                  slot="playground-heading-inverted"
-                  fontPaths={leftPaths}
-                  text={heading}
-                  fontSize={leftSize}
-                  lineHeight={leftLineHeight}
-                  letterSpacing={leftTracking}
-                  weight={leftAxes.wght ?? leftWeight}
-                  features={numericOtFeatures}
-                  variations={leftAxes}
-                  themeKey={invert ? "paper" : "ink"}
-                />
-              </div>
-            ) : (
-              <p
-                className="break-words [overflow-wrap:anywhere]"
-                style={{
-                  ...headingBaseStyle,
-                  ...(leftVarStyle ?? {}),
-                }}
-              >
-                {heading}
-              </p>
-            )}
-            {useFontations && rightPaths.length > 0 ? (
-              <div className="mt-4 max-w-prose" style={bodyBaseStyle}>
-                <SkiaFontCanvas
-                  slot="playground-body-inverted"
-                  fontPaths={rightPaths}
-                  text={body}
-                  fontSize={rightSize}
-                  lineHeight={rightLineHeight}
-                  letterSpacing={rightTracking}
-                  weight={rightAxes.wght ?? rightWeight}
-                  features={numericOtFeatures}
-                  variations={rightAxes}
-                  themeKey={invert ? "paper" : "ink"}
-                />
-              </div>
-            ) : (
-              <p
-                className="mt-4 max-w-prose break-words [overflow-wrap:anywhere]"
-                style={{
-                  ...bodyBaseStyle,
-                  ...(rightVarStyle ?? {}),
-                }}
-              >
-                {body}
-              </p>
-            )}
+            <p
+              dir={left ? scriptDir(left) : undefined}
+              lang={left ? scriptLang(left) : undefined}
+              className="break-words [overflow-wrap:anywhere]"
+              style={{
+                ...headingBaseStyle,
+                ...(leftVarStyle ?? {}),
+              }}
+            >
+              {heading}
+            </p>
+            <p
+              dir={right ? scriptDir(right) : undefined}
+              lang={right ? scriptLang(right) : undefined}
+              className="mt-4 max-w-prose break-words [overflow-wrap:anywhere]"
+              style={{
+                ...bodyBaseStyle,
+                ...(rightVarStyle ?? {}),
+              }}
+            >
+              {body}
+            </p>
           </div>
         </article>
         ) : null}

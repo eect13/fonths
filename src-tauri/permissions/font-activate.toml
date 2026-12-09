@@ -54,6 +54,8 @@ commands.allow = [
   "parse_font_layout",
   "parse_font_layouts",
   "parse_font_cmap",
+  "parse_font_cmap_path",
+  "verify_all_google_files",
   "hash_bytes",
   "hash_font_path",
   "hash_font_paths",

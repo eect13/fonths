@@ -8,6 +8,7 @@ export type GlyphEntry = {
   char: string;
   name: string;
   gid: number;
+  unicodeName?: string;
 };
 
 export type GlyphBlock = {
@@ -17,10 +18,17 @@ export type GlyphBlock = {
   glyphs: GlyphEntry[];
 };
 
+export type GlyphCategoryGroup = {
+  id: string;
+  label: string;
+  glyphs: GlyphEntry[];
+};
+
 export type GlyphAtlas = {
   glyphs: GlyphEntry[];
   byFont: GlyphEntry[];
   blocks: GlyphBlock[];
+  categories: GlyphCategoryGroup[];
   fromFile: boolean;
   faceName: string;
 };
@@ -491,41 +499,171 @@ const CYR_LETTER =
     ",",
   );
 
+const EMOJI_FALLBACK_NAMES: Record<number, string> = {
+  0x2600: "Black Sun with Rays",
+  0x2601: "Cloud",
+  0x2605: "Black Star",
+  0x2606: "White Star",
+  0x260e: "Black Telephone",
+  0x2615: "Hot Beverage",
+  0x2660: "Black Spade Suit",
+  0x2663: "Black Club Suit",
+  0x2665: "Black Heart Suit",
+  0x2666: "Black Diamond Suit",
+  0x266a: "Eighth Note",
+  0x266b: "Beamed Eighth Notes",
+  0x26a0: "Warning Sign",
+  0x26a1: "High Voltage Sign",
+  0x2705: "White Heavy Check Mark",
+  0x2708: "Airplane",
+  0x2709: "Envelope",
+  0x270c: "Victory Hand",
+  0x2713: "Check Mark",
+  0x2714: "Heavy Check Mark",
+  0x2716: "Heavy Multiplication X",
+  0x2728: "Sparkles",
+  0x274c: "Cross Mark",
+  0x2764: "Heavy Black Heart",
+  0x1f308: "Rainbow",
+  0x1f31f: "Glowing Star",
+  0x1f389: "Party Popper",
+  0x1f44d: "Thumbs Up Sign",
+  0x1f44e: "Thumbs Down Sign",
+  0x1f44f: "Clapping Hands Sign",
+  0x1f496: "Sparkling Heart",
+  0x1f499: "Blue Heart",
+  0x1f49a: "Green Heart",
+  0x1f49b: "Yellow Heart",
+  0x1f49c: "Purple Heart",
+  0x1f4a1: "Electric Light Bulb",
+  0x1f4ac: "Speech Balloon",
+  0x1f525: "Fire",
+  0x1f600: "Grinning Face",
+  0x1f601: "Grinning Face with Smiling Eyes",
+  0x1f602: "Face with Tears of Joy",
+  0x1f603: "Smiling Face with Open Mouth",
+  0x1f604: "Smiling Face with Open Mouth and Smiling Eyes",
+  0x1f605: "Smiling Face with Open Mouth and Cold Sweat",
+  0x1f606: "Smiling Face with Open Mouth and Tightly-Closed Eyes",
+  0x1f607: "Smiling Face with Halo",
+  0x1f608: "Smiling Face with Horns",
+  0x1f609: "Winking Face",
+  0x1f60a: "Smiling Face with Smiling Eyes",
+  0x1f60d: "Smiling Face with Heart-Shaped Eyes",
+  0x1f60e: "Smiling Face with Sunglasses",
+  0x1f618: "Face Throwing a Kiss",
+  0x1f622: "Crying Face",
+  0x1f62d: "Loudly Crying Face",
+  0x1f64f: "Person with Folded Hands",
+  0x1f680: "Rocket",
+  0x1f929: "Grinning Face with Star Eyes",
+  0x1f970: "Smiling Face with Smiling Eyes and Three Hearts",
+  0x1f9e1: "Orange Heart",
+  0x1fa75: "Light Blue Heart",
+  0x1fa77: "Pink Heart",
+};
+
+const UNICODE_ACRONYMS = new Set([
+  "CJK",
+  "ASCII",
+  "ID",
+  "OK",
+  "SOS",
+  "ATM",
+  "VIP",
+  "VS",
+  "NG",
+  "CL",
+  "WC",
+  "JP",
+  "KR",
+  "US",
+  "UK",
+  "TV",
+  "CD",
+  "DVD",
+  "PC",
+  "DJ",
+  "II",
+  "III",
+  "IV",
+  "VI",
+  "VII",
+  "VIII",
+  "IX",
+  "XI",
+  "XII",
+]);
+
+function formatUnicodeTitle(raw: string): string {
+  return raw
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word, idx) =>
+      word
+        .split("-")
+        .map((seg, segIdx) => {
+          if (!seg) return "";
+          const up = seg.toUpperCase();
+          if (UNICODE_ACRONYMS.has(up)) return up;
+          const low = seg.toLowerCase();
+          if (
+            !(idx === 0 && segIdx === 0) &&
+            (low === "of" || low === "with" || low === "and" || low === "on" || low === "in" || low === "for" || low === "to")
+          ) {
+            return low;
+          }
+          return low.charAt(0).toUpperCase() + low.slice(1);
+        })
+        .join("-"),
+    )
+    .join(" ");
+}
+
 function unicodeName(cp: number): string | undefined {
-  if (ASCII_NAMES[cp]) return ASCII_NAMES[cp];
-  if (cp >= 0x41 && cp <= 0x5a) return `LATIN CAPITAL LETTER ${String.fromCharCode(cp)}`;
-  if (cp >= 0x61 && cp <= 0x7a) return `LATIN SMALL LETTER ${String.fromCharCode(cp - 32)}`;
-  if (cp >= 0x30 && cp <= 0x39) return `DIGIT ${String.fromCharCode(cp)}`;
-  if (LATIN1_SYMBOL[cp]) return LATIN1_SYMBOL[cp];
+  if (EMOJI_FALLBACK_NAMES[cp]) return EMOJI_FALLBACK_NAMES[cp];
+  if (ASCII_NAMES[cp]) return formatUnicodeTitle(ASCII_NAMES[cp]!);
+  if (cp >= 0x41 && cp <= 0x5a) return `Latin Capital Letter ${String.fromCharCode(cp)}`;
+  if (cp >= 0x61 && cp <= 0x7a) return `Latin Small Letter ${String.fromCharCode(cp - 32)}`;
+  if (cp >= 0x30 && cp <= 0x39) return `Digit ${String.fromCharCode(cp)}`;
+  if (LATIN1_SYMBOL[cp]) return formatUnicodeTitle(LATIN1_SYMBOL[cp]!);
   if (cp >= 0xc0 && cp <= 0xde) {
     const n = LATIN1_LETTER[cp - 0xc0];
-    if (n) return `LATIN CAPITAL LETTER ${n}`;
+    if (n) return formatUnicodeTitle(`LATIN CAPITAL LETTER ${n}`);
   }
-  if (cp === 0xdf) return "LATIN SMALL LETTER SHARP S";
-  if (cp === 0xff) return "LATIN SMALL LETTER Y WITH DIAERESIS";
+  if (cp === 0xdf) return "Latin Small Letter Sharp S";
+  if (cp === 0xff) return "Latin Small Letter Y with Diaeresis";
   if (cp >= 0xe0 && cp <= 0xfe) {
     const n = LATIN1_LETTER[cp - 0xe0];
-    if (n) return `LATIN SMALL LETTER ${n}`;
+    if (n) return formatUnicodeTitle(`LATIN SMALL LETTER ${n}`);
   }
   if (cp >= 0x391 && cp <= 0x3a9 && cp !== 0x3a2) {
     const i = cp - 0x391 - (cp > 0x3a2 ? 1 : 0);
     const n = GREEK_LETTER[i];
-    if (n) return `GREEK CAPITAL LETTER ${n}`;
+    if (n) return formatUnicodeTitle(`GREEK CAPITAL LETTER ${n}`);
   }
   if (cp >= 0x3b1 && cp <= 0x3c9) {
     const n = GREEK_LETTER[cp - 0x3b1];
-    if (n) return `GREEK SMALL LETTER ${n}`;
+    if (n) return formatUnicodeTitle(`GREEK SMALL LETTER ${n}`);
   }
   if (cp >= 0x410 && cp <= 0x42f) {
     const n = CYR_LETTER[cp - 0x410];
-    if (n) return `CYRILLIC CAPITAL LETTER ${n}`;
+    if (n) return formatUnicodeTitle(`CYRILLIC CAPITAL LETTER ${n}`);
   }
   if (cp >= 0x430 && cp <= 0x44f) {
     const n = CYR_LETTER[cp - 0x430];
-    if (n) return `CYRILLIC SMALL LETTER ${n}`;
+    if (n) return formatUnicodeTitle(`CYRILLIC SMALL LETTER ${n}`);
   }
-  if (PUNCT_NAMES[cp]) return PUNCT_NAMES[cp];
+  if (PUNCT_NAMES[cp]) return formatUnicodeTitle(PUNCT_NAMES[cp]!);
   return undefined;
+}
+
+const TECHNICAL_GLYPH_NAME_RE =
+  /^(?:\.notdef|uni[0-9a-f]+|u[0-9a-f]{4,6}|emoji_u[0-9a-f_]+|gid\d+|glyph\d+|cid\d+|afii\d+)$/i;
+
+export function rawGlyphName(entry: Pick<GlyphEntry, "name">): string {
+  const clean = (entry.name || "").trim();
+  return clean && clean !== ".notdef" ? clean : "";
 }
 
 export function unicodeHex(cp: number) {
@@ -547,16 +685,17 @@ export function glyphDisplay(entry: GlyphEntry) {
 }
 
 export function glyphLabel(entry: GlyphEntry) {
+  if (entry.unicodeName) return entry.unicodeName;
   const named = unicodeName(entry.cp);
   if (named) return named;
-  const n = entry.name.replace(/^uni([0-9A-Fa-f]+)$/i, (_, h) => `UNI${String(h).toUpperCase()}`);
+  const cleanName = (entry.name || "").trim();
+  const hexNoPad = entry.cp.toString(16).toLowerCase();
   if (
-    n &&
-    n !== ".notdef" &&
-    n !== "uni" + entry.cp.toString(16) &&
-    !/^UNI[0-9A-F]+$/i.test(n)
+    cleanName &&
+    cleanName.toLowerCase() !== `uni${hexNoPad}` &&
+    !TECHNICAL_GLYPH_NAME_RE.test(cleanName)
   ) {
-    return n.replace(/_/g, " ");
+    return cleanName.replace(/_/g, " ");
   }
   const block = blockLabel(entry.cp);
   if (block.label && !block.label.startsWith("U+")) return `${block.label} ${unicodeHex(entry.cp)}`;
@@ -647,18 +786,27 @@ async function fetchBytes(url: string): Promise<ArrayBuffer | null> {
 async function bufferFromGoogleCdn(family: string): Promise<ArrayBuffer | null> {
   const slug = slugFamily(family);
   if (!slug) return null;
-  const urls = [
-    `https://cdn.jsdelivr.net/fontsource/fonts/${slug}@latest/latin-400-normal.ttf`,
-    `https://cdn.jsdelivr.net/fontsource/fonts/${slug}@latest/emoji-400-normal.ttf`,
-    `https://cdn.jsdelivr.net/npm/@fontsource/${slug}/files/${slug}-latin-400-normal.ttf`,
-    `https://cdn.jsdelivr.net/npm/@fontsource/${slug}/files/${slug}-emoji-400-normal.ttf`,
-    `https://unpkg.com/@fontsource/${slug}/files/${slug}-latin-400-normal.woff`,
-    `https://cdn.jsdelivr.net/npm/@fontsource/${slug}/files/${slug}-latin-400-normal.woff`,
-  ];
+  const pascal = family.replace(/[^a-zA-Z0-9]+/g, "");
+  const compact = pascal.toLowerCase();
+  const urls: string[] = [];
   if (slug === "noto-color-emoji") {
-    urls.unshift(
-      "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/fonts/NotoColorEmoji.ttf",
+    urls.push(
+      "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/2D/fonts/NotoColorEmoji_WindowsCompatible.ttf",
+      "https://raw.githubusercontent.com/googlefonts/noto-emoji/main/2D/fonts/NotoColorEmoji_WindowsCompatible.ttf",
       "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/fonts/Noto-COLRv1.ttf",
+      "https://raw.githubusercontent.com/googlefonts/noto-emoji/main/fonts/Noto-COLRv1.ttf",
+    );
+  } else if (slug === "noto-emoji") {
+    urls.push(
+      "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",
+      "https://raw.githubusercontent.com/google/fonts/main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",
+    );
+  } else if (compact && pascal) {
+    urls.push(
+      `https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/${compact}/${pascal}%5Bwght%5D.ttf`,
+      `https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/${compact}/${pascal}-Regular.ttf`,
+      `https://raw.githubusercontent.com/google/fonts/main/ofl/${compact}/${pascal}%5Bwght%5D.ttf`,
+      `https://raw.githubusercontent.com/google/fonts/main/ofl/${compact}/${pascal}-Regular.ttf`,
     );
   }
   for (const url of urls) {
@@ -691,8 +839,9 @@ async function bufferFromDisk(family: string): Promise<ArrayBuffer | null> {
       const root = await invoke<string>("activation_folder");
       const folder = documentsFamilyFolder(family);
       const rels = [
-        `Google/${folder}`,
+        `Providers/Google/${folder}`,
         `Uploads/${folder}`,
+        `Google/${folder}`,
         folder,
         `Activated/${folder}`,
         `Library/${folder}`,
@@ -825,6 +974,354 @@ async function entriesFromBuffer(buffer: ArrayBuffer, family: string): Promise<G
   }
 }
 
+const LATIN_LETTER_RE = /^\p{Script=Latin}$/u;
+const UPPER_RE = /^[\p{Lu}\p{Lt}]$/u;
+const LOWER_RE = /^\p{Ll}$/u;
+const CURRENCY_RE = /^\p{Sc}$/u;
+const MATH_RE = /^\p{Sm}$/u;
+const MARK_RE = /^\p{M}$/u;
+const PUNCT_RE = /^\p{P}$/u;
+const SYMBOL_RE = /^\p{S}$/u;
+
+const INVISIBLE_GLYPH_BADGES: Record<number, string> = {
+  0x0020: "SP",
+  0x00a0: "NBSP",
+  0x00ad: "SHY",
+  0x1680: "OGSP",
+  0x2000: "NQSP",
+  0x2001: "MQSP",
+  0x2002: "ENSP",
+  0x2003: "EMSP",
+  0x2004: "3/EM",
+  0x2005: "4/EM",
+  0x2006: "6/EM",
+  0x2007: "FSP",
+  0x2008: "PSP",
+  0x2009: "THSP",
+  0x200a: "HSP",
+  0x200b: "ZWSP",
+  0x200c: "ZWNJ",
+  0x200d: "ZWJ",
+  0x200e: "LRM",
+  0x200f: "RLM",
+  0x2028: "LSEP",
+  0x2029: "PSEP",
+  0x202f: "NNBSP",
+  0x205f: "MMSP",
+  0x2060: "WJ",
+  0x3000: "IDSP",
+  0xfeff: "BOM",
+};
+
+/** Compact readable label for whitespace and invisible format codepoints. */
+export function invisibleGlyphBadge(cp: number): string | null {
+  return INVISIBLE_GLYPH_BADGES[cp] ?? null;
+}
+
+function classifyGlyphCategory(
+  glyph: GlyphEntry,
+  emojiFont: boolean,
+): { id: string; label: string; order: number } {
+  const cp = glyph.cp;
+  const ch = glyph.char || String.fromCodePoint(cp);
+
+  if (
+    (cp >= 0xe000 && cp <= 0xf8ff) ||
+    (cp >= 0xf0000 && cp <= 0xffffd) ||
+    (cp >= 0x100000 && cp <= 0x10fffd)
+  ) {
+    return { id: "icons", label: "Icons & Private Use", order: 310 };
+  }
+
+  if ((cp >= 0x1f000 && cp <= 0x1fbff) || (emojiFont && cp >= 0x2600 && cp <= 0x27bf)) {
+    return { id: "emoji", label: "Emoji", order: 300 };
+  }
+
+  // Named non-Latin scripts grouped by writing system before generic symbol checks
+  if ((cp >= 0x0370 && cp <= 0x03ff) || (cp >= 0x1f00 && cp <= 0x1fff)) {
+    return { id: "greek", label: "Greek", order: 110 };
+  }
+  if (
+    (cp >= 0x0400 && cp <= 0x052f) ||
+    (cp >= 0x1c80 && cp <= 0x1c8f) ||
+    (cp >= 0x2de0 && cp <= 0x2dff) ||
+    (cp >= 0xa640 && cp <= 0xa69f)
+  ) {
+    return { id: "cyrillic", label: "Cyrillic", order: 120 };
+  }
+  if (cp >= 0x0530 && cp <= 0x058f) {
+    return { id: "armenian", label: "Armenian", order: 130 };
+  }
+  if ((cp >= 0x0590 && cp <= 0x05ff) || (cp >= 0xfb1d && cp <= 0xfb4f)) {
+    return { id: "hebrew", label: "Hebrew", order: 140 };
+  }
+  if (
+    (cp >= 0x0600 && cp <= 0x06ff) ||
+    (cp >= 0x0750 && cp <= 0x077f) ||
+    (cp >= 0x08a0 && cp <= 0x08ff) ||
+    (cp >= 0xfb50 && cp <= 0xfdff) ||
+    (cp >= 0xfe70 && cp <= 0xfeff)
+  ) {
+    return { id: "arabic", label: "Arabic", order: 150 };
+  }
+  if ((cp >= 0x0900 && cp <= 0x097f) || (cp >= 0xa8e0 && cp <= 0xa8ff)) {
+    return { id: "devanagari", label: "Devanagari", order: 160 };
+  }
+  if (cp >= 0x0e00 && cp <= 0x0e7f) {
+    return { id: "thai", label: "Thai", order: 170 };
+  }
+  if ((cp >= 0x3040 && cp <= 0x30ff) || (cp >= 0x31f0 && cp <= 0x31ff)) {
+    return { id: "kana", label: "Hiragana & Katakana", order: 180 };
+  }
+  if (
+    (cp >= 0x1100 && cp <= 0x11ff) ||
+    (cp >= 0x3130 && cp <= 0x318f) ||
+    (cp >= 0xa960 && cp <= 0xa97f) ||
+    (cp >= 0xac00 && cp <= 0xd7ff)
+  ) {
+    return { id: "hangul", label: "Hangul", order: 190 };
+  }
+  if (
+    (cp >= 0x2e80 && cp <= 0x2fdf) ||
+    (cp >= 0x3100 && cp <= 0x312f) ||
+    (cp >= 0x3190 && cp <= 0x31ef) ||
+    (cp >= 0x3200 && cp <= 0x4dbf) ||
+    (cp >= 0x4e00 && cp <= 0x9fff) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe4f) ||
+    (cp >= 0x20000 && cp <= 0x3ffff)
+  ) {
+    return { id: "cjk", label: "CJK Ideographs", order: 195 };
+  }
+
+  if (
+    invisibleGlyphBadge(cp) !== null ||
+    (cp >= 0x202a && cp <= 0x202e) ||
+    (cp >= 0x2061 && cp <= 0x206f)
+  ) {
+    return { id: "whitespace", label: "Whitespace", order: 90 };
+  }
+
+  if (cp >= 0x02b0 && cp <= 0x02ff) {
+    return { id: "marks", label: "Marks", order: 80 };
+  }
+
+  if (LATIN_LETTER_RE.test(ch)) {
+    if (UPPER_RE.test(ch)) return { id: "uppercase", label: "Uppercase", order: 10 };
+    if (LOWER_RE.test(ch)) return { id: "lowercase", label: "Lowercase", order: 20 };
+    return { id: "lowercase", label: "Lowercase", order: 20 };
+  }
+
+  if (
+    (cp >= 0x0030 && cp <= 0x0039) ||
+    cp === 0x00b2 ||
+    cp === 0x00b3 ||
+    cp === 0x00b9 ||
+    (cp >= 0x00bc && cp <= 0x00be) ||
+    (cp >= 0x2070 && cp <= 0x209f) ||
+    (cp >= 0x2150 && cp <= 0x218f)
+  ) {
+    return { id: "numbers", label: "Numbers", order: 30 };
+  }
+
+  if (CURRENCY_RE.test(ch) || (cp >= 0x20a0 && cp <= 0x20cf)) {
+    return { id: "currency", label: "Currency", order: 50 };
+  }
+
+  if (
+    (cp >= 0x2190 && cp <= 0x21ff) ||
+    (cp >= 0x27f0 && cp <= 0x27ff) ||
+    (cp >= 0x2900 && cp <= 0x297f)
+  ) {
+    return { id: "symbols", label: "Symbols", order: 70 };
+  }
+
+  if (
+    MATH_RE.test(ch) ||
+    (cp >= 0x2200 && cp <= 0x22ff) ||
+    (cp >= 0x27c0 && cp <= 0x27ef) ||
+    (cp >= 0x2980 && cp <= 0x2aff)
+  ) {
+    return { id: "math", label: "Math", order: 60 };
+  }
+
+  if (
+    MARK_RE.test(ch) ||
+    (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0xfe20 && cp <= 0xfe2f)
+  ) {
+    return { id: "marks", label: "Marks", order: 80 };
+  }
+
+  if (
+    (cp >= 0x2000 && cp <= 0x206f) ||
+    (cp >= 0x2e00 && cp <= 0x2e7f) ||
+    (cp >= 0x3000 && cp <= 0x303f) ||
+    (cp >= 0xfe10 && cp <= 0xfe1f) ||
+    (cp >= 0xfe50 && cp <= 0xfe6f) ||
+    PUNCT_RE.test(ch)
+  ) {
+    return { id: "punctuation", label: "Punctuation", order: 40 };
+  }
+
+  if (
+    (cp >= 0x2100 && cp <= 0x214f) ||
+    (cp >= 0x2190 && cp <= 0x21ff) ||
+    (cp >= 0x2300 && cp <= 0x2bff) ||
+    SYMBOL_RE.test(ch)
+  ) {
+    return { id: "symbols", label: "Symbols", order: 70 };
+  }
+
+  const meta = blockLabel(cp);
+  if (
+    meta.label &&
+    !meta.label.startsWith("U+") &&
+    !/^(Basic Latin|Latin|Specials|Variation|Combining|Halfwidth|Control|Alphabetic Presentation)/i.test(
+      meta.label,
+    )
+  ) {
+    return { id: `script:${meta.start}`, label: meta.label, order: 200 + meta.start / 0x10000 };
+  }
+
+  return { id: "other", label: "Other", order: 999 };
+}
+
+/**
+ * Group glyphs into Google Fonts-style typographic categories (`Uppercase`,
+ * `Lowercase`, `Numbers`, `Punctuation`, `Currency`, `Math`, `Symbols`,
+ * `Marks`, `Whitespace`, non-Latin scripts, `Emoji`, and `Icons & Private Use`).
+ */
+export function groupGlyphsByCategory(glyphs: GlyphEntry[], family?: string): GlyphCategoryGroup[] {
+  if (!glyphs.length) return [];
+  const sorted = sortGlyphs(glyphs);
+  const emojiFont = /emoji|pictograph/i.test(family ?? "");
+  const iconHint = /icon|allkin|awesome|codicon|symbol|dingbat/i.test(family ?? "");
+  const groups = new Map<string, GlyphCategoryGroup & { order: number }>();
+
+  for (const glyph of sorted) {
+    const bucket = classifyGlyphCategory(glyph, emojiFont);
+    let existing = groups.get(bucket.id);
+    if (!existing) {
+      existing = { id: bucket.id, label: bucket.label, order: bucket.order, glyphs: [] };
+      groups.set(bucket.id, existing);
+    }
+    existing.glyphs.push(glyph);
+  }
+
+  const iconsGroup = groups.get("icons");
+  const puaDominant = Boolean(iconsGroup && iconsGroup.glyphs.length > sorted.length * 0.5);
+  const preferIconsFirst = iconHint || puaDominant;
+
+  return [...groups.values()]
+    .sort((a, b) => {
+      if (emojiFont) {
+        if (a.id === "emoji" && b.id !== "emoji") return -1;
+        if (b.id === "emoji" && a.id !== "emoji") return 1;
+      }
+      if (preferIconsFirst) {
+        const aRank = a.id === "icons" ? 0 : a.id === "symbols" ? 1 : 2;
+        const bRank = b.id === "icons" ? 0 : b.id === "symbols" ? 1 : 2;
+        if (aRank !== bRank) return aRank - bRank;
+      }
+      return a.order - b.order;
+    })
+    .map(({ id, label, glyphs: list }) => ({ id, label, glyphs: list }));
+}
+
+export type GlyphScriptOption = {
+  id: string;
+  label: string;
+  count: number;
+};
+
+const LATIN_GROUP_IDS = new Set([
+  "uppercase",
+  "lowercase",
+  "numbers",
+  "punctuation",
+  "currency",
+  "math",
+  "symbols",
+  "marks",
+  "whitespace",
+]);
+
+const NON_LATIN_SCRIPT_IDS = new Set([
+  "greek",
+  "cyrillic",
+  "armenian",
+  "hebrew",
+  "arabic",
+  "devanagari",
+  "thai",
+  "kana",
+  "hangul",
+  "cjk",
+]);
+
+const CASED_NON_LATIN_SCRIPTS = new Set(["greek", "cyrillic", "armenian"]);
+
+/** Extract distinct writing scripts present in a font's categorized glyphs. */
+export function glyphScripts(categories: GlyphCategoryGroup[]): GlyphScriptOption[] {
+  const out: GlyphScriptOption[] = [];
+  const hasLatinLetters = categories.some((c) => c.id === "uppercase" || c.id === "lowercase");
+  if (hasLatinLetters) {
+    let latinCount = 0;
+    for (const c of categories) {
+      if (LATIN_GROUP_IDS.has(c.id)) latinCount += c.glyphs.length;
+    }
+    if (latinCount > 0) out.push({ id: "latin", label: "Latin", count: latinCount });
+  }
+  for (const cat of categories) {
+    if (NON_LATIN_SCRIPT_IDS.has(cat.id) || cat.id.startsWith("script:")) {
+      out.push({ id: cat.id, label: cat.label, count: cat.glyphs.length });
+    }
+  }
+  return out;
+}
+
+/**
+ * Filter glyph categories by writing script like Google Fonts' script picker,
+ * subdividing cased non-Latin scripts (`Greek`, `Cyrillic`, `Armenian`) into
+ * `Uppercase`, `Lowercase`, `Marks`, and `Other`.
+ */
+export function filterCategoriesByScript(
+  categories: GlyphCategoryGroup[],
+  scriptId: string,
+): GlyphCategoryGroup[] {
+  if (!scriptId || scriptId === "all") return categories;
+  if (scriptId === "latin") {
+    return categories.filter((c) => LATIN_GROUP_IDS.has(c.id));
+  }
+  const target = categories.find((c) => c.id === scriptId);
+  if (!target) return categories;
+  if (!CASED_NON_LATIN_SCRIPTS.has(scriptId)) {
+    return [target];
+  }
+  const upper: GlyphEntry[] = [];
+  const lower: GlyphEntry[] = [];
+  const marks: GlyphEntry[] = [];
+  const rest: GlyphEntry[] = [];
+  for (const glyph of target.glyphs) {
+    const ch = glyph.char || String.fromCodePoint(glyph.cp);
+    if (UPPER_RE.test(ch)) upper.push(glyph);
+    else if (LOWER_RE.test(ch)) lower.push(glyph);
+    else if (MARK_RE.test(ch)) marks.push(glyph);
+    else rest.push(glyph);
+  }
+  const sub: GlyphCategoryGroup[] = [];
+  if (upper.length) sub.push({ id: `${scriptId}-uppercase`, label: "Uppercase", glyphs: upper });
+  if (lower.length) sub.push({ id: `${scriptId}-lowercase`, label: "Lowercase", glyphs: lower });
+  if (marks.length) sub.push({ id: `${scriptId}-marks`, label: "Marks", glyphs: marks });
+  if (rest.length) sub.push({ id: `${scriptId}-other`, label: "Other", glyphs: rest });
+  return sub.length ? sub : [target];
+}
+
 function atlasFromEntries(entries: GlyphEntry[], fromFile: boolean, family?: string, faceName?: string): GlyphAtlas {
   const sorted = sortGlyphs(entries);
   const byBlock = new Map<string, GlyphBlock>();
@@ -844,7 +1341,15 @@ function atlasFromEntries(entries: GlyphEntry[], fromFile: boolean, family?: str
     }
     return a.start - b.start || a.end - b.end;
   });
-  return { glyphs: sorted, byFont: sortGlyphsByFont(entries), blocks, fromFile, faceName: faceName || family || "" };
+  const categories = groupGlyphsByCategory(sorted, family);
+  return {
+    glyphs: sorted,
+    byFont: sortGlyphsByFont(entries),
+    blocks,
+    categories,
+    fromFile,
+    faceName: faceName || family || "",
+  };
 }
 
 const cache = new Map<string, GlyphAtlas>();
@@ -882,8 +1387,11 @@ async function buildGlyphAtlas(font: FontRecord): Promise<GlyphAtlas> {
   let buffer: ArrayBuffer | null = null;
 
   try {
-    const { nativeFamilyCmap, nativeCmapFromBytes } = await import("./native-parse");
+    const { nativeFamilyCmap, nativeCmapFromBytes, nativeCmapFromPath } = await import("./native-parse");
     let rows = font.source === "system" ? null : await nativeFamilyCmap(font.family);
+    if (!rows && font.originPath) {
+      rows = await nativeCmapFromPath(font.originPath);
+    }
     if (!rows && font.originPath) {
       const originBuf = await bufferFromOrigin(font.originPath);
       if (originBuf) {
@@ -910,6 +1418,7 @@ async function buildGlyphAtlas(font: FontRecord): Promise<GlyphAtlas> {
           cp: r.cp,
           gid: r.gid,
           name: r.name || "",
+          ...(r.unicodeName ? { unicodeName: r.unicodeName } : {}),
           char: String.fromCodePoint(r.cp),
         }));
       fromFile = true;
@@ -954,15 +1463,19 @@ export function filterGlyphs(
   const q = query.trim();
   if (!q) return glyphs;
   const lower = q.toLowerCase();
-  const hex = q.replace(/^u\+/i, "");
-  const asCp = /^[0-9a-f]+$/i.test(hex) && hex.length <= 6 ? Number.parseInt(hex, 16) : Number.NaN;
+  const isSingleChar = [...q].length === 1;
+  const hasHexPrefix = /^(?:u\+|0x)[0-9a-f]{1,6}$/i.test(q);
+  const rawHex = q.replace(/^(?:u\+|0x)/i, "");
+  const isPureNumericHex = /^[0-9a-f]{4,6}$/i.test(rawHex) && /\d/.test(rawHex);
+  const asCp = (hasHexPrefix || isPureNumericHex) ? Number.parseInt(rawHex, 16) : Number.NaN;
   const list = glyphs.filter((g) => {
-        if (g.char === q || (q.length === 1 && g.char.includes(q))) return true;
-        if (Number.isFinite(asCp) && g.cp === asCp) return true;
-        if (g.name && g.name.toLowerCase().includes(lower)) return true;
-        if (q.length >= 2 && unicodeHex(g.cp).toLowerCase().includes(lower)) return true;
-        if (q.length >= 2 && glyphLabel(g).toLowerCase().includes(lower)) return true;
-        return false;
-      });
+    if (g.char === q || (isSingleChar && g.char.includes(q))) return true;
+    if (Number.isFinite(asCp) && g.cp === asCp) return true;
+    if (g.unicodeName && g.unicodeName.toLowerCase().includes(lower)) return true;
+    if (g.name && g.name.toLowerCase().includes(lower)) return true;
+    if (q.length >= 2 && unicodeHex(g.cp).toLowerCase().includes(lower)) return true;
+    if (q.length >= 2 && glyphLabel(g).toLowerCase().includes(lower)) return true;
+    return false;
+  });
   return order === "font" ? sortGlyphsByFont(list) : sortGlyphs(list);
 }

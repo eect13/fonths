@@ -18,11 +18,18 @@ console.log("  Fonths Local Desktop Preview (live Vite HMR — no installer buil
 console.log("  Press Ctrl+C to stop.");
 console.log("");
 
+const args = process.argv
+  .slice(2)
+  .map((a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a))
+  .join(" ");
+const cmdLine = `"${tauriBin}" dev${args ? ` ${args}` : ""}`;
+
 const child = isWin
-  ? spawn("cmd.exe", ["/d", "/s", "/c", `${tauriBin} dev ${process.argv.slice(2).join(" ")}`.trim()], {
+  ? spawn("cmd.exe", ["/d", "/s", "/c", `"${cmdLine}"`], {
       cwd: root,
       stdio: "inherit",
       env: process.env,
+      windowsVerbatimArguments: true,
     })
   : spawn(tauriBin, ["dev", ...process.argv.slice(2)], {
       cwd: root,

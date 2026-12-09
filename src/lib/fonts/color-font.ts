@@ -1,6 +1,6 @@
 import { toast } from "sonner";
-import type { FontRecord } from "./types";
-import { isEmojiFamily } from "./emoji";
+import type { FontRecord } from "./types.ts";
+import { isEmojiFamily } from "./emoji.ts";
 
 /** OpenType color methods we care about. */
 export type ColorKind = "none" | "colrv0" | "colrv1" | "svg" | "cbdt" | "sbix";
@@ -62,12 +62,17 @@ export function detectColorTables(buffer: ArrayBuffer | Uint8Array): ColorKind[]
   return kinds;
 }
 
-export function primaryColorKind(kinds: ColorKind[], family?: string): ColorKind {
+export function primaryColorKind(
+  kinds: ColorKind[],
+  family?: string,
+  tablesScanned = false,
+): ColorKind {
   if (kinds.includes("colrv1")) return "colrv1";
   if (kinds.includes("svg")) return "svg";
   if (kinds.includes("cbdt")) return "cbdt";
   if (kinds.includes("colrv0")) return "colrv0";
   if (kinds.includes("sbix")) return "sbix";
+  if (tablesScanned) return "none";
   if (family && /color emoji/i.test(family)) return "colrv1";
   if (family && /\bnoto emoji\b/i.test(family)) return "none";
   if (family && isEmojiFamily(family)) return "cbdt";
@@ -100,19 +105,35 @@ export function colorKindLabel(kind: ColorKind) {
  * Card 36: the same-name outline sidecar only exists for catalog emoji fetched from
  * the CDN. Uploaded files are installed exactly as they are, so their note says so.
  */
-export function windowsColorNote(kind: ColorKind, source?: string) {
+function usesCompatOutlinePack(family?: string, source?: string): boolean {
+  if (!family || source === "local") return false;
+  return /color emoji/i.test(family) || isEmojiFamily(family);
+}
+
+export function windowsColorNote(kind: ColorKind, source?: string, family?: string) {
   if (source === "local") return uploadedColorNote(kind);
+  const compatPack = usesCompatOutlinePack(family, source);
   switch (kind) {
     case "colrv1":
-      return "Previewed in full color here. Word on Windows 11 supports COLRv1 color; Adobe prefers OpenType-SVG. Fonths also registers a same-name outline fallback in the Win32 Session Table so legacy apps still type. Pick the family in the font list rather than the emoji picker.";
+      return compatPack
+        ? "Previewed in full color here. Word on Windows 11 supports COLRv1 color; Adobe prefers OpenType-SVG. Fonths also registers a same-name outline fallback in the Win32 Session Table so legacy apps still type. Pick the family in the font list rather than the emoji picker."
+        : "Previewed in full COLRv1 color here. Word and DirectWrite apps on Windows 11 support COLRv1 vector color; older Win32/GDI apps and some Adobe builds draw plain outlines or monochrome fallbacks.";
     case "svg":
-      return "Adobe Illustrator/Photoshop and modern Word support OpenType-SVG color. Fonths also registers an outline fallback in the Win32 Session Table so every app can still set the family.";
+      return compatPack
+        ? "Adobe Illustrator/Photoshop and modern Word support OpenType-SVG color. Fonths also registers an outline fallback in the Win32 Session Table so every app can still set the family."
+        : "Adobe Illustrator/Photoshop and modern Word support OpenType-SVG color; Chromium views draw plain monochrome outlines.";
     case "cbdt":
-      return "Modern Word supports CBDT color bitmaps; Adobe and legacy apps use the outline fallback Fonths registers under the same family name.";
+      return compatPack
+        ? "Modern Word supports CBDT color bitmaps; Adobe and legacy apps use the outline fallback Fonths registers under the same family name."
+        : "Modern Word and DirectWrite apps support CBDT color bitmaps; Adobe and legacy GDI apps may render outlines or blanks.";
     case "colrv0":
-      return "Word and most modern Windows apps render COLRv0 color; outlines are always registered as backup.";
+      return compatPack
+        ? "Word and most modern Windows apps render COLRv0 color; outlines are always registered as backup."
+        : "Word, browsers, and most modern Windows apps render COLRv0 layered color; legacy GDI apps draw plain outlines.";
     case "sbix":
-      return "Color on macOS. On Windows, some apps support sbix while Adobe uses the outline fallback we register.";
+      return compatPack
+        ? "Color on macOS. On Windows, some apps support sbix while Adobe uses the outline fallback we register."
+        : "Apple sbix bitmap color format. Supported cleanly on macOS and modern browsers; older Windows apps may fall back or show blanks.";
     default:
       return "";
   }
@@ -203,7 +224,7 @@ export function notifyIfUnusual(
   const kind = colorKindOf(font);
   if (!shouldWarnColor(kind)) return;
   if (!takeColorNotice(font, where)) return;
-  const note = windowsColorNote(kind, font.source);
+  const note = windowsColorNote(kind, font.source, font.family);
   if (!note) return;
   const title =
     where === "glyphs"

@@ -1,6 +1,4 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
-import { AuthProvider } from "@/lib/auth/provider";
-import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { ThemeRoot } from "@/components/font-studio/theme-root";
 import { AppShell } from "@/components/font-studio/app-shell";
 import { THEME_BOOTSTRAP } from "@/lib/theme";
@@ -11,16 +9,11 @@ const APP_NAME = "Fonths";
 
 function Frame() {
   return (
-    <>
-      <PreviewHostBridge />
-      <ThemeRoot>
-        <AuthProvider>
-          <AppShell>
-            <Outlet />
-          </AppShell>
-        </AuthProvider>
-      </ThemeRoot>
-    </>
+    <ThemeRoot>
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </ThemeRoot>
   );
 }
 
@@ -47,8 +40,6 @@ export const Route = createRootRoute({
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       { rel: "preconnect", href: "https://cdn.jsdelivr.net", crossOrigin: "anonymous" },
       { rel: "stylesheet", href: appCss },
-      { rel: "manifest", href: "/__grok/manifest.webmanifest" },
-      { rel: "apple-touch-icon", href: "/__grok/icon-180.png" },
     ],
   }),
   component: () => {

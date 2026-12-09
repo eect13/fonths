@@ -1,0 +1,1249 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Fonths — Zero-RAM Windows Font Manager in Pure Rust</title>
+    <meta
+      name="description"
+      content="Activate, inspect, compare, and organize local typefaces and 1,961 Google Fonts on Windows with 0 MB idle background RAM and 100% pure-Rust Fontations."
+    />
+    <meta property="og:title" content="Fonths 2.12.6 — Zero-RAM Windows Font Manager" />
+    <meta
+      property="og:description"
+      content="Instant HKCU & isolated staged activation, Google Fontations + HarfRust inspection, watched folders, SuperSearch, Google Fonts-style glyph explorer, and verified font cache hygiene."
+    />
+    <meta property="og:image" content="assets/screenshots/library.png" />
+    <meta name="theme-color" content="#0c0c0d" />
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+    <link rel="apple-touch-icon" href="assets/icon-256.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..800;1,9..144,300..800&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="Fonths home">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 32 32"
+            class="brand-mark"
+            aria-hidden="true"
+          >
+            <path
+              fill="currentColor"
+              d="M9 6.4h15.2v3.6h-2l-.4 1H15.6V14.8h5.6v3.2h-5.6V23.4h2.4v2.6H9v-2.6h2.4V10H9z"
+            />
+          </svg>
+          <span class="brand-wordmark">Fonths</span>
+          <span class="version-pill">2.12.6</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#features">Architecture</a>
+          <a href="#tour">Tour</a>
+          <a href="#compare">Compare</a>
+          <a href="#download">Download</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+
+        <div class="header-actions">
+          <button
+            type="button"
+            id="theme-toggle"
+            class="icon-btn"
+            aria-label="Toggle color theme"
+            aria-pressed="false"
+            title="Switch light / dark theme"
+          >
+            <span class="theme-icon-stack" aria-hidden="true">
+              <svg
+                class="lucide theme-icon-sun"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2" />
+                <path d="M12 20v2" />
+                <path d="m4.93 4.93 1.41 1.41" />
+                <path d="m17.66 17.66 1.41 1.41" />
+                <path d="M2 12h2" />
+                <path d="M20 12h2" />
+                <path d="m6.34 17.66-1.41 1.41" />
+                <path d="m19.07 4.93-1.41 1.41" />
+              </svg>
+              <svg
+                class="lucide theme-icon-moon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+              </svg>
+            </span>
+          </button>
+          <a
+            class="ghost-btn"
+            href="https://github.com/eect13/fonths"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <svg
+              class="lucide"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"
+              />
+              <path d="M9 18c-4.51 2-5-2-7-2" />
+            </svg>
+            GitHub
+          </a>
+          <a class="primary-btn" href="#download">
+            <svg
+              class="lucide"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" x2="12" y1="15" y2="3" />
+            </svg>
+            Download
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section id="top" class="hero">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <div class="eyebrow">
+              <span class="live-dot" aria-hidden="true"></span>
+              Tauri v2 · Rust 1.100 · Fontations &amp; HarfRust
+            </div>
+            <h1>
+              Zero-RAM font management,
+              <span class="serif-accent">engineered in Rust.</span>
+            </h1>
+            <p class="hero-lead">
+              Activate Google Fonts and local typefaces across Adobe Photoshop, Illustrator,
+              InDesign, Affinity, CorelDRAW, Figma, and Microsoft Word—without touching
+              <code>C:\Windows\Fonts</code> or leaving background Electron processes consuming RAM.
+            </p>
+
+            <div class="hero-cta">
+              <a
+                class="primary-btn btn-lg"
+                href="https://github.com/eect13/fonths/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <svg
+                  class="lucide"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" x2="12" y1="15" y2="3" />
+                </svg>
+                Download for Windows (x64)
+              </a>
+              <a
+                class="ghost-btn btn-lg"
+                href="https://github.com/eect13/fonths/blob/main/docs/ARCHITECTURE.md"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Read Architecture
+                <svg
+                  class="lucide"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M7 7h10v10" />
+                  <path d="M7 17 17 7" />
+                </svg>
+              </a>
+            </div>
+
+            <dl class="metrics-strip">
+              <div class="metric-item">
+                <dt>Idle Background RAM</dt>
+                <dd>0 MB</dd>
+              </div>
+              <div class="metric-item">
+                <dt>Cold HKCU Adoption</dt>
+                <dd>&lt; 20 ms</dd>
+              </div>
+              <div class="metric-item">
+                <dt>Bundled Google Fonts</dt>
+                <dd>1,961</dd>
+              </div>
+              <div class="metric-item">
+                <dt>Noto Native Specimens</dt>
+                <dd>213</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="hero-visual">
+            <div class="specimen-card" aria-label="Interactive live specimen preview">
+              <div class="specimen-bar">
+                <div class="font-switcher" role="group" aria-label="Specimen typeface">
+                  <button type="button" class="pill-btn is-active" data-font="Fraunces">
+                    Fraunces
+                  </button>
+                  <button type="button" class="pill-btn" data-font="Instrument Serif">
+                    Instrument Serif
+                  </button>
+                  <button type="button" class="pill-btn" data-font="Space Grotesk">
+                    Space Grotesk
+                  </button>
+                  <button type="button" class="pill-btn" data-font="JetBrains Mono">
+                    JetBrains Mono
+                  </button>
+                  <button
+                    type="button"
+                    id="spec-italic"
+                    class="pill-btn italic-btn"
+                    aria-pressed="false"
+                    title="Toggle italic"
+                  >
+                    I
+                  </button>
+                </div>
+                <div class="specimen-sliders">
+                  <label>
+                    <span>Weight <strong id="spec-weight-val">500</strong></span>
+                    <input id="spec-weight" type="range" min="300" max="800" step="10" value="500" />
+                  </label>
+                  <label>
+                    <span>Size <strong id="spec-size-val">35px</strong></span>
+                    <input id="spec-size" type="range" min="22" max="54" step="1" value="35" />
+                  </label>
+                </div>
+              </div>
+              <div
+                id="specimen-output"
+                class="specimen-canvas"
+                contenteditable="true"
+                spellcheck="false"
+                aria-label="Editable type specimen"
+              >
+                Sphinx of black quartz, judge my vow — 0123456789
+              </div>
+              <div class="specimen-meta">
+                <span class="live-badge">
+                  <span class="live-dot" aria-hidden="true"></span>
+                  Live · HKCU + gdi-maps
+                </span>
+                <span>Click text to edit · Zero source folder locks</span>
+              </div>
+            </div>
+
+            <figure class="app-frame">
+              <div class="frame-chrome">
+                <span class="frame-chrome-left">
+                  <span class="frame-dots" aria-hidden="true">
+                    <i></i><i></i><i></i>
+                  </span>
+                  <span class="frame-title">Fonths 2.12.6 — Library</span>
+                </span>
+                <button
+                  type="button"
+                  class="expand-btn"
+                  data-lightbox-src="assets/screenshots/library.png"
+                  data-lightbox-title="Fonths 2.12.6 — Library & Instant Activation"
+                >
+                  <svg
+                    class="lucide"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="15 3 21 3 21 9" />
+                    <polyline points="9 21 3 21 3 15" />
+                    <line x1="21" x2="14" y1="3" y2="10" />
+                    <line x1="3" x2="10" y1="21" y2="14" />
+                  </svg>
+                  Expand
+                </button>
+              </div>
+              <button
+                type="button"
+                class="frame-image-btn"
+                data-lightbox-src="assets/screenshots/library.png"
+                data-lightbox-title="Fonths 2.12.6 — Library & Instant Activation"
+                aria-label="Expand Library screenshot"
+              >
+                <img
+                  src="assets/screenshots/library.png"
+                  alt="Fonths Library workspace showing typeface previews, activation switches, and filters"
+                  loading="eager"
+                />
+              </button>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="section">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">Architecture</span>
+            <h2>Six engineering pillars under the hood</h2>
+            <p>
+              Designed for heavy desktop typography workflows where file locks, GDI honesty, and
+              script fidelity matter.
+            </p>
+          </div>
+
+          <div class="pillars-grid">
+            <article class="pillar-card">
+              <div class="pillar-head">
+                <span class="icon-tile" aria-hidden="true">
+                  <svg
+                    class="lucide"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"
+                    />
+                  </svg>
+                </span>
+                <span class="pillar-tag">0 MB IDLE RAM</span>
+              </div>
+              <h3>Zero-RAM Instant Activation</h3>
+              <p>
+                Registers active families via per-user
+                <code>HKCU\...\Fonts</code> backed by isolated copies in
+                <code>%LOCALAPPDATA%\Fonths\gdi-maps</code>. Close Fonths anytime and fonts stay
+                live—reopen adopts in under 20 ms, with optional Tray Daemon and Session-Only modes.
+              </p>
+            </article>
+
+            <article class="pillar-card">
+              <div class="pillar-head">
+                <span class="icon-tile" aria-hidden="true">
+                  <svg
+                    class="lucide"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <rect width="16" height="16" x="4" y="4" rx="2" />
+                    <rect width="6" height="6" x="9" y="9" rx="1" />
+                    <path d="M15 2v2" />
+                    <path d="M15 20v2" />
+                    <path d="M2 15h2" />
+                    <path d="M2 9h2" />
+                    <path d="M20 15h2" />
+                    <path d="M20 9h2" />
+                    <path d="M9 2v2" />
+                    <path d="M9 20v2" />
+                  </svg>
+                </span>
+                <span class="pillar-tag">FONTATIONS + HARFRUST</span>
+              </div>
+              <h3>Pure-Rust Shaping Engine</h3>
+              <p>
+                Reads SFNT tables, variable axes (<code>fvar</code>, <code>STAT</code>,
+                <code>opsz</code>), metrics, and OpenType GSUB/GPOS features natively in Rust via
+                <code>read-fonts</code>, <code>skrifa</code>, <code>harfrust</code>, and
+                <code>tiny-skia</code> over a zero-copy <code>font://</code> protocol.
+              </p>
+            </article>
+
+            <article class="pillar-card">
+              <div class="pillar-head">
+                <span class="icon-tile" aria-hidden="true">
+                  <svg
+                    class="lucide"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+                    <path d="M2 12h20" />
+                  </svg>
+                </span>
+                <span class="pillar-tag">1,961 FAMILIES · 213 NOTO</span>
+              </div>
+              <h3>Google Fonts &amp; All Noto Scripts</h3>
+              <p>
+                Enriched with 23 canonical typographic tags separating cursive
+                <em>Script</em> from <em>Handwritten</em>, <em>Blackletter</em>, <em>Brush</em>,
+                <em>Pixel</em>, <em>Retro</em>, and <em>Icons</em>. Conditional ETag/304 updates,
+                upright dual-VF defaults, and native specimens across all 213 Noto families.
+              </p>
+            </article>
+
+            <article class="pillar-card">
+              <div class="pillar-head">
+                <span class="icon-tile" aria-hidden="true">
+                  <svg
+                    class="lucide"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v.5"
+                    />
+                    <path d="M12 10v4h4" />
+                    <path d="m12 14 1.535-1.605a5 5 0 0 1 8 1.5" />
+                    <path d="M22 22v-4h-4" />
+                    <path d="m22 18-1.535 1.605a5 5 0 0 1-8-1.5" />
+                  </svg>
+                </span>
+                <span class="pillar-tag">IN-PLACE · LOSSLESS WOFF2</span>
+              </div>
+              <h3>Watched Folders &amp; SFNT Unpack</h3>
+              <p>
+                Keep external folders strictly in place with parallel <code>rayon</code> scans and
+                SHA-256 <code>mtime</code> guards. Preserves narrow/condensed/book cuts, unpacks
+                WOFF/WOFF2 losslessly (<code>wuff</code>), and prioritizes
+                <code>TTF &gt; OTF &gt; TTC &gt; WOFF2 &gt; WOFF</code>.
+              </p>
+            </article>
+
+            <article class="pillar-card">
+              <div class="pillar-head">
+                <span class="icon-tile" aria-hidden="true">
+                  <svg
+                    class="lucide"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <line x1="21" x2="14" y1="4" y2="4" />
+                    <line x1="10" x2="3" y1="4" y2="4" />
+                    <line x1="21" x2="12" y1="12" y2="12" />
+                    <line x1="8" x2="3" y1="12" y2="12" />
+                    <line x1="21" x2="16" y1="20" y2="20" />
+                    <line x1="12" x2="3" y1="20" y2="20" />
+                    <line x1="14" x2="14" y1="2" y2="6" />
+                    <line x1="8" x2="8" y1="10" y2="14" />
+                    <line x1="16" x2="16" y1="18" y2="22" />
+                  </svg>
+                </span>
+                <span class="pillar-tag">INSPECTOR · GLYPHS</span>
+              </div>
+              <h3>SuperSearch &amp; Glyph Explorer</h3>
+              <p>
+                Query metrics with <code>xh:</code>, <code>contrast:</code>, <code>weight:</code>,
+                <code>opsz:</code>, and <code>ot:</code>, dock the sticky Inspector, pair type in the
+                Playground, browse Google Fonts-grouped Glyphs, audit SHA-256 duplicates, and apply
+                non-destructive Metadata Lookup fixes.
+              </p>
+            </article>
+
+            <article class="pillar-card">
+              <div class="pillar-head">
+                <span class="icon-tile" aria-hidden="true">
+                  <svg
+                    class="lucide"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+                    />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                </span>
+                <span class="pillar-tag">VERIFIED PROVIDERS ONLY</span>
+              </div>
+              <h3>Honest Font Cache Hygiene</h3>
+              <p>
+                3-tier (Minimal / Standard / Deep Safe) scanner strictly scoped to verified cache
+                locations: <strong>Fonths staged <code>gdi-maps</code></strong>,
+                <strong>Adobe CoolType / TypeSupport / TypeSpt / CoreSync</strong>,
+                <strong>Microsoft <code>FontCache</code></strong>, and prompted Restart Manager
+                checks for the Windows Font Cache Service.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="tour" class="section section-alt">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">Workspace Tour</span>
+            <h2>Every workflow in one native window</h2>
+            <p>Switch views below or click any screenshot to inspect it full size.</p>
+          </div>
+
+          <div class="tour-shell">
+            <div class="tour-tabs" role="tablist" aria-label="Fonths workspace views">
+              <button
+                type="button"
+                role="tab"
+                class="tour-tab is-active"
+                aria-selected="true"
+                data-tour="library"
+              >
+                <svg
+                  class="lucide tour-tab-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m16 6 4 14" />
+                  <path d="M12 6v14" />
+                  <path d="M8 8v12" />
+                  <path d="M4 4v16" />
+                </svg>
+                <span class="tour-tab-copy">
+                  <span class="tour-tab-title">Library</span>
+                  <span class="tour-tab-sub">Virtual scroll &amp; instant switches</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                class="tour-tab"
+                aria-selected="false"
+                data-tour="inspector"
+              >
+                <svg
+                  class="lucide tour-tab-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <line x1="21" x2="14" y1="4" y2="4" />
+                  <line x1="10" x2="3" y1="4" y2="4" />
+                  <line x1="21" x2="12" y1="12" y2="12" />
+                  <line x1="8" x2="3" y1="12" y2="12" />
+                  <line x1="21" x2="16" y1="20" y2="20" />
+                  <line x1="12" x2="3" y1="20" y2="20" />
+                  <line x1="14" x2="14" y1="2" y2="6" />
+                  <line x1="8" x2="8" y1="10" y2="14" />
+                  <line x1="16" x2="16" y1="18" y2="22" />
+                </svg>
+                <span class="tour-tab-copy">
+                  <span class="tour-tab-title">Sticky Inspector</span>
+                  <span class="tour-tab-sub">Sample, Weights, OpenType &amp; Custom</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                class="tour-tab"
+                aria-selected="false"
+                data-tour="playground"
+              >
+                <svg
+                  class="lucide tour-tab-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 19H5c-1 0-2-1-2-2V7c0-1 1-2 2-2h3" />
+                  <path d="M16 5h3c1 0 2 1 2 2v10c0 1-1 2-2 2h-3" />
+                  <line x1="12" x2="12" y1="4" y2="20" />
+                </svg>
+                <span class="tour-tab-copy">
+                  <span class="tour-tab-title">Playground</span>
+                  <span class="tour-tab-sub">Multi-specimen pairing studio</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                class="tour-tab"
+                aria-selected="false"
+                data-tour="smart-import"
+              >
+                <svg
+                  class="lucide tour-tab-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1"
+                  />
+                  <path d="M2 13h10" />
+                  <path d="m9 16 3-3-3-3" />
+                </svg>
+                <span class="tour-tab-copy">
+                  <span class="tour-tab-title">Smart Import</span>
+                  <span class="tour-tab-sub">Variable &amp; static face checklist</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                class="tour-tab"
+                aria-selected="false"
+                data-tour="duplicates"
+              >
+                <svg
+                  class="lucide tour-tab-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                </svg>
+                <span class="tour-tab-copy">
+                  <span class="tour-tab-title">Duplicates</span>
+                  <span class="tour-tab-sub">SHA-256 &amp; system overlap audit</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                class="tour-tab"
+                aria-selected="false"
+                data-tour="settings"
+              >
+                <svg
+                  class="lucide tour-tab-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+                  />
+                  <path d="m9 12 2 2 4-4" />
+                </svg>
+                <span class="tour-tab-copy">
+                  <span class="tour-tab-title">Diagnostics &amp; Cache</span>
+                  <span class="tour-tab-sub">HKCU health &amp; verified cleanup</span>
+                </span>
+              </button>
+            </div>
+
+            <div class="tour-stage">
+              <div class="tour-caption-bar">
+                <div>
+                  <div id="tour-caption-title" class="tour-caption-title">
+                    Library — Virtualized Specimen Grid &amp; Instant Activation
+                  </div>
+                  <p id="tour-caption-desc" class="tour-caption-desc">
+                    Instant preview rendering with bounded concurrency, SuperSearch technical
+                    filters, and honest Live vs. Settled vs. Library badges.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  id="tour-expand-btn"
+                  class="expand-btn"
+                  data-lightbox-src="assets/screenshots/library.png"
+                  data-lightbox-title="Library — Virtualized Specimen Grid & Instant Activation"
+                >
+                  <svg
+                    class="lucide"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="15 3 21 3 21 9" />
+                    <polyline points="9 21 3 21 3 15" />
+                    <line x1="21" x2="14" y1="3" y2="10" />
+                    <line x1="3" x2="10" y1="21" y2="14" />
+                  </svg>
+                  Expand
+                </button>
+              </div>
+              <div class="tour-image-wrap">
+                <button
+                  type="button"
+                  id="tour-image-trigger"
+                  class="frame-image-btn"
+                  data-lightbox-src="assets/screenshots/library.png"
+                  data-lightbox-title="Library — Virtualized Specimen Grid & Instant Activation"
+                  aria-label="Expand current tour screenshot"
+                >
+                  <img
+                    id="tour-image"
+                    src="assets/screenshots/library.png"
+                    alt="Fonths Library view screenshot"
+                  />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="compare" class="section">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">Comparison</span>
+            <h2>How Fonths stacks up</h2>
+          </div>
+
+          <div class="table-wrap">
+            <table class="compare-table">
+              <thead>
+                <tr>
+                  <th>Architecture Dimension</th>
+                  <th>FontBase</th>
+                  <th>MainType</th>
+                  <th>NexusFont</th>
+                  <th class="col-fonths">Fonths 2.12.6</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Runtime &amp; Engine</td>
+                  <td>Electron (Chromium + Node.js)</td>
+                  <td>Native C++ / <code>FmsService</code></td>
+                  <td>Delphi / Win32</td>
+                  <td class="col-fonths">
+                    <span class="check-inline">
+                      <svg
+                        class="lucide"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M20 6 9 17l-5-5" />
+                      </svg>
+                      Tauri v2 + Pure-Rust Fontations &amp; HarfRust
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td>Idle Background RAM</td>
+                  <td>~150–300+ MB open</td>
+                  <td>Persistent Windows service</td>
+                  <td>Tray Win32 app</td>
+                  <td class="col-fonths">
+                    <span class="check-inline">
+                      <svg
+                        class="lucide"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M20 6 9 17l-5-5" />
+                      </svg>
+                      0 MB RAM default (&lt; 20 ms HKCU adopt)
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td>Source File Locking</td>
+                  <td>Direct file activation</td>
+                  <td>Vault-managed activation</td>
+                  <td>Direct <code>AddFontResourceExW</code></td>
+                  <td class="col-fonths">
+                    <span class="check-inline">
+                      <svg
+                        class="lucide"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M20 6 9 17l-5-5" />
+                      </svg>
+                      Isolated <code>gdi-maps</code> copies prevent locks
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td>Google Fonts Integration</td>
+                  <td>Bundled sync folder</td>
+                  <td>Manual sync</td>
+                  <td>None built in</td>
+                  <td class="col-fonths">
+                    <span class="check-inline">
+                      <svg
+                        class="lucide"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M20 6 9 17l-5-5" />
+                      </svg>
+                      1,961 official families (567 VF), ETag/304 sync
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td>OpenType &amp; Glyphs</td>
+                  <td>Basic character grid</td>
+                  <td>Character map</td>
+                  <td>Basic glyph viewer</td>
+                  <td class="col-fonths">
+                    <span class="check-inline">
+                      <svg
+                        class="lucide"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M20 6 9 17l-5-5" />
+                      </svg>
+                      Pure-Rust <code>skrifa</code> cmap + Google-style groups
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td>Cache Hygiene</td>
+                  <td>Manual app cache</td>
+                  <td>Vault cache only</td>
+                  <td>Not included</td>
+                  <td class="col-fonths">
+                    <span class="check-inline">
+                      <svg
+                        class="lucide"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M20 6 9 17l-5-5" />
+                      </svg>
+                      Verified Fonths / Adobe / Microsoft caches
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="download" class="section section-alt">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">Get Fonths 2.12.6</span>
+            <h2>Windows x64 Installers &amp; Source Build</h2>
+            <p>
+              Requires Windows 10 or Windows 11 (x64) with Microsoft Edge WebView2 Runtime (embedded
+              bootstrapper included if absent).
+            </p>
+          </div>
+
+          <div class="download-grid">
+            <div class="download-card is-featured">
+              <div class="download-badge">
+                <svg
+                  class="lucide"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+                Recommended · NSIS Setup
+              </div>
+              <h3>Fonths Windows Setup (<code>.exe</code>)</h3>
+              <p>
+                Per-machine installer (<code>Fonths_2.12.6_x64-setup.exe</code>) with clean
+                uninstall hooks that unload active session keys and remove staged
+                <code>gdi-maps</code> while leaving <code>Documents\Fonths</code> untouched.
+              </p>
+              <a
+                class="primary-btn"
+                href="https://github.com/eect13/fonths/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <svg
+                  class="lucide"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" x2="12" y1="15" y2="3" />
+                </svg>
+                Download Setup from Releases
+              </a>
+            </div>
+
+            <div class="download-card">
+              <div class="download-badge">Enterprise · MSI Package</div>
+              <h3>Fonths Windows Installer (<code>.msi</code>)</h3>
+              <p>
+                Standard WiX MSI bundle (<code>Fonths_2.12.6_x64_en-US.msi</code>) suitable for
+                managed workstations or silent deployment, alongside standalone
+                <code>fonths.exe</code> builds.
+              </p>
+              <a
+                class="ghost-btn"
+                href="https://github.com/eect13/fonths/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Browse All Release Assets
+                <svg
+                  class="lucide"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M7 7h10v10" />
+                  <path d="M7 17 17 7" />
+                </svg>
+              </a>
+            </div>
+          </div>
+
+          <div class="cli-card">
+            <div class="cli-head">
+              <span>Build &amp; Preview Locally (Node 22+ &amp; Rust 1.100+)</span>
+              <button type="button" id="copy-cli-btn" class="ghost-btn btn-sm">
+                <svg
+                  class="lucide"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                </svg>
+                <span id="copy-cli-label">Copy commands</span>
+              </button>
+            </div>
+            <pre id="cli-snippet"><code>git clone https://github.com/eect13/fonths.git
+cd fonths
+npm install
+npm run preview:desktop   # Launch live Tauri desktop app</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <section id="faq" class="section">
+        <div class="container faq-container">
+          <div class="section-head">
+            <span class="section-kicker">Honest Answers</span>
+            <h2>Frequently Asked Questions</h2>
+          </div>
+
+          <div class="faq-list">
+            <details open>
+              <summary>
+                <span>Does Fonths copy fonts into <code>C:\Windows\Fonts</code>?</span>
+                <svg
+                  class="lucide faq-chevron"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </summary>
+              <p>
+                No. Fonths explicitly refuses registering or installing inside
+                <code>C:\Windows\Fonts</code>. Active fonts live in your user session via
+                <code>HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts</code> and isolated
+                staging copies in <code>%LOCALAPPDATA%\Fonths\gdi-maps</code>. Your original font
+                files in Watched Folders or <code>Documents\Fonths</code> stay clean and unlocked.
+              </p>
+            </details>
+
+            <details>
+              <summary>
+                <span>How does Zero-RAM Instant mode stay active with 0 MB RAM?</span>
+                <svg
+                  class="lucide faq-chevron"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </summary>
+              <p>
+                Windows natively loads per-user <code>HKCU\...\Fonts</code> entries across
+                applications (Adobe Creative Cloud, Affinity, CorelDRAW, Figma, Word) without
+                requiring Fonths to remain running in memory. When you reopen Fonths, it adopts the
+                live registry session in under 20 ms. Clicking <strong>Deactivate All</strong> or
+                uninstalling cleanly removes those temporary session keys.
+              </p>
+            </details>
+
+            <details>
+              <summary>
+                <span>Which application font caches does Font Cache Hygiene clean?</span>
+                <svg
+                  class="lucide faq-chevron"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </summary>
+              <p>
+                Only caches verified directly on Windows:
+                <strong>Fonths staged <code>gdi-maps</code> + stale HKCU keys</strong>,
+                <strong>Adobe (<code>AdobeFnt*.lst</code>, <code>CT Font Cache</code>,
+                <code>TypeSupport</code>, <code>TypeSpt</code>, <code>CoreSync</code>)</strong>,
+                and <strong>Microsoft <code>%LOCALAPPDATA%\Microsoft\FontCache</code></strong>
+                (plus optional Restart Manager-checked restarts of the Windows Font Cache Service).
+                Fonths never claims to clean third-party apps it does not genuinely clean.
+              </p>
+            </details>
+
+            <details>
+              <summary>
+                <span>Why might Windows SmartScreen prompt on the first launch?</span>
+                <svg
+                  class="lucide faq-chevron"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </summary>
+              <p>
+                Open-source builds are distributed unsigned without a paid EV code signing
+                certificate. You can inspect the full source code, verify checksums, or compile
+                locally with <code>npm run desktop:build</code>.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 32 32"
+            class="brand-mark"
+            aria-hidden="true"
+          >
+            <path
+              fill="currentColor"
+              d="M9 6.4h15.2v3.6h-2l-.4 1H15.6V14.8h5.6v3.2h-5.6V23.4h2.4v2.6H9v-2.6h2.4V10H9z"
+            />
+          </svg>
+          <span>Fonths 2.12.6</span>
+          <span class="footer-sep">·</span>
+          <span>MIT License</span>
+        </div>
+        <div class="footer-links">
+          <a
+            href="https://github.com/eect13/fonths"
+            target="_blank"
+            rel="noopener noreferrer"
+          >Repository</a>
+          <a
+            href="https://github.com/eect13/fonths/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+          >Releases</a>
+          <a
+            href="https://github.com/eect13/fonths/blob/main/docs/ARCHITECTURE.md"
+            target="_blank"
+            rel="noopener noreferrer"
+          >Architecture</a>
+          <a
+            href="https://github.com/eect13/fonths/blob/main/docs/CHANGELOG.md"
+            target="_blank"
+            rel="noopener noreferrer"
+          >Changelog</a>
+          <a
+            href="https://github.com/eect13/fonths/blob/main/SECURITY.md"
+            target="_blank"
+            rel="noopener noreferrer"
+          >Security</a>
+        </div>
+      </div>
+    </footer>
+
+    <div
+      id="lightbox"
+      class="lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="lightbox-title"
+      hidden
+    >
+      <div class="lightbox-dialog">
+        <div class="lightbox-head">
+          <span id="lightbox-title">Fonths Screenshot</span>
+          <button type="button" id="lightbox-close" class="icon-btn" aria-label="Close preview">
+            <svg
+              class="lucide"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="lightbox-body">
+          <img id="lightbox-image" src="assets/screenshots/library.png" alt="Expanded Fonths preview" />
+        </div>
+      </div>
+    </div>
+
+    <script src="app.js" defer></script>
+  </body>
+</html>

@@ -136,8 +136,36 @@ fn take_cdn_refresh_pending(key: &str) -> bool {
     bulk()
         .cdn_refresh_pending
         .lock()
-        .map(|mut pending| pending.remove(key))
+        .map(|mut pending| pending.remove(&key.trim().to_lowercase()))
         .unwrap_or(false)
+}
+
+pub(super) fn is_cdn_refresh_pending(family: &str) -> bool {
+    let key = family.trim().to_lowercase();
+    if key.is_empty() {
+        return false;
+    }
+    bulk()
+        .cdn_refresh_pending
+        .lock()
+        .map(|pending| pending.contains(&key))
+        .unwrap_or(false)
+}
+
+pub(super) fn clear_cdn_refresh_pending(family: &str) {
+    let key = family.trim().to_lowercase();
+    if key.is_empty() {
+        return;
+    }
+    if let Ok(mut pending) = bulk().cdn_refresh_pending.lock() {
+        pending.remove(&key);
+    }
+}
+
+pub(super) fn clear_all_cdn_refresh_pending() {
+    if let Ok(mut pending) = bulk().cdn_refresh_pending.lock() {
+        pending.clear();
+    }
 }
 
 pub fn accept_new_families(families: Vec<String>) -> Vec<String> {
@@ -320,9 +348,11 @@ pub fn download_family(
     // c263: heal first, then one register — Add-then-heal-then-re-Add loaded faces twice.
     let mut existing = 0usize;
     let cdn_refresh = take_cdn_refresh_pending(&key);
-    if !cdn_refresh && !fix_first && !bust && !clear_sans_needs_heal && family_is_ready(app, family) {
+    let force_refetch = bust || cdn_refresh;
+    if !force_refetch && !fix_first && !clear_sans_needs_heal && family_is_ready(app, family) {
         // Complete folders: Google intent may still pull missing catalog VF + name heal.
         // Fontsource intent must not call Google CSS2 / desktop VF ensure.
+        // Aggregate: return `heal` to caller (do not emit per family — toast storm).
         let mut heal = HealStats::default();
         if matches!(intent_early, FetchIntent::Google) {
             let (_, h) = ensure_catalog_variable_faces(app, client, family);
@@ -360,7 +390,7 @@ pub fn download_family(
     // Google CSS unicode-range / latin stubs in the planned set.
     let (mut google_wrote, mut google_listed, mut google_var_files, mut heal) =
         if matches!(intent, FetchIntent::Google) && !is_noto_color_emoji_family(family, &slug) {
-            fetch_google_family_faces_to_dir(client, family, &slug, &root)
+            fetch_google_family_faces_to_dir(client, family, &slug, &root, force_refetch)
         } else {
             (0, Vec::new(), Vec::new(), HealStats::default())
         };
@@ -696,6 +726,9 @@ pub fn download_family(
             write_expected_faces(&root, clear_sans_intel_planned_count());
         }
         if planned == 0 && total > 0 && intact_for_complete > 0 {
+            if matches!(intent, FetchIntent::Google) {
+                stamp_cdn_revision_if_known(&root, family);
+            }
             heal.add(heal_family_google_names(app, family, false));
             Ok((total, heal))
         } else if planned == 0 {
@@ -801,7 +834,9 @@ pub fn drain_download_queue(
             p.running = true;
         }
         emit_progress(&app);
-        let already = family_is_ready(&app, &family) && !state.bust.load(Ordering::SeqCst);
+        let already = family_is_ready(&app, &family)
+            && !state.bust.load(Ordering::SeqCst)
+            && !is_cdn_refresh_pending(&family);
         let result = if already {
             // Already-complete: Google intent may pull missing catalog vars + heal names.
             // Fontsource intent must not hit Google CSS2 / desktop VF ensure.
@@ -2027,6 +2062,7 @@ pub async fn cancel_google_downloads(app: AppHandle) -> Result<(), String> {
     if let Ok(mut queued) = state.queued.lock() {
         queued.clear();
     }
+    clear_all_cdn_refresh_pending();
     if let Ok(mut p) = state.progress.lock() {
         p.paused = false;
         // Docs refresh has its own label. Only stamp Stopping… when Activate/download owns the bar.
@@ -2075,6 +2111,9 @@ pub fn drop_google_download_families(families: Vec<String>) -> Result<u32, Strin
         for key in &keys {
             intents.remove(key);
         }
+    }
+    for key in &keys {
+        clear_cdn_refresh_pending(key);
     }
     if let Ok(mut denied) = state.denied.lock() {
         for key in &keys {

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import {
   clampMenuPosition,
   closeContextMenu,
@@ -98,7 +99,7 @@ export function AppContextMenu() {
           >
             {entry.icon ? <span className="flex size-3.5 shrink-0 items-center justify-center">{entry.icon}</span> : null}
             <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-            {entry.checked ? <span className="text-[11px] font-semibold text-primary">✓</span> : null}
+            {entry.checked ? <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : null}
             {entry.shortcut ? (
               <span className="ml-2 shrink-0 font-mono text-[10px] text-muted-foreground">{entry.shortcut}</span>
             ) : null}

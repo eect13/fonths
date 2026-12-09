@@ -1,12 +1,10 @@
-//! Universal, software-agnostic font cache scanner, cleaner, and live diagnostics snapshot.
+//! Verified, honest font cache scanner, cleaner, and live diagnostics snapshot.
 //!
-//! Designed around a declarative provider registry (`PROVIDERS`) covering:
+//! Covers strictly verified font cache locations:
 //! - Fonths' own orphaned `gdi-maps` stage files + stale HKCU session registry entries
-//! - Adobe Creative Apps (`AdobeFnt*.lst`, CoolType `CT Font Cache`, `FontFeaturePinUI`, safe CoreSync indexes)
-//! - Figma Desktop (`FontCache` / `font_cache` files)
-//! - Affinity Suite (Designer / Photo / Publisher temporary font cache files)
-//! - CorelDRAW & Corel Font Manager (`FontCache` / `FontNav` cache files)
-//! - Microsoft Office & LibreOffice font cache files
+//! - Adobe Creative Apps (`AdobeFnt*.lst`, CoolType `CT Font Cache`, `FontFeaturePinUI`, `TypeSupport` / `TypeSpt`, safe CoreSync/Typekit indexes)
+//! - Microsoft User FontCache (`%LOCALAPPDATA%\Microsoft\FontCache` DirectWrite / Office `.dat`/`.cache`/`.bin` indexes; never `.ttf`/`.otf`)
+//! - Windows Font Cache Service (`FontCache`, restarted only via explicit user-confirmed action)
 //!
 //! Safety invariants:
 //! - Never modifies `C:\Windows\Fonts`, `%SYSTEMROOT%\Fonts`, or user Documents folders.
@@ -224,7 +222,8 @@ fn match_adobe_cache(path: &Path, name_lower: &str, scope: CacheCleanScope) -> b
     }
     if (full.contains("\\ct font cache")
         || full.contains("\\fontfeaturepinui")
-        || full.contains("\\typesupport"))
+        || full.contains("\\typesupport")
+        || full.contains("\\typespt"))
         && matches!(
             Path::new(name_lower).extension().and_then(|s| s.to_str()),
             Some("lst" | "cache" | "dat" | "db" | "idx")
@@ -244,63 +243,18 @@ fn match_adobe_cache(path: &Path, name_lower: &str, scope: CacheCleanScope) -> b
     false
 }
 
-fn match_figma_cache(path: &Path, name_lower: &str, scope: CacheCleanScope) -> bool {
+fn match_microsoft_fontcache(path: &Path, name_lower: &str, scope: CacheCleanScope) -> bool {
     if !scope.includes(CacheCleanScope::Standard) || has_font_binary_ext(name_lower) {
         return false;
     }
     let full = path_lower(path);
-    if !full.contains("\\figma\\") {
-        return false;
-    }
-    let in_font_cache_dir = full.contains("\\fontcache") || full.contains("\\font_cache");
-    let has_cache_name = name_lower.contains("fontcache") || name_lower.contains("font_cache");
-    if !in_font_cache_dir && !has_cache_name {
+    if !full.contains("\\microsoft\\fontcache") {
         return false;
     }
     matches!(
         Path::new(name_lower).extension().and_then(|s| s.to_str()),
-        None | Some("dat" | "bin" | "cache" | "db" | "lst" | "json")
+        Some("dat" | "cache" | "bin")
     )
-}
-
-fn match_affinity_cache(path: &Path, name_lower: &str, scope: CacheCleanScope) -> bool {
-    if !scope.includes(CacheCleanScope::Standard) || has_font_binary_ext(name_lower) {
-        return false;
-    }
-    let full = path_lower(path);
-    (full.contains("\\affinity\\") || full.contains("\\.affinity\\"))
-        && full.contains("\\temp\\")
-        && (name_lower.contains("font") || name_lower.contains("typeface"))
-}
-
-fn match_corel_cache(path: &Path, name_lower: &str, scope: CacheCleanScope) -> bool {
-    if !scope.includes(CacheCleanScope::Standard) || has_font_binary_ext(name_lower) {
-        return false;
-    }
-    let full = path_lower(path);
-    full.contains("\\corel\\")
-        && (name_lower.contains("fontcache") || name_lower.contains("fontnav"))
-        && matches!(
-            Path::new(name_lower).extension().and_then(|s| s.to_str()),
-            Some("cache" | "dat" | "db" | "lst")
-        )
-}
-
-fn match_office_cache(path: &Path, name_lower: &str, scope: CacheCleanScope) -> bool {
-    if !scope.includes(CacheCleanScope::Standard) || has_font_binary_ext(name_lower) {
-        return false;
-    }
-    let full = path_lower(path);
-    if full.contains("\\microsoft\\fontcache") {
-        return matches!(
-            Path::new(name_lower).extension().and_then(|s| s.to_str()),
-            Some("dat" | "cache" | "bin")
-        );
-    }
-    if full.contains("\\libreoffice\\") && full.contains("\\cache\\") {
-        return name_lower.contains("font");
-    }
-    false
 }
 
 const PROVIDERS: &[CacheProviderSpec] = &[
@@ -323,32 +277,11 @@ const PROVIDERS: &[CacheProviderSpec] = &[
         matcher: match_adobe_cache,
     },
     CacheProviderSpec {
-        id: "figma",
-        label: "Figma Desktop",
+        id: "microsoft-fontcache",
+        label: "Microsoft User FontCache (DirectWrite / Office)",
         min_scope: CacheCleanScope::Standard,
-        process_names: &["figma.exe", "figma_agent.exe"],
-        matcher: match_figma_cache,
-    },
-    CacheProviderSpec {
-        id: "affinity",
-        label: "Affinity Suite (Photo / Designer / Publisher)",
-        min_scope: CacheCleanScope::Standard,
-        process_names: &["photo.exe", "designer.exe", "publisher.exe"],
-        matcher: match_affinity_cache,
-    },
-    CacheProviderSpec {
-        id: "corel",
-        label: "CorelDRAW & Font Manager",
-        min_scope: CacheCleanScope::Standard,
-        process_names: &["coreldrw.exe", "fontmanager.exe"],
-        matcher: match_corel_cache,
-    },
-    CacheProviderSpec {
-        id: "office-suite",
-        label: "Microsoft Office & LibreOffice",
-        min_scope: CacheCleanScope::Standard,
-        process_names: &["winword.exe", "powerpnt.exe", "excel.exe", "soffice.bin"],
-        matcher: match_office_cache,
+        process_names: &["winword.exe", "powerpnt.exe", "excel.exe"],
+        matcher: match_microsoft_fontcache,
     },
 ];
 
@@ -363,7 +296,6 @@ fn provider_roots(id: &str, elevated: bool) -> Vec<ProviderRoot> {
     let local = env_dir("LOCALAPPDATA");
     let roaming = env_dir("APPDATA");
     let temp = env_dir("TEMP");
-    let profile = env_dir("USERPROFILE");
     match id {
         "adobe" => {
             if let Some(ref d) = local {
@@ -377,53 +309,33 @@ fn provider_roots(id: &str, elevated: bool) -> Vec<ProviderRoot> {
             }
             if elevated {
                 if let Some(pf) = env_dir("ProgramFiles") {
+                    let adobe_common = pf.join("Common Files").join("Adobe");
                     roots.push(ProviderRoot {
-                        path: pf.join("Common Files").join("Adobe").join("TypeSupport"),
+                        path: adobe_common.join("TypeSupport"),
+                        requires_admin: true,
+                    });
+                    roots.push(ProviderRoot {
+                        path: adobe_common.join("TypeSpt"),
                         requires_admin: true,
                     });
                 }
                 if let Some(pf86) = env_dir("ProgramFiles(x86)") {
+                    let adobe_common = pf86.join("Common Files").join("Adobe");
                     roots.push(ProviderRoot {
-                        path: pf86.join("Common Files").join("Adobe").join("TypeSupport"),
+                        path: adobe_common.join("TypeSupport"),
+                        requires_admin: true,
+                    });
+                    roots.push(ProviderRoot {
+                        path: adobe_common.join("TypeSpt"),
                         requires_admin: true,
                     });
                 }
             }
         }
-        "figma" => {
-            if let Some(ref d) = roaming {
-                roots.push(ProviderRoot { path: d.join("Figma"), requires_admin: false });
-            }
-            if let Some(ref d) = local {
-                roots.push(ProviderRoot { path: d.join("Figma"), requires_admin: false });
-            }
-        }
-        "affinity" => {
-            if let Some(ref d) = roaming {
-                roots.push(ProviderRoot { path: d.join("Affinity"), requires_admin: false });
-            }
-            if let Some(ref d) = profile {
-                roots.push(ProviderRoot { path: d.join(".affinity"), requires_admin: false });
-            }
-        }
-        "corel" => {
-            if let Some(ref d) = local {
-                roots.push(ProviderRoot { path: d.join("Corel"), requires_admin: false });
-            }
-            if let Some(ref d) = roaming {
-                roots.push(ProviderRoot { path: d.join("Corel"), requires_admin: false });
-            }
-        }
-        "office-suite" => {
+        "microsoft-fontcache" => {
             if let Some(ref d) = local {
                 roots.push(ProviderRoot {
                     path: d.join("Microsoft").join("FontCache"),
-                    requires_admin: false,
-                });
-            }
-            if let Some(ref d) = roaming {
-                roots.push(ProviderRoot {
-                    path: d.join("LibreOffice").join("4").join("user").join("cache"),
                     requires_admin: false,
                 });
             }
@@ -1120,30 +1032,33 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
 
         let lst = dir.join("TypeSupport").join("CS6").join("AdobeFnt22.lst");
+        let typespt = dir.join("Common Files").join("Adobe").join("TypeSpt").join("AdobeFnt24.lst");
         let ct_cache = dir.join("CT Font Cache").join("FntNames.db");
         let coresync = dir.join("CoreSync").join("Typekit").join("state.db-wal");
         let ttf = dir.join("CoreSync").join("livetype").join("Inter.ttf");
         let preset = dir.join("Presets").join("AdobeFntBrush.lst");
 
         mk_file(&lst);
+        mk_file(&typespt);
         mk_file(&ct_cache);
         mk_file(&coresync);
         mk_file(&ttf);
         mk_file(&preset);
 
         let min_hits = scan_provider_dir(&dir, CacheCleanScope::Minimal, match_adobe_cache, 6);
-        assert_eq!(min_hits.len(), 1);
-        assert!(min_hits[0].0.ends_with("AdobeFnt22.lst"));
+        assert_eq!(min_hits.len(), 2);
+        assert!(min_hits.iter().any(|(p, _)| p.ends_with("AdobeFnt22.lst")));
+        assert!(min_hits.iter().any(|(p, _)| p.ends_with("AdobeFnt24.lst")));
 
         let std_hits = scan_provider_dir(&dir, CacheCleanScope::Standard, match_adobe_cache, 6);
-        assert_eq!(std_hits.len(), 2);
+        assert_eq!(std_hits.len(), 3);
 
         let deep_hits = scan_provider_dir(&dir, CacheCleanScope::Deep, match_adobe_cache, 6);
-        assert_eq!(deep_hits.len(), 3);
+        assert_eq!(deep_hits.len(), 4);
         assert!(!deep_hits.iter().any(|(p, _)| p == &ttf || p == &preset));
 
         let (deleted, freed, failed) = clean_matched_files(&deep_hits);
-        assert_eq!(deleted, 3);
+        assert_eq!(deleted, 4);
         assert_eq!(failed, 0);
         assert!(freed > 0);
         assert!(ttf.is_file(), "font binaries must never be removed");
@@ -1153,35 +1068,36 @@ mod tests {
     }
 
     #[test]
-    fn modular_other_app_matchers_filter_only_safe_font_caches() {
-        let dir = std::env::temp_dir().join(format!("fm-apps-cache-test-{}", std::process::id()));
+    fn microsoft_fontcache_matcher_cleans_indexes_and_preserves_cloud_fonts() {
+        let dir = std::env::temp_dir().join(format!("fm-ms-cache-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
 
-        let figma_cache = dir.join("Figma").join("FontCache").join("v1.bin");
-        let figma_cookies = dir.join("Figma").join("Network").join("Cookies");
-        let aff_temp = dir.join("Affinity").join("Designer").join("1.0").join("temp").join("font_enum.tmp");
-        let aff_brush = dir.join("Affinity").join("Designer").join("1.0").join("user").join("raster_brushes.propcol");
         let office_fc = dir.join("Microsoft").join("FontCache").join("4").join("FontCache-S-1.dat");
+        let ms_cache_bin = dir.join("Microsoft").join("FontCache").join("4").join("Catalog").join("index.cache");
+        let cloud_font = dir.join("Microsoft").join("FontCache").join("4").join("CloudFonts").join("Aptos.ttf");
+        let unrelated = dir.join("Figma").join("FontCache").join("v1.bin");
 
-        mk_file(&figma_cache);
-        mk_file(&figma_cookies);
-        mk_file(&aff_temp);
-        mk_file(&aff_brush);
-        mk_file(&office_fc);
+        for p in [&office_fc, &ms_cache_bin, &cloud_font, &unrelated] {
+            mk_file(p);
+        }
 
-        let fig = scan_provider_dir(&dir, CacheCleanScope::Standard, match_figma_cache, 6);
-        assert_eq!(fig.len(), 1);
-        assert_eq!(fig[0].0, figma_cache);
-
-        let aff = scan_provider_dir(&dir, CacheCleanScope::Standard, match_affinity_cache, 6);
-        assert_eq!(aff.len(), 1);
-        assert_eq!(aff[0].0, aff_temp);
-
-        let off = scan_provider_dir(&dir, CacheCleanScope::Standard, match_office_cache, 6);
-        assert_eq!(off.len(), 1);
-        assert_eq!(off[0].0, office_fc);
+        let hits = scan_provider_dir(&dir, CacheCleanScope::Standard, match_microsoft_fontcache, 6);
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().any(|(p, _)| p == &office_fc));
+        assert!(hits.iter().any(|(p, _)| p == &ms_cache_bin));
+        assert!(!hits.iter().any(|(p, _)| p == &cloud_font || p == &unrelated));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn providers_registry_is_strict_verified_only() {
+        let ids: Vec<&str> = PROVIDERS.iter().map(|p| p.id).collect();
+        assert_eq!(ids, vec!["adobe", "microsoft-fontcache"]);
+        assert!(!ids.contains(&"figma"));
+        assert!(!ids.contains(&"affinity"));
+        assert!(!ids.contains(&"corel"));
+        assert!(!ids.contains(&"office-suite"));
     }
 
     #[test]

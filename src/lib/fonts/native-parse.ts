@@ -7,7 +7,7 @@ import type { SnapshotRow } from "./catalog";
 import type { FontMetrics } from "./types";
 import { CMAP_GLYPH_CAP, shouldUseIpcCmap, shouldUseIpcLayout } from "./wasm-parse";
 
-export type NativeGlyph = { cp: number; gid: number; name: string };
+export type NativeGlyph = { cp: number; gid: number; name: string; unicodeName?: string };
 export type NativeAxis = { tag: string; name: string; min: number; max: number; def: number };
 export type NativeMetrics = {
   upem: number;
@@ -92,6 +92,13 @@ export async function nativeLayoutsFromBytes(buffer: ArrayBuffer): Promise<Nativ
 export async function nativeCmapFromBytes(buffer: ArrayBuffer): Promise<NativeGlyph[] | null> {
   if (!shouldUseIpcCmap(buffer.byteLength)) return null;
   const rows = await invoke<NativeGlyph[]>("parse_font_cmap", { bytes: bytesArg(buffer) });
+  return rows?.length ? rows.slice(0, CMAP_GLYPH_CAP) : null;
+}
+
+export async function nativeCmapFromPath(path: string): Promise<NativeGlyph[] | null> {
+  const clean = path.trim();
+  if (!clean) return null;
+  const rows = await invoke<NativeGlyph[]>("parse_font_cmap_path", { path: clean });
   return rows?.length ? rows.slice(0, CMAP_GLYPH_CAP) : null;
 }
 
@@ -435,6 +442,26 @@ export type ReconcileHkcuResult = {
   pruned: number;
   hkcuEntryCount: number;
 };
+
+export type GoogleIntegrityIssue = {
+  family: string;
+  reason: string;
+  intactFiles: number;
+  corruptFiles: number;
+  brokenFiles: string[];
+};
+
+export type GoogleIntegrityReport = {
+  checkedFamilies: number;
+  checkedFiles: number;
+  healthyFamilies: number;
+  issueCount: number;
+  issues: GoogleIntegrityIssue[];
+};
+
+export async function verifyAllGoogleFiles(): Promise<GoogleIntegrityReport | null> {
+  return invoke<GoogleIntegrityReport>("verify_all_google_files");
+}
 
 export async function scanFontCaches(
   scope: CacheCleanScope = "standard",

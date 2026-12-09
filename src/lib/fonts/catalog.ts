@@ -3,7 +3,8 @@ import snapshot from "./google-catalog.json";
 import googleDirectory from "./google-directory.json";
 import styleMeta from "./google-style.json";
 import { googleFontLicense } from "./license";
-import { guessGoogleColorKind } from "./color-font";
+import { type ColorKind, guessGoogleColorKind } from "./color-font";
+import { isoScriptToKind } from "./scripts";
 import { tagsForGoogleFamily } from "./style-tags";
 import type { FontCategory, FontRecord } from "./types";
 
@@ -57,6 +58,9 @@ export type SnapshotRow = [
   variable: boolean,
   popularity: number,
   tags: string[],
+  colorKind?: ColorKind | null,
+  primaryScript?: string | null,
+  coversLatin?: boolean | null,
 ];
 
 const SEED_BY_FAMILY = new Map(
@@ -72,7 +76,18 @@ export function replaceGoogleDirectory(families: string[]) {
 }
 
 export function snapshotToRecord(row: SnapshotRow): FontRecord {
-  const [family, category, weights, italic, variable, popularity, tags] = row;
+  const [
+    family,
+    category,
+    weights,
+    italic,
+    variable,
+    popularity,
+    tags,
+    rowColorKind,
+    rowPrimaryScript,
+    rowCoversLatin,
+  ] = row;
   const overlay = SEED_BY_FAMILY.get(family);
   const { license, licenseName } = googleFontLicense(family);
   const official = (styleMeta as Record<string, string[]>)[family] ?? [];
@@ -81,6 +96,10 @@ export function snapshotToRecord(row: SnapshotRow): FontRecord {
     ...(overlay?.seed[5] ?? []),
     ...(Array.isArray(tags) ? tags : []),
   ]);
+  const colorKind =
+    rowColorKind && rowColorKind !== "none" ? rowColorKind : guessGoogleColorKind(family);
+  const parsedScript = isoScriptToKind(rowPrimaryScript);
+  const script = parsedScript && parsedScript !== "latin" ? parsedScript : undefined;
   return {
     id: googleFontId(family),
     family,
@@ -96,7 +115,9 @@ export function snapshotToRecord(row: SnapshotRow): FontRecord {
     popularity: overlay ? overlay.index : 400 + popularity,
     license,
     licenseName,
-    colorKind: guessGoogleColorKind(family),
+    colorKind,
+    ...(script ? { script } : {}),
+    ...(typeof rowCoversLatin === "boolean" ? { coversLatin: rowCoversLatin } : {}),
   };
 }
 

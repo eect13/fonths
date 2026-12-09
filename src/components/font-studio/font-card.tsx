@@ -11,14 +11,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Slider } from "@/components/ui/slider";
-import { cssFamilyStack, evictFamilyPreview, loadFont, loadItalicFace, pinCss, unpinCss } from "@/lib/fonts/loader";
+import { cssFamilyStack, evictFamilyPreview, loadFont, loadItalicFace, pinCss, subscribeFontReady, unpinCss } from "@/lib/fonts/loader";
 import { isDesktopShellSync } from "@/lib/desktop/open-fonts";
 import { openActivatedFolder } from "@/lib/fonts/os-activate";
 import { openContextMenu, type ContextMenuEntry } from "@/lib/context-menu-bus";
 import { axesForFont, axisStep, defaultWeightForFont, fontDisplayName, formatFvar, hasRealItalic, isItalicOnlyFace, italicPreviewStyle, previewAxisValues, previewWghtAxis, variationStyle } from "@/lib/fonts/axes";
-import { previewSample } from "@/lib/fonts/emoji";
-import { colorKindOf } from "@/lib/fonts/color-font";
-import { scriptDir, scriptLang } from "@/lib/fonts/scripts";
+import { isEmojiFamily, previewSample } from "@/lib/fonts/emoji";
+import { colorKindLabel, colorKindOf } from "@/lib/fonts/color-font";
+import { scriptBadgeCode, scriptDir, scriptKindOf, scriptLang } from "@/lib/fonts/scripts";
 import { arabicPreviewLines } from "@/lib/fonts/arabic-preview";
 import { ArabicPreviewText } from "./arabic-preview-text";
 import { noteFamilyVisible } from "@/lib/fonts/visible-families";
@@ -94,7 +94,7 @@ const FitSpecimen = memo(function FitSpecimen({
   const [faceTick, setFaceTick] = useState(0);
 
   useEffect(() => {
-    if (!ready || typeof document === "undefined" || !document.fonts?.addEventListener) return;
+    if (!ready) return;
     const fam = String(style.fontFamily ?? "")
       .split(",")[0]
       ?.replace(/^["']|["']$/g, "")
@@ -104,22 +104,7 @@ const FitSpecimen = memo(function FitSpecimen({
     // with no text went true on the first (space) chunk, so the fit never re-ran when
     // the glyph chunks landed. Ask about the specimen text itself.
     const sample = fitKey.slice(0, 64) || " ";
-    let seen = false;
-    const bump = () => {
-      if (seen) return;
-      try {
-        if (document.fonts.check(`24px ${JSON.stringify(fam)}`, sample)) {
-          seen = true;
-          setFaceTick((n) => n + 1);
-        }
-      } catch {
-        /* ignore */
-      }
-    };
-    bump();
-    if (seen) return;
-    document.fonts.addEventListener("loadingdone", bump);
-    return () => document.fonts.removeEventListener("loadingdone", bump);
+    return subscribeFontReady(fam, sample, () => setFaceTick((n) => n + 1));
   }, [ready, style.fontFamily, fitKey]);
 
   useLayoutEffect(() => {
@@ -155,7 +140,7 @@ const FitSpecimen = memo(function FitSpecimen({
         let lo = minFitPx;
         let hi = startSize;
         chosen = lo;
-        for (let step = 0; step < 6; step += 1) {
+        for (let step = 0; step < 4; step += 1) {
           const mid = (lo + hi) * 0.5;
           el.style.fontSize = `${mid}px`;
           if (el.scrollHeight <= budget + 1) {
@@ -174,7 +159,7 @@ const FitSpecimen = memo(function FitSpecimen({
       cancelled = true;
       window.cancelAnimationFrame(raf);
     };
-  }, [ready, loaded, faceTick, fitKey, maxSize, weight, style.fontFamily, style.fontStyle, style.lineHeight, style.letterSpacing, specRef]);
+  }, [ready, loaded, faceTick, fitKey, maxSize, style.fontFamily, style.fontStyle, style.lineHeight, style.letterSpacing, specRef]);
 
   return (
     <p
@@ -189,6 +174,77 @@ const FitSpecimen = memo(function FitSpecimen({
     </p>
   );
 });
+
+type PreloadHandlers = {
+  onEnter: () => void;
+  onLeave: () => void;
+};
+
+type PreloadPool = {
+  io: IntersectionObserver;
+  map: WeakMap<Element, PreloadHandlers>;
+};
+
+type VisPool = {
+  io: IntersectionObserver;
+  map: WeakMap<Element, (visible: boolean) => void>;
+};
+
+const preloadPools = new WeakMap<Element, PreloadPool>();
+const visPools = new WeakMap<Element, VisPool>();
+let fallbackPreloadPool: PreloadPool | null = null;
+let fallbackVisPool: VisPool | null = null;
+
+function getPreloadPool(root: HTMLElement | null): PreloadPool | null {
+  if (typeof IntersectionObserver === "undefined") return null;
+  if (root) {
+    const existing = preloadPools.get(root);
+    if (existing) return existing;
+  } else if (fallbackPreloadPool) {
+    return fallbackPreloadPool;
+  }
+  const map = new WeakMap<Element, PreloadHandlers>();
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const h = map.get(entry.target);
+        if (!h) continue;
+        if (entry.isIntersecting) h.onEnter();
+        else h.onLeave();
+      }
+    },
+    { root, rootMargin: "320px" },
+  );
+  const pool = { io, map };
+  if (root) preloadPools.set(root, pool);
+  else fallbackPreloadPool = pool;
+  return pool;
+}
+
+function getVisPool(root: HTMLElement | null): VisPool | null {
+  if (typeof IntersectionObserver === "undefined") return null;
+  if (root) {
+    const existing = visPools.get(root);
+    if (existing) return existing;
+  } else if (fallbackVisPool) {
+    return fallbackVisPool;
+  }
+  const map = new WeakMap<Element, (visible: boolean) => void>();
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const cb = map.get(entry.target);
+        if (!cb) continue;
+        cb(Boolean(entry.isIntersecting && entry.intersectionRatio >= 0.35));
+      }
+    },
+    { root, rootMargin: "0px", threshold: [0, 0.35] },
+  );
+  const pool = { io, map };
+  if (root) visPools.set(root, pool);
+  else fallbackVisPool = pool;
+  return pool;
+}
 
 export const FontCard = memo(function FontCard({
   font,
@@ -248,39 +304,63 @@ export const FontCard = memo(function FontCard({
     if (!el) return;
     const cssKey = `cover:${font.id}`;
     const root = el.closest("[data-library-scroll]") as HTMLElement | null;
-    // Preload observer: 320px ahead of scroll for smooth specimen CSS preview loading.
-    const io = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry?.isIntersecting) {
-          unpinCss(cssKey);
-          return;
-        }
-        pinCss(cssKey);
-        setReady(true);
+    const preloadPool = getPreloadPool(root);
+    const visPool = getVisPool(root);
+    let dwellTimer: number | null = null;
+    let loadStarted = false;
+
+    const clearDwell = () => {
+      if (dwellTimer !== null) {
+        window.clearTimeout(dwellTimer);
+        dwellTimer = null;
+      }
+    };
+
+    const handleEnter = () => {
+      pinCss(cssKey);
+      setReady(true);
+      const current = fontRef.current;
+      if (current.source === "system") {
+        setLoaded(true);
+        return;
+      }
+      if (loadStarted || dwellTimer !== null) return;
+      dwellTimer = window.setTimeout(() => {
+        dwellTimer = null;
+        loadStarted = true;
         const font = fontRef.current;
-        if (font.source === "system") {
-          setLoaded(true);
-          return;
-        }
         void loadFont(font, "preview").finally(() => setLoaded(true));
-      },
-      { root, rootMargin: "320px" },
-    );
-    // Strict viewport observer: 0px margin + 35% threshold so "Activate visible"
-    // only counts cards the user can genuinely see on screen.
-    const visIo = new IntersectionObserver(
-      ([entry]) => {
-        noteFamilyVisible(font.family, Boolean(entry?.isIntersecting && entry.intersectionRatio >= 0.35));
-      },
-      { root, rootMargin: "0px", threshold: [0, 0.35] },
-    );
-    io.observe(el);
-    visIo.observe(el);
+      }, 60);
+    };
+
+    const handleLeave = () => {
+      clearDwell();
+      unpinCss(cssKey);
+    };
+
+    if (preloadPool) {
+      preloadPool.map.set(el, { onEnter: handleEnter, onLeave: handleLeave });
+      preloadPool.io.observe(el);
+    }
+    if (visPool) {
+      visPool.map.set(el, (visible) => {
+        noteFamilyVisible(font.family, visible);
+      });
+      visPool.io.observe(el);
+    }
+
     return () => {
+      clearDwell();
       noteFamilyVisible(font.family, false);
       unpinCss(cssKey);
-      io.disconnect();
-      visIo.disconnect();
+      if (preloadPool) {
+        preloadPool.map.delete(el);
+        preloadPool.io.unobserve(el);
+      }
+      if (visPool) {
+        visPool.map.delete(el);
+        visPool.io.unobserve(el);
+      }
     };
   }, [font.id, font.family]);
 
@@ -524,6 +604,58 @@ export const FontCard = memo(function FontCard({
       </Badge>
     ) : null;
 
+  const colorKind = colorKindOf(font);
+  const isEmoji =
+    isEmojiFamily(font.family) || font.script === "emoji" || (font.tags ?? []).includes("emoji");
+  const scriptKind = scriptKindOf(font);
+  const scriptCode = scriptBadgeCode(scriptKind);
+  const colorBadge =
+    colorKind !== "none" && isEmoji ? (
+      <Badge
+        variant="outline"
+        className="shrink-0 whitespace-nowrap border-amber-500/40 px-1.5 text-[10px] text-amber-600 dark:text-amber-400"
+        title={colorKindLabel(colorKind)}
+      >
+        Color Emoji
+      </Badge>
+    ) : colorKind !== "none" ? (
+      <Badge
+        variant="outline"
+        className="shrink-0 whitespace-nowrap border-amber-500/40 px-1.5 text-[10px] text-amber-600 dark:text-amber-400"
+        title={colorKindLabel(colorKind)}
+      >
+        Color
+      </Badge>
+    ) : isEmoji ? (
+      <Badge
+        variant="outline"
+        className="shrink-0 whitespace-nowrap px-1.5 text-[10px] text-muted-foreground"
+        title="Monochrome emoji font"
+      >
+        Emoji
+      </Badge>
+    ) : null;
+  const iconsBadge =
+    font.category === "icons" && !isEmoji ? (
+      <Badge
+        variant="outline"
+        className="shrink-0 whitespace-nowrap px-1.5 text-[10px] text-muted-foreground"
+        title="Icon / symbol font"
+      >
+        Icons
+      </Badge>
+    ) : null;
+  const scriptBadge =
+    scriptCode && scriptCode !== "Emoji" && scriptCode !== "★" ? (
+      <Badge
+        variant="outline"
+        className="shrink-0 whitespace-nowrap px-1.5 text-[10px] text-muted-foreground"
+        title={`Primary script: ${scriptKind}`}
+      >
+        {scriptCode}
+      </Badge>
+    ) : null;
+
   // Card 36: Chromium draws OpenType-SVG glyphs as plain outlines — say so on the
   // card with the existing outline Badge, not a new look.
   const svgHint =
@@ -569,6 +701,7 @@ export const FontCard = memo(function FontCard({
         layout === "list" ? "fm-spec-list" : "fm-spec-grid",
         layout !== "list" && isRtlSpecimen && "fm-spec-rtl",
       )}
+      style={{ contain: "layout style" }}
     >
       {specimen}
       {axisPop}
@@ -743,6 +876,9 @@ export const FontCard = memo(function FontCard({
             {italicBtn}
             <span className="ml-auto flex min-w-0 items-center gap-1.5">
               {vfBadge}
+              {colorBadge}
+              {iconsBadge}
+              {scriptBadge}
               {settled ? (
                 <Badge
                   variant="outline"
@@ -767,6 +903,9 @@ export const FontCard = memo(function FontCard({
             {italicBtn}
             <span className="ml-auto flex min-w-0 items-center gap-1.5">
               {vfBadge}
+              {colorBadge}
+              {iconsBadge}
+              {scriptBadge}
               {settled ? (
                 <Badge
                   variant="outline"

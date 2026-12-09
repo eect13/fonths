@@ -4,7 +4,7 @@
  * The name still wins when it names a script the font really covers (it is more
  * specific, e.g. JP vs SC for a CJK font that has both kana and hanzi).
  */
-import { ARABIC_NAME, META_KINDS, metaSample, scriptOf, type ScriptKind } from "./scripts";
+import { ARABIC_NAME, META_KINDS, metaSample, scriptOf, type ScriptKind } from "./scripts.ts";
 
 export type Coverage = (cp: number) => boolean;
 
@@ -162,4 +162,42 @@ export function coversLatin(has: Coverage | null): boolean | undefined {
 
 export function scriptFromFontBuffer(buffer: ArrayBuffer | Uint8Array, family: string): ScriptKind | undefined {
   return scriptFromCoverage(cmapCoverage(buffer), family);
+}
+
+/**
+ * Extract up to 12 representative glyphs for PUA-only / dingbat / symbol uploads
+ * that cover neither Latin nor an identified non-Latin script.
+ */
+export function extractSpecialSampleFromCoverage(
+  has: Coverage | null,
+  family: string,
+): string | undefined {
+  if (!has) return undefined;
+  if (covers(has, "latin")) return undefined;
+  if (scriptFromCoverage(has, family)) return undefined;
+  const named = scriptOf(family);
+  if (
+    named !== "latin" &&
+    named !== "other" &&
+    named !== "symbols" &&
+    named !== "symbols2"
+  ) {
+    return undefined;
+  }
+  const ranges: [number, number][] = [
+    [0xe000, 0xf8ff],
+    [0x2190, 0x27bf],
+    [0x2b00, 0x2bff],
+    [0xf021, 0xf0ff],
+  ];
+  const chars: string[] = [];
+  for (const [start, end] of ranges) {
+    for (let cp = start; cp <= end; cp++) {
+      if (has(cp)) {
+        chars.push(String.fromCodePoint(cp));
+        if (chars.length >= 12) return chars.join(" ");
+      }
+    }
+  }
+  return chars.length >= 3 ? chars.join(" ") : undefined;
 }

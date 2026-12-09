@@ -19,10 +19,10 @@
  * Duplicate-scan uses word-stride in binary-diff.ts (Uint32). A wasm SIMD crate
  * would re-parse what sfnt.ts already skips.
  *
- * WebGPU: available in WebView2 *and* the Grok browser (Chromium). It does **not**
+ * WebGPU: available in WebView2 *and* modern Chromium browsers. It does **not**
  * draw library cards (CSS @font-face + DirectWrite/Skia already GPU-composite).
  * It does **not** AddFontResourceExW. A custom GPU glyph atlas is a second
- * renderer fighting Chromium text — Grok-preview and desktop UI both lose.
+ * renderer fighting Chromium text — web preview and desktop UI both lose.
  */
 
 export const PARSE_WORKER_MAX = 4;

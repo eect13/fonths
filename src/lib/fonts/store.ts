@@ -1941,6 +1941,8 @@ export const useFontStore = create<FontState>()(
                   kerningKey: parsed.kerningKey,
                   colorKind: parsed.colorKind,
                   script: parsed.script,
+                  coversLatin: parsed.coversLatin,
+                  customSample: parsed.customSample,
                   originPath: originSlice?.[i],
                   metrics: parsed.metrics,
                 };

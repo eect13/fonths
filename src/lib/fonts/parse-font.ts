@@ -6,7 +6,7 @@ import { snapCoords, snapFvar, type FontAxis } from "./axes";
 import { tagsFromLayoutTables } from "./ot-features";
 import { parseSfntCollection, sniffFontFormat, type SfntFace } from "./sfnt";
 import { sha256Hex } from "./hash";
-import { cmapCoverage, coversLatin, scriptFromCoverage } from "./cmap-script";
+import { extractSpecialSampleFromCoverage, cmapCoverage, coversLatin, scriptFromCoverage } from "./cmap-script";
 import type { ScriptKind } from "./scripts";
 import { metricsFromTables } from "./metrics";
 
@@ -35,6 +35,8 @@ export interface ParsedLocalFont {
   metrics?: FontMetrics;
   /** From the face's cmap when it disagrees with the name guess (Card 36). */
   script?: ScriptKind;
+  /** PUA/symbol preview glyphs extracted when Latin is absent. */
+  customSample?: string;
   /** FORM-S12 §4: cmap covers Latin (for the Arabic preview's second line). */
   coversLatin?: boolean;
 }
@@ -339,7 +341,11 @@ function finishParsed(
     hasLigatures: face.otFeatures.includes("liga") || face.otFeatures.includes("rlig"),
     axes: face.axes,
   });
-  const colorKind = primaryColorKind(detectColorTables(face.buffer), face.family);
+  const colorKind = primaryColorKind(
+    detectColorTables(face.buffer),
+    face.family,
+    sniffFontFormat(face.buffer) !== "WOFF2",
+  );
   const tags = style.tags.slice();
   if (colorKind !== "none" && !tags.includes("color")) tags.push("color");
   if ((colorKind === "colrv1" || colorKind === "cbdt") && !tags.includes("emoji") && /emoji/i.test(face.family)) {
@@ -408,9 +414,11 @@ function fromSfntFace(face: SfntFace, fileName: string, fileSize: number, checks
   );
   const has = face.format === "WOFF2" ? null : cmapCoverage(face.buffer);
   const script = scriptFromCoverage(has, face.family);
+  const customSample = extractSpecialSampleFromCoverage(has, face.family);
   const latin = coversLatin(has);
   const out = latin === undefined ? parsed : { ...parsed, coversLatin: latin };
-  return script ? { ...out, script } : out;
+  const withSample = customSample ? { ...out, customSample } : out;
+  return script ? { ...withSample, script } : withSample;
 }
 
 export async function parseFontCollectionFromBuffer(
@@ -495,7 +503,11 @@ async function parseFontFileFromBuffer(
       hasLigatures,
       axes,
     });
-    const colorKind = primaryColorKind(detectColorTables(buffer), family);
+    const colorKind = primaryColorKind(
+      detectColorTables(buffer),
+      family,
+      sniffFontFormat(buffer) !== "WOFF2",
+    );
     const tags = style.tags.slice();
     if (colorKind !== "none" && !tags.includes("color")) tags.push("color");
     if ((colorKind === "colrv1" || colorKind === "cbdt") && !tags.includes("emoji") && /emoji/i.test(family)) {
@@ -505,6 +517,10 @@ async function parseFontFileFromBuffer(
     const varStorage = variationCodec(font, buffer);
     const variable = axes.length > 0 || /variable/i.test(subfamily);
     if (variable && !tags.includes("variable")) tags.push("variable");
+    const has = sniffFontFormat(buffer) === "WOFF2" ? null : cmapCoverage(buffer);
+    const script = scriptFromCoverage(has, family);
+    const customSample = extractSpecialSampleFromCoverage(has, family);
+    const latin = coversLatin(has);
     return {
       family,
       fullName,
@@ -527,6 +543,9 @@ async function parseFontFileFromBuffer(
       otFeatures,
       instances,
       varStorage,
+      ...(script ? { script } : {}),
+      ...(customSample ? { customSample } : {}),
+      ...(latin !== undefined ? { coversLatin: latin } : {}),
       metrics: metricsFromTables({
         upem: head?.unitsPerEm,
         weightClass: os2?.usWeightClass,
@@ -556,7 +575,11 @@ async function parseFontFileFromBuffer(
       kerningKey: "none",
       category: style.category,
       tags: style.tags,
-      colorKind: primaryColorKind(detectColorTables(buffer), fallbackFamily),
+      colorKind: primaryColorKind(
+        detectColorTables(buffer),
+        fallbackFamily,
+        sniffFontFormat(buffer) !== "WOFF2",
+      ),
       axes: [],
       variable: false,
       otFeatures: [],
