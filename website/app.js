@@ -83,17 +83,28 @@ function initSpecimenControls() {
 
   if (!output) return;
 
-  const updateFont = (family) => {
+  const updateFont = (family, isVariable) => {
     output.style.fontFamily = `"${family}", sans-serif`;
     for (const b of fontButtons) {
       b.classList.toggle("is-active", b.getAttribute("data-font") === family);
+    }
+    if (weightInput && weightVal) {
+      weightInput.disabled = !isVariable;
+      if (!isVariable) {
+        output.style.fontWeight = "400";
+        weightVal.textContent = "400";
+      } else {
+        output.style.fontWeight = weightInput.value;
+        weightVal.textContent = weightInput.value;
+      }
     }
   };
 
   for (const btn of fontButtons) {
     btn.addEventListener("click", () => {
       const family = btn.getAttribute("data-font");
-      if (family) updateFont(family);
+      const isVariable = btn.getAttribute("data-variable") !== "false";
+      if (family) updateFont(family, isVariable);
     });
   }
 
@@ -235,8 +246,63 @@ function initCopyCli() {
   });
 }
 
+function initMobileNav() {
+  const toggle = document.getElementById("mobile-menu-toggle");
+  const drawer = document.getElementById("mobile-nav");
+  if (!toggle || !drawer) return;
+
+  const setOpen = (open) => {
+    drawer.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-label", open ? "Close navigation menu" : "Open navigation menu");
+  };
+
+  toggle.addEventListener("click", () => {
+    setOpen(drawer.hidden);
+  });
+
+  drawer.addEventListener("click", (event) => {
+    if (event.target instanceof HTMLAnchorElement) setOpen(false);
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !drawer.hidden) setOpen(false);
+  });
+}
+
+function initScrollSpy() {
+  const links = Array.from(document.querySelectorAll('.nav-links a[href^="#"], .mobile-nav a[href^="#"]'));
+  const sectionIds = ["features", "tour", "compare", "download", "faq"];
+  const sections = sectionIds
+    .map((id) => document.getElementById(id))
+    .filter((el) => el instanceof HTMLElement);
+  if (!links.length || !sections.length || typeof IntersectionObserver === "undefined") return;
+
+  const setCurrent = (id) => {
+    for (const a of links) {
+      a.classList.toggle("is-current", a.getAttribute("href") === `#${id}`);
+    }
+  };
+
+  const observer = new IntersectionObserver(
+    (entries) => {
+      const visible = entries
+        .filter((e) => e.isIntersecting)
+        .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+      if (visible[0]?.target?.id) {
+        setCurrent(visible[0].target.id);
+      }
+    },
+    { rootMargin: "-25% 0px -60% 0px", threshold: [0.1, 0.4] },
+  );
+
+  for (const sec of sections) observer.observe(sec);
+}
+
 initThemeToggle();
 initSpecimenControls();
 initTourTabs();
 initLightbox();
 initCopyCli();
+initMobileNav();
+initScrollSpy();

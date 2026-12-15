@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..800;1,9..144,300..800&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Berkshire+Swash&family=Fraunces:ital,opsz,wght@0,9..144,300..800;1,9..144,300..800&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&family=Space+Grotesk:wght@400;500;600;700&display=swap"
     />
     <link rel="stylesheet" href="styles.css" />
   </head>
@@ -136,8 +136,53 @@
             </svg>
             Download
           </a>
+          <button
+            type="button"
+            id="mobile-menu-toggle"
+            class="icon-btn mobile-menu-btn"
+            aria-label="Open navigation menu"
+            aria-expanded="false"
+            aria-controls="mobile-nav"
+          >
+            <svg
+              class="lucide mobile-icon-menu"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="4" x2="20" y1="6" y2="6" />
+              <line x1="4" x2="20" y1="12" y2="12" />
+              <line x1="4" x2="20" y1="18" y2="18" />
+            </svg>
+            <svg
+              class="lucide mobile-icon-close"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
         </div>
       </div>
+      <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile navigation" hidden>
+        <div class="container mobile-nav-inner">
+          <a href="#features">Architecture</a>
+          <a href="#tour">Tour</a>
+          <a href="#compare">Compare</a>
+          <a href="#download">Download</a>
+          <a href="#faq">FAQ</a>
+        </div>
+      </nav>
     </header>
 
     <main id="main">
@@ -146,7 +191,7 @@
           <div class="hero-copy">
             <div class="eyebrow">
               <span class="live-dot" aria-hidden="true"></span>
-              Tauri v2 · Rust 1.100 · Fontations &amp; HarfRust
+              Tauri v2 · Rust 1.100 · Dec 15, 2026 Google CDN
             </div>
             <h1>
               Zero-RAM font management,
@@ -228,16 +273,19 @@
             <div class="specimen-card" aria-label="Interactive live specimen preview">
               <div class="specimen-bar">
                 <div class="font-switcher" role="group" aria-label="Specimen typeface">
-                  <button type="button" class="pill-btn is-active" data-font="Fraunces">
+                  <button type="button" class="pill-btn is-active" data-font="Fraunces" data-variable="true">
                     Fraunces
                   </button>
-                  <button type="button" class="pill-btn" data-font="Instrument Serif">
+                  <button type="button" class="pill-btn" data-font="Berkshire Swash" data-variable="false">
+                    Berkshire Swash
+                  </button>
+                  <button type="button" class="pill-btn" data-font="Instrument Serif" data-variable="false">
                     Instrument Serif
                   </button>
-                  <button type="button" class="pill-btn" data-font="Space Grotesk">
+                  <button type="button" class="pill-btn" data-font="Space Grotesk" data-variable="true">
                     Space Grotesk
                   </button>
-                  <button type="button" class="pill-btn" data-font="JetBrains Mono">
+                  <button type="button" class="pill-btn" data-font="JetBrains Mono" data-variable="true">
                     JetBrains Mono
                   </button>
                   <button

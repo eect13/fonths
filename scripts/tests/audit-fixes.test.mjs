@@ -403,4 +403,16 @@ test("FontPicker, Playground, Inspector, and GlyphMap source contracts hold", ()
   assert.match(pagesYml, /actions\/deploy-pages/);
   assert.match(releaseNotesCfg, /categories:/);
   assert.match(dependabot, /package-ecosystem:\s*"cargo"/);
+
+  // Dec 15 CDN catalog freshness & script tag completeness checks
+  const catalogJson = JSON.parse(readFileSync(resolve(here, "../../src/lib/fonts/google-catalog.json"), "utf8"));
+  const styleJson = JSON.parse(readFileSync(resolve(here, "../../src/lib/fonts/google-style.json"), "utf8"));
+  assert.match(catalogJson.updated, /^2026-12-15/);
+  assert.equal(catalogJson.revisions["inter"], "2026-12-08");
+  assert.equal(catalogJson.revisions["fraunces"], "2026-12-10");
+  assert.equal(catalogJson.revisions["bricolage grotesque"], "2026-12-08");
+  assert.equal(catalogJson.revisions["google sans"], "2026-12-08");
+  assert.equal(catalogJson.revisions["roboto serif"], "2026-12-08");
+  assert.ok(styleJson["Berkshire Swash"]?.includes("script"), "Berkshire Swash should carry script tag");
+  assert.equal(styleJson["Gluten"]?.includes("script") ?? false, false, "Gluten must not carry script tag");
 });

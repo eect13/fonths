@@ -4869,12 +4869,14 @@ mod c263_tests {
         let inter_bytes = include_bytes!("../../../tests/fixtures/Inter-opsz-wght.ttf");
 
         fs::write(up_to_date_dir.join("Figtree-Variable.ttf"), fig_bytes).unwrap();
-        mark_family_complete(&up_to_date_dir, 1);
+        fs::write(up_to_date_dir.join("Figtree-Italic-Variable.ttf"), fig_bytes).unwrap();
+        mark_family_complete(&up_to_date_dir, 2);
         fs::write(family_cdn_revision_marker(&up_to_date_dir), "2025-05-01").unwrap();
 
         // Intact `.complete` folder missing `.cdn-revision` must be auto-baselined (not Outdated).
         fs::write(baseline_dir.join("Alegreya-Variable.ttf"), fig_bytes).unwrap();
-        mark_family_complete(&baseline_dir, 1);
+        fs::write(baseline_dir.join("Alegreya-Italic-Variable.ttf"), fig_bytes).unwrap();
+        mark_family_complete(&baseline_dir, 2);
         let _ = fs::remove_file(family_cdn_revision_marker(&baseline_dir));
 
         // Settled / known-incapable Gidugu folder must never flag Incomplete.
@@ -4882,7 +4884,8 @@ mod c263_tests {
         fs::write(family_settled_add_zero_marker(&gidugu_dir), "0").unwrap();
 
         fs::write(stale_dir.join("Inter-Variable.ttf"), inter_bytes).unwrap();
-        mark_family_complete(&stale_dir, 1);
+        fs::write(stale_dir.join("Inter-Italic-Variable.ttf"), inter_bytes).unwrap();
+        mark_family_complete(&stale_dir, 2);
         fs::write(family_cdn_revision_marker(&stale_dir), "2024-01-01").unwrap();
 
         // Incomplete family has no font files / no .complete marker
@@ -5395,6 +5398,53 @@ mod c263_tests {
         assert_eq!(report.healthy_families, 1);
         assert_eq!(report.issue_count, 2);
         assert!(report.issues.iter().any(|i| i.family == "Broken Serif" && i.corrupt_files == 1));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compat_outline_sidecar_never_triggers_undersized_and_dual_vf_italic_is_checked() {
+        let root = std::env::temp_dir().join(format!("fm-dec15-audit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        // 1. Noto Color Emoji with full-size TTF + smaller compat-outline sidecar must NOT flag undersized.
+        let emoji_dir = root.join("Noto Color Emoji");
+        fs::create_dir_all(&emoji_dir).unwrap();
+        let mut full_emoji = c253_tests::sfnt_with_glyphs(3800);
+        full_emoji.resize(300 * 1024, 0);
+        let mut compat_outline = c253_tests::sfnt_with_glyphs(900);
+        compat_outline.resize(120 * 1024, 0);
+        fs::write(emoji_dir.join("noto-color-emoji.ttf"), &full_emoji).unwrap();
+        fs::write(emoji_dir.join("noto-color-emoji-compat-outline.ttf"), &compat_outline).unwrap();
+        assert!(
+            !dir_has_undersized_google_static(&emoji_dir, "Noto Color Emoji"),
+            "compat-outline sidecar must never make full-size Noto Color Emoji look undersized"
+        );
+        assert!(
+            !dir_has_glyph_outlier_uncached(&emoji_dir, "noto-color-emoji"),
+            "glyph outlier scanner must skip *-compat-outline sidecars"
+        );
+
+        // 2. Dual-VF italic family (Lora) with ONLY roman VF (no ital/slnt axis, no italic file) must flag dir_missing_variable.
+        let lora_dir = root.join("Lora");
+        fs::create_dir_all(&lora_dir).unwrap();
+        let figtree_vf = include_bytes!("../../../tests/fixtures/Figtree-wght.ttf");
+        fs::write(lora_dir.join("lora-variable-wght.ttf"), figtree_vf).unwrap();
+        assert!(
+            dir_missing_variable(&lora_dir, "Lora", true, 1),
+            "dual-VF italic family missing italic face must be detected as incomplete"
+        );
+
+        // Adding a static italic face satisfies italic coverage AND blocks VF-primary static purge until italic VF exists.
+        fs::write(lora_dir.join("lora-400-italic.ttf"), c253_tests::sfnt_with_glyphs(400)).unwrap();
+        assert!(
+            !dir_missing_variable(&lora_dir, "Lora", true, 2),
+            "italic static face present covers italic until italic VF is downloaded"
+        );
+        assert!(
+            !vf_primary_purge_safe_for_dir(&lora_dir, "Lora"),
+            "Optimize Library must NOT purge static italics when no italic VF or ital/slnt axis exists"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

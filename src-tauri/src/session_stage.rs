@@ -175,13 +175,45 @@ pub fn load_session_maps_in(root: &Path) -> Vec<FaceMap> {
     parse_session_maps_json(&text)
 }
 
+/// Case-insensitively deduplicate session maps by normalized source/stage path
+/// so Windows drive/folder casing variants (e.g. `Cabin` vs `cabin`) never create duplicate rows.
+pub fn dedup_session_maps(maps: &[FaceMap]) -> Vec<FaceMap> {
+    let mut out: Vec<FaceMap> = Vec::with_capacity(maps.len());
+    let mut index_by_key: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut seen_stage: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for m in maps {
+        let src_key = normalize_path_key(Path::new(&m.source));
+        let stage_key = normalize_path_key(Path::new(&m.stage));
+        if src_key.is_empty() || stage_key.is_empty() {
+            continue;
+        }
+        if let Some(&idx) = index_by_key.get(&src_key) {
+            if out[idx].family.trim().is_empty() && !m.family.trim().is_empty() {
+                out[idx].family = m.family.clone();
+            }
+            if out[idx].registry_name.trim().is_empty() && !m.registry_name.trim().is_empty() {
+                out[idx].registry_name = m.registry_name.clone();
+            }
+            continue;
+        }
+        if !seen_stage.insert(stage_key) {
+            continue;
+        }
+        let idx = out.len();
+        index_by_key.insert(src_key, idx);
+        out.push(m.clone());
+    }
+    out
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn save_session_maps_in(root: &Path, maps: &[FaceMap]) {
     let file = session_maps_file_in(root);
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(file, session_maps_to_json(maps));
+    let deduped = dedup_session_maps(maps);
+    let _ = std::fs::write(file, session_maps_to_json(&deduped));
 }
 
 pub fn clear_session_maps_in(root: &Path) {
@@ -1077,5 +1109,26 @@ mod tests {
         assert!(!hkcu_sync_enabled());
         set_hkcu_sync_enabled(true);
         assert!(hkcu_sync_enabled());
+    }
+
+    #[test]
+    fn dedup_session_maps_collapses_windows_casing_variants() {
+        let maps = vec![
+            FaceMap {
+                source: r"C:\Users\Eric\Documents\Fonths\Providers\Google\Cabin\cabin-variable-wdth-wght.ttf".into(),
+                stage: r"C:\Users\Eric\AppData\Local\Fonths\gdi-maps\bcaf961306e909d160660d8bffeaa0a9.ttf".into(),
+                registry_name: "Fonths [FM-Session-bcaf961306e909d160660d8bffeaa0a9] (TrueType)".into(),
+                family: String::new(),
+            },
+            FaceMap {
+                source: r"C:\Users\Eric\Documents\Fonths\Providers\Google\cabin\cabin-variable-wdth-wght.ttf".into(),
+                stage: r"C:\Users\Eric\AppData\Local\Fonths\gdi-maps\bcaf961306e909d160660d8bffeaa0a9.ttf".into(),
+                registry_name: "Fonths [FM-Session-bcaf961306e909d160660d8bffeaa0a9] (TrueType)".into(),
+                family: "cabin".into(),
+            },
+        ];
+        let deduped = dedup_session_maps(&maps);
+        assert_eq!(deduped.len(), 1);
+        assert_eq!(deduped[0].family, "cabin");
     }
 }

@@ -454,7 +454,7 @@ pub mod winfont {
                 });
             }
         }
-        out
+        crate::session_stage::dedup_session_maps(&out)
     }
 
     pub fn remember_face_map(map: crate::session_stage::FaceMap) {

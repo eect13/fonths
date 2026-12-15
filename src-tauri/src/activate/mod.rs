@@ -4627,10 +4627,79 @@ fn file_is_variable_font(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// True when any intact font file in `dir` provides italic coverage (either an italic
+/// filename or a variable font whose `fvar` table includes an `ital`/`slnt` axis).
+fn dir_has_any_italic_face(dir: &Path) -> bool {
+    let mut files = Vec::new();
+    walk_font_files(dir, &mut files);
+    for path in files {
+        if !ttf_intact(&path) {
+            continue;
+        }
+        let name_italic = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|n| n.to_ascii_lowercase().contains("italic"))
+            .unwrap_or(false);
+        if name_italic {
+            return true;
+        }
+        if let Ok(bytes) = fs::read(&path)
+            && let Some(axes) = crate::scanner::variation_axis_tags_from_bytes(&bytes)
+            && axes.iter().any(|t| t == "ital" || t == "slnt")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when any intact variable font in `dir` covers italic (italic VF filename or `ital`/`slnt` axis).
+fn dir_has_italic_vf_or_axis(dir: &Path) -> bool {
+    let mut files = Vec::new();
+    walk_font_files(dir, &mut files);
+    for path in files {
+        if !ttf_intact(&path) || !file_is_variable_font(&path) {
+            continue;
+        }
+        let name_italic = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|n| n.to_ascii_lowercase().contains("italic"))
+            .unwrap_or(false);
+        if name_italic {
+            return true;
+        }
+        if let Ok(bytes) = fs::read(&path)
+            && let Some(axes) = crate::scanner::variation_axis_tags_from_bytes(&bytes)
+            && axes.iter().any(|t| t == "ital" || t == "slnt")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when `dir` holds any intact static (non-variable) italic font file.
+fn dir_has_static_italic_file(dir: &Path) -> bool {
+    let mut files = Vec::new();
+    walk_font_files(dir, &mut files);
+    files.iter().any(|path| {
+        ttf_intact(path)
+            && !file_is_variable_font(path)
+            && path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|n| n.to_ascii_lowercase().contains("italic"))
+                .unwrap_or(false)
+    })
+}
+
 /// B2/B3 guard: only purge sibling static faces when VF primary activation is safe:
 /// - never purge static faces in local-uploaded folders (`FetchIntent::Local`)
 /// - never purge when Win32 `nameID 1` mismatches `family` or exceeds `LF_FACESIZE - 1` (31 UTF-16)
-/// - never purge when the VF has non-standard/parametric axes outside `wght`/`wdth`/`ital`/`slnt`.
+/// - never purge when the VF has non-standard/parametric axes outside `wght`/`wdth`/`ital`/`slnt`
+/// - never purge static italics when the family ships italics and no italic VF / `ital`/`slnt` axis is present.
 fn vf_primary_purge_safe_for_dir(dir: &Path, family: &str) -> bool {
     if read_download_source(dir) == Some(FetchIntent::Local) {
         return false;
@@ -4688,6 +4757,13 @@ fn vf_primary_purge_safe_for_dir(dir: &Path, family: &str) -> bool {
         if is_var_stub {
             found_safe_vf = true;
         }
+    }
+    if found_safe_vf
+        && google_catalog_meta(family).map(|m| m.italic).unwrap_or(false)
+        && dir_has_static_italic_file(dir)
+        && !dir_has_italic_vf_or_axis(dir)
+    {
+        return false;
     }
     found_safe_vf
 }
@@ -5270,9 +5346,16 @@ fn repair_must_download(dirs: &[PathBuf], family: &str) -> bool {
 }
 
 /// P1: Scan "missing variable". A static-first full-source folder is complete
-/// without a VF (VF is opt-in), so it never nags.
+/// without a VF (VF is opt-in), so it never nags. Also catches dual-VF italic
+/// families (e.g. Lora) whose roman VF is present but italic VF/faces are missing.
 fn dir_missing_variable(dir: &Path, family: &str, has_variable: bool, intact: usize) -> bool {
-    catalog_variable_expects_public_vf(family) && !has_variable && intact > 0 && !dir_static_first_blocks_vf(dir)
+    if !catalog_variable_expects_public_vf(family) || intact == 0 || dir_static_first_blocks_vf(dir) {
+        return false;
+    }
+    if !has_variable {
+        return true;
+    }
+    google_catalog_meta(family).map(|m| m.italic).unwrap_or(false) && !dir_has_any_italic_face(dir)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -6164,6 +6247,9 @@ fn dir_has_undersized_google_static(dir: &Path, family: &str) -> bool {
     if !is_official_google_family(family) {
         return false;
     }
+    if family_soft_try_add_then_settle(family) && soft_emoji_full_face_ok(dir, family) {
+        return false;
+    }
     let slug = slug_family(family);
     if family_may_have_undersized_google_statics(family) || family_may_have_tiny_cjk_statics(family) {
         let mut files = Vec::new();
@@ -6242,7 +6328,10 @@ fn dir_has_glyph_outlier_uncached(dir: &Path, slug: &str) -> bool {
         let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        if is_variable_face_filename(name) || filename_has_latin_subset(name, slug) {
+        if is_variable_face_filename(name)
+            || filename_has_latin_subset(name, slug)
+            || is_compat_sidecar_filename(name)
+        {
             continue;
         }
         if let Some(g) = sfnt_num_glyphs_path(p) {

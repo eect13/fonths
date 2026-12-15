@@ -199,6 +199,7 @@ function categoryForGoogleItem(item) {
   const family = item.family ?? "";
   if (
     (Array.isArray(item.classifications) && item.classifications.includes("Symbols")) ||
+    /^allkin$/i.test(family.trim()) ||
     /^(Noto (Color )?Emoji|Material (Icons|Symbols))/i.test(family)
   ) {
     return "icons";
@@ -277,7 +278,9 @@ function styleTagsForGoogleItem(item, category, csvScores) {
     !isWackyOrPixel &&
     (formal >= 50 ||
       (informal >= 60 && handwritten < 80) ||
-      (category === "handwriting" && formal >= 40))
+      (category === "handwriting" && formal >= 40) ||
+      (category === "handwriting" && uprightScript >= 50 && handwritten < 50) ||
+      (category === "handwriting" && informal >= 50 && handwritten < 50))
   ) {
     push("script");
   }
@@ -297,10 +300,17 @@ function styleTagsForGoogleItem(item, category, csvScores) {
   if (category === "mono" || (Array.isArray(item.classifications) && item.classifications.includes("Monospace"))) {
     push("coding");
   }
-  if (Array.isArray(item.classifications) && item.classifications.includes("Symbols")) {
+  if (
+    (Array.isArray(item.classifications) && item.classifications.includes("Symbols")) ||
+    /^allkin$/i.test(family.trim())
+  ) {
     push("symbols");
   }
-  if (Array.isArray(item.colorCapabilities) && item.colorCapabilities.length > 0) {
+  if (
+    Array.isArray(item.colorCapabilities) &&
+    item.colorCapabilities.length > 0 &&
+    !/^noto emoji$/i.test(family.trim())
+  ) {
     push("color");
   }
   if (/\bemoji\b/i.test(family)) {
@@ -324,8 +334,14 @@ function rowTagsForCatalog(item, category) {
   };
   if (category === "mono" || item.classifications?.includes("Monospace")) push("coding");
   if (item.stroke === "Slab Serif") push("slab");
-  if (item.classifications?.includes("Symbols")) push("symbols");
-  if (Array.isArray(item.colorCapabilities) && item.colorCapabilities.length > 0) push("color");
+  if (item.classifications?.includes("Symbols") || /^allkin$/i.test(family.trim())) push("symbols");
+  if (
+    Array.isArray(item.colorCapabilities) &&
+    item.colorCapabilities.length > 0 &&
+    !/^noto emoji$/i.test(family.trim())
+  ) {
+    push("color");
+  }
   if (/\bemoji\b/i.test(family)) push("emoji");
   if (item.isNoto || /\bnoto\b/i.test(family)) push("noto");
   if (Array.isArray(item.axes) && item.axes.some((a) => a?.tag === "wdth" && Number(a.min) <= 85)) {
