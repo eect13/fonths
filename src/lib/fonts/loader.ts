@@ -1216,10 +1216,15 @@ export async function loadLocalFont(font: FontRecord): Promise<void> {
       /* WebView2 sometimes rejects raw buffers; fall back to a blob URL. */
     }
     const url = URL.createObjectURL(new Blob([copy], { type: blob.type || "font/ttf" }));
-    const face = new FontFace(family, `url(${url})`, resolvedOpts);
-    await face.load();
-    document.fonts.add(face);
-    rememberLocalFace(font.id, face, url);
+    try {
+      const face = new FontFace(family, `url(${url})`, resolvedOpts);
+      await face.load();
+      document.fonts.add(face);
+      rememberLocalFace(font.id, face, url);
+    } catch (err) {
+      URL.revokeObjectURL(url);
+      throw err;
+    }
   })
     .catch(() => {
       if (!previewFailNotified.has(font.id)) {

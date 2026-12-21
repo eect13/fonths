@@ -416,3 +416,53 @@ test("FontPicker, Playground, Inspector, and GlyphMap source contracts hold", ()
   assert.ok(styleJson["Berkshire Swash"]?.includes("script"), "Berkshire Swash should carry script tag");
   assert.equal(styleJson["Gluten"]?.includes("script") ?? false, false, "Gluten must not carry script tag");
 });
+
+test("Human-critique UX, performance, leak, and Settings tab contracts hold", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const loaderSrc = readFileSync(resolve(here, "../../src/lib/fonts/loader.ts"), "utf8");
+  const gridSrc = readFileSync(resolve(here, "../../src/components/font-studio/library-grid.tsx"), "utf8");
+  const cardSrc = readFileSync(resolve(here, "../../src/components/font-studio/font-card.tsx"), "utf8");
+  const sidebarSrc = readFileSync(resolve(here, "../../src/components/font-studio/sidebar.tsx"), "utf8");
+  const inspectorSrc = readFileSync(resolve(here, "../../src/components/font-studio/font-inspector.tsx"), "utf8");
+  const playgroundSrc = readFileSync(resolve(here, "../../src/components/font-studio/playground.tsx"), "utf8");
+  const settingsSrc = readFileSync(resolve(here, "../../src/components/font-studio/desktop-settings.tsx"), "utf8");
+  const pkg = JSON.parse(readFileSync(resolve(here, "../../package.json"), "utf8"));
+
+  // 1. Blob URL leak fix on failed fallback FontFace.load()
+  assert.match(loaderSrc, /try\s*\{\s*const face = new FontFace\([\s\S]*?await face\.load\(\);[\s\S]*?\}\s*catch\s*\(err\)\s*\{\s*URL\.revokeObjectURL\(url\);\s*throw err;\s*\}/);
+
+  // 2. Scoped activated subscription in LibraryGrid + multi-select batch bar + keyboard nav
+  assert.match(gridSrc, /scopeNeedsActivated\(s\.scope\)\s*\?\s*s\.activated\s*:\s*EMPTY_IDS/);
+  assert.match(gridSrc, /data-testid="library-batch-bar"/);
+  assert.match(gridSrc, /data-testid="batch-compare-btn"/);
+  assert.match(gridSrc, /ArrowRight/);
+  assert.match(gridSrc, /ArrowDown/);
+
+  // 3. FontCard multi-select visuals + Compare in Playground context menu item
+  assert.match(cardSrc, /data-testid="card-selected-badge"/);
+  assert.match(cardSrc, /label:\s*"Compare in Playground"/);
+  assert.match(cardSrc, /sendFontsToPlayground/);
+
+  // 4. Playground bus wired to Inspector and Playground
+  assert.equal(existsSync(resolve(here, "../../src/lib/fonts/playground-bus.ts")), true);
+  assert.match(inspectorSrc, /data-testid="inspector-compare-playground"/);
+  assert.match(playgroundSrc, /subscribePlaygroundTarget/);
+
+  // 5. Sidebar lazy tallyFonts + honest ProviderRefresh tooltip
+  assert.match(sidebarSrc, /const wantLicense = licenseOpen/);
+  assert.match(sidebarSrc, /const wantTags = tagsOpen/);
+  assert.equal(sidebarSrc.includes("Downloads fonts only when you activate them"), false);
+
+  // 6. Tabbed Settings (4 tabs) + Diagnostics 1-click Repair
+  assert.match(settingsSrc, /data-testid="settings-tabs"/);
+  assert.match(settingsSrc, /data-testid="settings-tab-general"/);
+  assert.match(settingsSrc, /data-testid="settings-tab-library"/);
+  assert.match(settingsSrc, /data-testid="settings-tab-cache"/);
+  assert.match(settingsSrc, /data-testid="settings-tab-diagnostics"/);
+  assert.match(settingsSrc, /testId:\s*"diagnostics-repair-incomplete-btn"/);
+  assert.match(settingsSrc, /handleRepairIncomplete/);
+
+  // 7. Unused @tanstack/router-plugin removed & Rust vf_policy.rs extracted
+  assert.equal("@tanstack/router-plugin" in (pkg.devDependencies ?? {}), false);
+  assert.equal(existsSync(resolve(here, "../../src-tauri/src/activate/vf_policy.rs")), true);
+});

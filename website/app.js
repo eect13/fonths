@@ -2,14 +2,14 @@ const THEME_KEY = "fonths-site-theme";
 
 const TOUR_ITEMS = {
   library: {
-    title: "Library — Virtualized Specimen Grid & Instant Activation",
-    desc: "Instant preview rendering with bounded concurrency, SuperSearch technical filters, and honest Live vs. Settled vs. Library badges.",
+    title: "Library — Virtualized Specimen Grid, Multi-Select & Keyboard Nav",
+    desc: "Instant preview rendering with bounded concurrency, Ctrl/Shift multi-select batch actions, keyboard navigation, SuperSearch filters, and honest Live vs. Settled badges.",
     src: "assets/screenshots/library.png",
     alt: "Fonths Library view showing font cards and instant activation controls",
   },
   inspector: {
-    title: "Sticky Inspector — Sample, Weights, OpenType & Custom Axes",
-    desc: "Live variable axes, optical sizing, sibling static cuts, and pure-Rust HarfRust OpenType feature toggles inside one docked inspector.",
+    title: "Sticky Inspector — Sample, Weights, OpenType & 1-Click Compare",
+    desc: "Live variable axes, optical sizing, sibling static cuts, 1-click Compare in Playground, and pure-Rust HarfRust OpenType feature toggles inside one docked inspector.",
     src: "assets/screenshots/inspector.png",
     alt: "Fonths Sticky Inspector showing OpenType features and axis controls",
   },
@@ -32,10 +32,10 @@ const TOUR_ITEMS = {
     alt: "Fonths Duplicate Finder view",
   },
   settings: {
-    title: "Diagnostics & Verified Font Cache Hygiene",
-    desc: "Check HKCU session sync health, manage Windows Font Cache Service prompts, and run 3-tier verified cleanup across Fonths, Adobe, and Microsoft caches.",
+    title: "4-Tab Settings — General, Library & Sync, Cache Hygiene & Diagnostics",
+    desc: "Clean tabbed settings with HKCU session telemetry, 1-click incomplete-family Repair, Windows Font Cache Service controls, and 3-tier verified cleanup across Fonths, Adobe, and Microsoft caches.",
     src: "assets/screenshots/settings.png",
-    alt: "Fonths Diagnostics and Font Cache Hygiene settings",
+    alt: "Fonths 4-tab Settings dialog",
   },
 };
 

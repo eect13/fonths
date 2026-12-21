@@ -1,14 +1,31 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { FolderOpen, FolderSearch, Power, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  CheckSquare,
+  FolderOpen,
+  FolderSearch,
+  Heart,
+  Layers,
+  Power,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  SplitSquareHorizontal,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
 import { FontCard } from "./font-card";
 import { openMetadataLookupPreview } from "./metadata-lookup-dialog";
 import { ActiveSetGuard } from "./active-set-guard";
 import { activateSet, confirmDeactivateSet } from "./activate-toggle";
 import { UploadsResetDialog } from "./uploads-reset-dialog";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { inDesktopShell, isDesktopShellSync } from "@/lib/desktop/open-fonts";
 import { activateQueueIds } from "@/lib/fonts/activate-queue.mjs";
 import { primeGooglePreview } from "@/lib/fonts/loader";
+import { sendFontsToPlayground } from "@/lib/fonts/playground-bus";
 import { loadSystemFonts } from "@/lib/fonts/system-fonts";
 import {
   collectionIsWatched,
@@ -74,6 +91,148 @@ function useScroller() {
   return { boxRef, box };
 }
 
+function LibraryBatchBar({
+  selectedIds,
+  fonts,
+  onClear,
+}: {
+  selectedIds: string[];
+  fonts: FontRecord[];
+  onClear: () => void;
+}) {
+  const navigate = useNavigate();
+  const collections = useFontStore((s) => s.collections);
+  const favorites = useFontStore((s) => s.favorites);
+  const [colOpen, setColOpen] = useState(false);
+
+  const selectedFonts = useMemo(() => {
+    const byId = new Map(fonts.map((f) => [f.id, f] as const));
+    return selectedIds.map((id) => byId.get(id)).filter((f): f is FontRecord => Boolean(f));
+  }, [fonts, selectedIds]);
+
+  const activatableIds = useMemo(
+    () => selectedFonts.filter((f) => f.source !== "system").map((f) => f.id),
+    [selectedFonts],
+  );
+  const virtualCols = useMemo(() => collections.filter((c) => !c.watchPath), [collections]);
+  const allFav = selectedIds.length > 0 && selectedIds.every((id) => favorites.includes(id));
+
+  return (
+    <div
+      data-testid="library-batch-bar"
+      className="sticky bottom-4 z-30 mx-auto my-2 flex w-fit max-w-[calc(100%-2rem)] flex-wrap items-center gap-1.5 rounded-xl border border-border bg-card/95 px-3 py-2 text-xs shadow-lg backdrop-blur-md"
+    >
+      <span className="flex items-center gap-1.5 pr-1 font-medium text-foreground">
+        <CheckSquare className="size-3.5 text-primary" />
+        {selectedIds.length.toLocaleString()} selected
+      </span>
+      <Button
+        type="button"
+        size="sm"
+        variant="default"
+        className="h-7 px-2.5 text-xs"
+        disabled={activatableIds.length === 0}
+        data-testid="batch-activate-btn"
+        onClick={() => {
+          activateSet(activatableIds, `${activatableIds.length} selected`);
+        }}
+      >
+        <Power className="size-3.5" />
+        Activate
+      </Button>
+      <Popover open={colOpen} onOpenChange={setColOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 px-2.5 text-xs"
+            disabled={activatableIds.length === 0 || virtualCols.length === 0}
+            data-testid="batch-collection-btn"
+          >
+            <Layers className="size-3.5" />
+            Collection
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="center" side="top" className="w-56 p-1.5">
+          <p className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+            Add {activatableIds.length} to collection
+          </p>
+          <div className="max-h-52 space-y-0.5 overflow-y-auto">
+            {virtualCols.map((col) => (
+              <button
+                key={col.id}
+                type="button"
+                className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs hover:bg-secondary"
+                onClick={() => {
+                  const store = useFontStore.getState();
+                  for (const id of activatableIds) store.addToCollection(col.id, id);
+                  setColOpen(false);
+                  toast.success(`Added ${activatableIds.length} to ${col.name}`);
+                }}
+              >
+                <span className="truncate">{col.name}</span>
+                <span className="ml-2 text-[10px] text-muted-foreground tabular-nums">
+                  {col.fontIds.length}
+                </span>
+              </button>
+            ))}
+          </div>
+        </PopoverContent>
+      </Popover>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="h-7 px-2.5 text-xs"
+        data-testid="batch-favorite-btn"
+        onClick={() => {
+          const store = useFontStore.getState();
+          const favSet = new Set(store.favorites);
+          const targets = allFav
+            ? selectedIds.filter((id) => favSet.has(id))
+            : selectedIds.filter((id) => !favSet.has(id));
+          for (const id of targets) store.toggleFavorite(id);
+          toast.success(
+            allFav
+              ? `Removed ${targets.length} from Favorites`
+              : `Added ${targets.length} to Favorites`,
+          );
+        }}
+      >
+        <Heart className={`size-3.5 ${allFav ? "fill-current text-destructive" : ""}`} />
+        {allFav ? "Unfavorite" : "Favorite"}
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="h-7 px-2.5 text-xs"
+        data-testid="batch-compare-btn"
+        onClick={() => {
+          sendFontsToPlayground({ leftId: selectedIds[0], rightId: selectedIds[1] });
+          void navigate({ to: "/playground" });
+        }}
+      >
+        <SplitSquareHorizontal className="size-3.5" />
+        Compare
+      </Button>
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="ghost"
+        className="size-7"
+        aria-label="Clear selection"
+        title="Clear selection (Esc)"
+        data-testid="batch-clear-btn"
+        onClick={onClear}
+      >
+        <X className="size-3.5" />
+      </Button>
+    </div>
+  );
+}
+
 export function LibraryGrid() {
   const localFonts = useFontStore((s) => s.localFonts);
   const metadataCorrections = useFontStore((s) => s.metadataCorrections);
@@ -86,7 +245,7 @@ export function LibraryGrid() {
   const customTags = useFontStore((s) => s.customTags);
   const preview = useFontStore((s) => s.preview);
   const deferredPreview = useDeferredValue(preview);
-  const activated = useFontStore((s) => s.activated);
+  const activated = useFontStore((s) => (scopeNeedsActivated(s.scope) ? s.activated : EMPTY_IDS));
   const favorites = useFontStore((s) => (s.scope === "favorites" ? s.favorites : EMPTY_IDS));
   const collections = useFontStore((s) =>
     s.scope.startsWith("collection:") ? s.collections : EMPTY_COLS,
@@ -101,6 +260,10 @@ export function LibraryGrid() {
   const { boxRef, box } = useScroller();
   const [uploadsOpen, setUploadsOpen] = useState(false);
   const [desktopShell, setDesktopShell] = useState(isDesktopShellSync);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const anchorIdRef = useRef<string | null>(null);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const list = preview.view === "list";
   const { layout: densityLayout } = useUiDensity();
   const GAP = densityLayout.gap;
@@ -215,8 +378,162 @@ export function LibraryGrid() {
   }, [primeIds]);
 
   useEffect(() => {
+    setSelectedIds([]);
+  }, [scope]);
+
+  useEffect(() => {
     if (scope === "system") void loadSystemFonts();
   }, [scope]);
+
+  const fontsRef = useRef(fonts);
+  fontsRef.current = fonts;
+  const colsRef = useRef(cols);
+  colsRef.current = cols;
+  const rowHRef = useRef(rowH);
+  rowHRef.current = rowH;
+  const gapRef = useRef(GAP);
+  gapRef.current = GAP;
+  const focusedIdRef = useRef(focusedId);
+  focusedIdRef.current = focusedId;
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
+
+  const handleCardClick = useCallback((e: MouseEvent<HTMLElement>, fontId: string) => {
+    const currentFonts = fontsRef.current;
+    if (e.shiftKey) {
+      e.preventDefault();
+      const anchor = anchorIdRef.current ?? focusedIdRef.current ?? fontId;
+      const aIdx = currentFonts.findIndex((f) => f.id === anchor);
+      const bIdx = currentFonts.findIndex((f) => f.id === fontId);
+      if (aIdx >= 0 && bIdx >= 0) {
+        const lo = Math.min(aIdx, bIdx);
+        const hi = Math.max(aIdx, bIdx);
+        const range = currentFonts.slice(lo, hi + 1).map((f) => f.id);
+        setSelectedIds((prev) =>
+          e.ctrlKey || e.metaKey ? Array.from(new Set([...prev, ...range])) : range,
+        );
+      } else {
+        setSelectedIds([fontId]);
+      }
+      setFocusedId(fontId);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      setSelectedIds((prev) =>
+        prev.includes(fontId) ? prev.filter((id) => id !== fontId) : [...prev, fontId],
+      );
+      anchorIdRef.current = fontId;
+      setFocusedId(fontId);
+      return;
+    }
+    if (selectedIdsRef.current.length > 0) setSelectedIds([]);
+    anchorIdRef.current = fontId;
+    setFocusedId(fontId);
+    useFontStore.getState().selectFont(fontId);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active) {
+        const tag = active.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || active.isContentEditable) {
+          return;
+        }
+        if (active.closest("[role='dialog'], [role='menu'], [role='listbox']")) return;
+      }
+
+      if (e.key === "Escape") {
+        if (selectedIdsRef.current.length > 0) {
+          e.preventDefault();
+          setSelectedIds([]);
+          return;
+        }
+        if (useFontStore.getState().inspectorOpen) {
+          e.preventDefault();
+          useFontStore.getState().setInspectorOpen(false);
+        }
+        return;
+      }
+
+      const listFonts = fontsRef.current;
+      if (!listFonts.length) return;
+
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "ArrowDown" || e.key === "ArrowUp")
+      ) {
+        const curIdx = focusedIdRef.current
+          ? listFonts.findIndex((f) => f.id === focusedIdRef.current)
+          : -1;
+        const step =
+          e.key === "ArrowRight"
+            ? 1
+            : e.key === "ArrowLeft"
+              ? -1
+              : e.key === "ArrowDown"
+                ? colsRef.current
+                : -colsRef.current;
+        const nextIdx =
+          curIdx < 0 ? 0 : Math.max(0, Math.min(listFonts.length - 1, curIdx + step));
+        const next = listFonts[nextIdx];
+        if (!next) return;
+        e.preventDefault();
+        setFocusedId(next.id);
+        anchorIdRef.current = next.id;
+
+        const boxEl = boxRef.current;
+        const scroller =
+          (boxEl?.closest("[data-library-scroll]") as HTMLElement | null) ?? boxEl;
+        if (scroller) {
+          const row = Math.floor(nextIdx / Math.max(1, colsRef.current));
+          const stride = rowHRef.current + gapRef.current;
+          const rowTop = row * stride;
+          const rowBottom = rowTop + rowHRef.current;
+          if (rowTop < scroller.scrollTop) {
+            scroller.scrollTop = Math.max(0, rowTop - gapRef.current);
+          } else if (rowBottom > scroller.scrollTop + scroller.clientHeight) {
+            scroller.scrollTop = Math.max(0, rowBottom - scroller.clientHeight + gapRef.current);
+          }
+        }
+        if (useFontStore.getState().inspectorOpen) {
+          useFontStore.getState().selectFont(next.id);
+        }
+        return;
+      }
+
+      const focusId = focusedIdRef.current;
+      if (!focusId || e.ctrlKey || e.metaKey) return;
+      const interactiveFocused = Boolean(
+        active && (active.tagName === "BUTTON" || active.tagName === "A" || active.getAttribute("role") === "switch"),
+      );
+
+      if (e.key === "Enter" && !interactiveFocused) {
+        e.preventDefault();
+        useFontStore.getState().selectFont(focusId);
+        return;
+      }
+
+      if (e.key === " " && !interactiveFocused) {
+        const target = listFonts.find((f) => f.id === focusId);
+        if (target && target.source !== "system") {
+          e.preventDefault();
+          useFontStore.getState().toggleActivated(target.id);
+        }
+        return;
+      }
+
+      if ((e.key === "f" || e.key === "F") && !interactiveFocused) {
+        e.preventDefault();
+        useFontStore.getState().toggleFavorite(focusId);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [boxRef]);
 
   const watchedId = scope.startsWith("collection:") ? scope.slice("collection:".length) : null;
   const activeWatched = useMemo(() => {
@@ -451,13 +768,28 @@ export function LibraryGrid() {
           }
         >
           {shown.map((font) => (
-            <FontCard key={font.id} font={font} preview={deferredPreview} layout={preview.view} />
+            <FontCard
+              key={font.id}
+              font={font}
+              preview={deferredPreview}
+              layout={preview.view}
+              selected={selectedSet.has(font.id)}
+              focused={focusedId === font.id}
+              onCardClick={handleCardClick}
+            />
           ))}
         </div>
       </div>
+      {selectedIds.length > 0 ? (
+        <LibraryBatchBar
+          selectedIds={selectedIds}
+          fonts={fonts}
+          onClear={() => setSelectedIds([])}
+        />
+      ) : null}
       <div className="flex flex-wrap items-center justify-center gap-2 px-4 pb-8 pt-1 text-xs text-muted-foreground">
         <span>
-          {fonts.length.toLocaleString()} typeface{fonts.length === 1 ? "" : "s"} · scroll to browse
+          {fonts.length.toLocaleString()} typeface{fonts.length === 1 ? "" : "s"} · scroll to browse · Ctrl/Shift-click to multi-select
         </span>
       </div>
       <UploadsResetDialog open={uploadsOpen} onOpenChange={setUploadsOpen} />

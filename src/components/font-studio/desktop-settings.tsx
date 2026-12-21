@@ -25,6 +25,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   applyDesktopPrefs,
   type ActivationMode,
@@ -96,6 +97,7 @@ export function DesktopSettings() {
   const [cachePreview, setCachePreview] = useState<FontCacheScanResult | null>(null);
   const [syncingCdn, setSyncingCdn] = useState(false);
   const [verifyingGoogle, setVerifyingGoogle] = useState(false);
+  const [repairingIncomplete, setRepairingIncomplete] = useState(false);
   const [verifyReport, setVerifyReport] = useState<GoogleIntegrityReport | null>(null);
   const [purgingNonGoogle, setPurgingNonGoogle] = useState(false);
   const [purgePreview, setPurgePreview] = useState<PurgeNonGoogleResult | null>(null);
@@ -323,6 +325,20 @@ export function DesktopSettings() {
     }
   };
 
+  const handleRepairIncomplete = async () => {
+    if (repairingIncomplete) return;
+    setRepairingIncomplete(true);
+    try {
+      await repairIncompleteFamilies();
+      await syncManagedDocumentsRoot().catch(() => undefined);
+      await refreshDiagnostics(cacheCleanScope);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not repair incomplete Google families.");
+    } finally {
+      setRepairingIncomplete(false);
+    }
+  };
+
   const handleVerifyGoogleFiles = async () => {
     setVerifyingGoogle(true);
     try {
@@ -408,6 +424,113 @@ export function DesktopSettings() {
     }
   };
 
+  const cleanableFiles = diagnostics?.cleanableCacheFiles ?? diagnostics?.detectedCacheFiles ?? 0;
+  const cleanableBytes = diagnostics?.cleanableCacheBytes ?? diagnostics?.detectedCacheBytes ?? 0;
+  const blockedFiles = diagnostics?.blockedCacheFiles ?? 0;
+  const blockedBytes = diagnostics?.blockedCacheBytes ?? 0;
+  const staleHkcu = diagnostics?.staleHkcuCount ?? 0;
+  const orphanStage = diagnostics?.orphanedStageFiles ?? 0;
+  const orphanBytes = diagnostics?.orphanedStageBytes ?? 0;
+  const gdiObjs = diagnostics?.gdiObjects ?? gdiState?.gdiObjects ?? 0;
+  const gdiHigh = gdiObjs >= 8_000;
+  const healthIssues: {
+    id: string;
+    label: string;
+    actionLabel?: string;
+    testId?: string;
+    onAction?: () => void;
+  }[] = [];
+  if (offlineWatchIds.length > 0) {
+    healthIssues.push({
+      id: "offline-watch",
+      label: `${offlineWatchIds.length} watched folder${offlineWatchIds.length === 1 ? " is" : "s are"} currently offline/unplugged (fonts preserved)`,
+      actionLabel: "Retry Sync",
+      onAction: () => void refreshWatchedFolders(),
+    });
+  }
+  if (staleHkcu > 0) {
+    healthIssues.push({
+      id: "stale-hkcu",
+      label: `${staleHkcu.toLocaleString()} stale Fonths HKCU font registry key${staleHkcu === 1 ? "" : "s"} detected`,
+      actionLabel: reconcilingHkcu ? "Reconciling…" : "Reconcile HKCU",
+      onAction: () => {
+        if (reconcilingHkcu) return;
+        setReconcilingHkcu(true);
+        void reconcileHkcuSession()
+          .then((res) => {
+            if (res) {
+              toast.success(
+                `Reconciled HKCU registry (${res.pruned} stale pruned, ${res.synced} synced)`,
+                { id: "fm-hkcu-reconcile" },
+              );
+            }
+            return refreshDiagnostics(cacheCleanScope);
+          })
+          .catch((err) => {
+            toast.error(
+              err instanceof Error ? err.message : "Failed to reconcile HKCU registry.",
+              { id: "fm-hkcu-reconcile" },
+            );
+          })
+          .finally(() => setReconcilingHkcu(false));
+      },
+    });
+  }
+  if (orphanStage > 0) {
+    healthIssues.push({
+      id: "orphan-stage",
+      label: `${orphanStage.toLocaleString()} orphaned stage file${orphanStage === 1 ? "" : "s"} in gdi-maps (${formatBytes(orphanBytes)})`,
+      actionLabel: "Tidy Caches",
+      onAction: () => void handleScanFontCaches(),
+    });
+  }
+  if (diskHealth.corrupt > 0 || diskHealth.incomplete > 0) {
+    const repairTotal = diskHealth.incomplete + diskHealth.corrupt;
+    healthIssues.push({
+      id: "disk-integrity",
+      label: `${diskHealth.incomplete} incomplete · ${diskHealth.corrupt} corrupt face${diskHealth.corrupt === 1 ? "" : "s"} in Google folder`,
+      actionLabel: repairingIncomplete
+        ? "Repairing…"
+        : `Repair ${repairTotal.toLocaleString()} incomplete`,
+      testId: "diagnostics-repair-incomplete-btn",
+      onAction: () => void handleRepairIncomplete(),
+    });
+  }
+  if (gdiHigh) {
+    healthIssues.push({
+      id: "gdi-pressure",
+      label: `GDI handles near 10,000 quota (${gdiObjs.toLocaleString()}) — consider deactivating unused families`,
+    });
+  }
+  const startupStatus = diagnostics?.startupTaskStatus;
+  if (startupStatus && startupStatus !== "sandbox" && startupStatus !== "unknown") {
+    if (startWithWindows && startupStatus === "none") {
+      healthIssues.push({
+        id: "startup-missing",
+        label: "Start with Windows is ON, but no Windows startup entry is registered",
+        actionLabel: "Re-apply",
+        onAction: () => {
+          void applyDesktopPrefs(useFontStore.getState().desktopPrefs, { force: true }).then(() => {
+            toast.success("Startup task sync requested", { id: "fm-startup-sync" });
+            window.setTimeout(() => void refreshDiagnostics(cacheCleanScope), 450);
+          });
+        },
+      });
+    } else if (!startWithWindows && (startupStatus === "task_scheduler" || startupStatus === "startup_folder")) {
+      healthIssues.push({
+        id: "startup-leftover",
+        label: "Start with Windows is OFF, but a Windows startup entry still exists",
+        actionLabel: "Remove",
+        onAction: () => {
+          void applyDesktopPrefs(useFontStore.getState().desktopPrefs, { force: true }).then(() => {
+            toast.success("Startup entry removal requested", { id: "fm-startup-sync" });
+            window.setTimeout(() => void refreshDiagnostics(cacheCleanScope), 450);
+          });
+        },
+      });
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -415,352 +538,434 @@ export function DesktopSettings() {
           <Settings />
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[85vh] overflow-y-auto pb-8">
+      <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto pb-8">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription>
-            Appearance, startup, deletion behavior, Google CDN updates, and Fontations + HarfRust engine status.
+            Appearance, startup, deletion behavior, Google CDN updates, cache hygiene, and Fontations + HarfRust diagnostics.
           </DialogDescription>
         </DialogHeader>
 
-        {/* Group 1: Appearance */}
-        <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">Density</p>
-            <p className="text-xs text-muted-foreground">
-              Spacing for cards, rows, and dialogs. Saved on this device.
-            </p>
-          </div>
-          <div className="fm-settings-opts flex flex-wrap" role="group" aria-label="UI density">
-            {densityOpts.map((opt) => (
-              <Button
-                key={opt.id}
-                type="button"
-                size="sm"
-                variant={density === opt.id ? "default" : "outline"}
-                aria-label={opt.label}
-                aria-pressed={density === opt.id}
-                title={opt.hint}
-                data-testid={`density-${opt.id}`}
-                onClick={() => setDensity(opt.id)}
-              >
-                {opt.label}
-              </Button>
-            ))}
-          </div>
-        </div>
+        <Tabs defaultValue="general" className="w-full" data-testid="settings-tabs">
+          <TabsList className="grid w-full grid-cols-4">
+            <TabsTrigger value="general" data-testid="settings-tab-general" className="text-xs sm:text-sm">
+              General
+            </TabsTrigger>
+            <TabsTrigger value="library" data-testid="settings-tab-library" className="text-xs sm:text-sm">
+              Library &amp; Sync
+            </TabsTrigger>
+            <TabsTrigger value="cache" data-testid="settings-tab-cache" className="text-xs sm:text-sm">
+              Cache Hygiene
+            </TabsTrigger>
+            <TabsTrigger
+              value="diagnostics"
+              data-testid="settings-tab-diagnostics"
+              className="gap-1.5 text-xs sm:text-sm"
+            >
+              Diagnostics
+              {healthIssues.length > 0 ? (
+                <span className="inline-flex size-2 rounded-full bg-amber-500" aria-hidden="true" />
+              ) : null}
+            </TabsTrigger>
+          </TabsList>
 
-        {/* Group 2: Activation Mode & Startup */}
-        <div className="space-y-2" data-testid="background-mode-card">
-          <div className="fm-settings-group rounded-md bg-secondary/70 p-2.5 text-sm space-y-2">
-            <div>
-              <p className="font-medium">Activation Mode &amp; Window Close</p>
-              <p className="text-xs text-muted-foreground">{activeModeHint}</p>
+          <TabsContent value="general" className="space-y-3" data-testid="settings-panel-general">
+            {/* Appearance */}
+            <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">Density</p>
+                <p className="text-xs text-muted-foreground">
+                  Spacing for cards, rows, and dialogs. Saved on this device.
+                </p>
+              </div>
+              <div className="fm-settings-opts flex flex-wrap" role="group" aria-label="UI density">
+                {densityOpts.map((opt) => (
+                  <Button
+                    key={opt.id}
+                    type="button"
+                    size="sm"
+                    variant={density === opt.id ? "default" : "outline"}
+                    aria-label={opt.label}
+                    aria-pressed={density === opt.id}
+                    title={opt.hint}
+                    data-testid={`density-${opt.id}`}
+                    onClick={() => setDensity(opt.id)}
+                  >
+                    {opt.label}
+                  </Button>
+                ))}
+              </div>
             </div>
-            <div className="fm-settings-opts flex flex-wrap" role="group" aria-label="Activation mode" data-testid="activation-mode-group">
-              {activationModeOpts.map((opt) => (
+
+            {/* Activation Mode & Startup */}
+            <div className="space-y-2" data-testid="background-mode-card">
+              <div className="fm-settings-group rounded-md bg-secondary/70 p-2.5 text-sm space-y-2">
+                <div>
+                  <p className="font-medium">Activation Mode &amp; Window Close</p>
+                  <p className="text-xs text-muted-foreground">{activeModeHint}</p>
+                </div>
+                <div className="fm-settings-opts flex flex-wrap" role="group" aria-label="Activation mode" data-testid="activation-mode-group">
+                  {activationModeOpts.map((opt) => (
+                    <Button
+                      key={opt.id}
+                      type="button"
+                      size="sm"
+                      variant={activationMode === opt.id ? "default" : "outline"}
+                      aria-label={opt.label}
+                      aria-pressed={activationMode === opt.id}
+                      title={opt.hint}
+                      data-testid={`activation-mode-${opt.id}`}
+                      onClick={() =>
+                        setDesktopPrefs({
+                          activationMode: opt.id,
+                          closeToTray: opt.id !== "session-only",
+                          ...(opt.id === "instant-zero-ram" ? { hkcuRegistrySync: true } : {}),
+                        })
+                      }
+                    >
+                      {opt.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <label className="fm-settings-row flex items-center justify-between gap-3 rounded-md bg-secondary text-sm">
+                <div>
+                  <p className="font-medium">Start with Windows</p>
+                  <p className="text-xs text-muted-foreground">
+                    Launch Fonths automatically when you sign in (uses Task Scheduler when elevated).
+                  </p>
+                </div>
+                <Switch
+                  checked={prefs.startWithWindows}
+                  onCheckedChange={(on) => setDesktopPrefs({ startWithWindows: on })}
+                />
+              </label>
+              <label className="fm-settings-row flex items-center justify-between gap-3 rounded-md bg-secondary text-sm">
+                <div>
+                  <p className="font-medium">Start minimized in background</p>
+                  <p className="text-xs text-muted-foreground">
+                    {zeroRamLocked
+                      ? "Start silently at Windows login without opening the window. In Zero-RAM Instant mode, active HKCU fonts are already live at login."
+                      : "Launch the pure-Rust headless daemon (`--daemon`) at Windows login to activate your saved fonts immediately without opening WebView2."}
+                  </p>
+                </div>
+                <Switch
+                  data-testid="start-minimized-switch"
+                  checked={Boolean(prefs.startMinimized)}
+                  onCheckedChange={(on) => setDesktopPrefs({ startMinimized: on })}
+                />
+              </label>
+            </div>
+
+            {/* Smart Deletion */}
+            <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="delete-mode-card">
+              <div className="min-w-0">
+                <p className="text-sm font-medium flex items-center gap-1.5">
+                  <Trash2 className="size-3.5" />
+                  Delete behavior
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Choose whether deleting library fonts moves them to the Recycle Bin or permanently removes them. Temporary/preview fonts are always permanently deleted automatically.
+                </p>
+              </div>
+              <div className="fm-settings-opts flex flex-wrap" role="group" aria-label="Delete behavior">
+                {deleteModeOpts.map((opt) => (
+                  <Button
+                    key={opt.id}
+                    type="button"
+                    size="sm"
+                    variant={deleteMode === opt.id ? (opt.id === "permanent" ? "destructive" : "default") : "outline"}
+                    aria-pressed={deleteMode === opt.id}
+                    title={opt.hint}
+                    data-testid={`delete-mode-${opt.id}`}
+                    onClick={() => setDesktopPrefs({ deleteMode: opt.id })}
+                  >
+                    {opt.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="library" className="space-y-3" data-testid="settings-panel-library">
+            {/* Font Engine & Library Folders */}
+            <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="dwrite-engine-card">
+              <div className="min-w-0">
+                <p className="text-sm font-medium flex items-center gap-1.5">
+                  <Cpu className="size-3.5" />
+                  Font Engine (Fontations + HarfRust)
+                  {engineInfo?.elevated ? (
+                    <span className="inline-flex items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                      <ShieldCheck className="size-3" />
+                      Admin
+                    </span>
+                  ) : null}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {engineInfo
+                    ? `${engineInfo.engine} · Win32 Session Table (${engineInfo.activationMode}) · System Fonts protected (${engineInfo.systemFontCount.toLocaleString()} installed in Windows\\Fonts)`
+                    : "Pure-Rust Fontations (read-fonts + skrifa + harfrust) + font:// protocol with Win32 Session Table activation. System Fonts remain protected."}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Google: {googleCount.toLocaleString()} catalog · Watched: {uploadCount.toLocaleString()} · On disk: {diskCount.toLocaleString()} · Active: {liveCount.toLocaleString()}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
                 <Button
-                  key={opt.id}
                   type="button"
                   size="sm"
-                  variant={activationMode === opt.id ? "default" : "outline"}
-                  aria-label={opt.label}
-                  aria-pressed={activationMode === opt.id}
-                  title={opt.hint}
-                  data-testid={`activation-mode-${opt.id}`}
+                  variant="outline"
+                  aria-label="Open Library folder"
+                  onClick={() => void openActivatedFolder()}
+                >
+                  <FolderOpen className="size-3.5 mr-1" />
+                  Fonths
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  aria-label="Open Google Fonts folder"
+                  data-testid="open-google-folder-btn"
+                  onClick={() => void openActivatedFolder("google")}
+                >
+                  <FolderOpen className="size-3.5 mr-1" />
+                  Providers\Google
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={syncingCdn}
+                  data-testid="sync-google-cdn-btn"
+                  onClick={() => void handleSyncGoogleCdn()}
+                >
+                  <RefreshCw className={`size-3.5 mr-1 ${syncingCdn ? "animate-spin" : ""}`} />
+                  {syncingCdn ? "Syncing CDN…" : "Update Google files"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={verifyingGoogle || syncingCdn}
+                  data-testid="verify-google-files-btn"
+                  title="Parse every downloaded Google TTF/OTF header and OpenType table directory to catch corrupt or incomplete files"
+                  onClick={() => void handleVerifyGoogleFiles()}
+                >
+                  <ShieldCheck className="size-3.5 mr-1" />
+                  {verifyingGoogle ? "Verifying…" : "Verify integrity"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={purgingNonGoogle}
+                  data-testid="purge-non-google-btn"
+                  onClick={() => void handleScanNonGoogle()}
+                >
+                  <Eraser className="size-3.5 mr-1" />
+                  {purgingNonGoogle ? "Scanning…" : "Purge non-Google"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  aria-label="Optimize Library (replace redundant static fonts with Variable TTF)"
+                  title="Replace redundant static weights with 1 Variable TTF per family to cut file count and speed up activation"
+                  data-testid="refresh-documents-settings"
+                  onClick={() => setOptimizeConfirmOpen(true)}
+                >
+                  <Zap className="size-3.5 mr-1" />
+                  Optimize Library
+                </Button>
+              </div>
+            </div>
+
+            {/* Win32 Session Table & Font Format Policy */}
+            <div className="space-y-2" data-testid="gdi-restore-card">
+              <label className="fm-settings-row flex items-center justify-between gap-3 rounded-md bg-secondary text-sm">
+                <div>
+                  <p className="font-medium flex items-center gap-1.5">
+                    <Zap className="size-3.5" />
+                    Fast Win32 Session Table restore
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Automatic on reopen — Isolated copy session stage stays ready so the next launch restores fast without locking your source files, skipping deep SFNT re-checks on verified folders.
+                  </p>
+                </div>
+                <Switch
+                  data-testid="fast-gdi-restore-switch"
+                  checked={prefs.fastSessionResume !== false}
+                  onCheckedChange={(on) => setDesktopPrefs({ fastSessionResume: on })}
+                />
+              </label>
+              <label className="fm-settings-row flex items-center justify-between gap-3 rounded-md bg-secondary text-sm">
+                <div>
+                  <p className="font-medium">Prefer static fonts (compatibility mode)</p>
+                  <p className="text-xs text-muted-foreground">
+                    Download and register separate static weights instead of 1 Variable TTF per family. Turn ON if older apps struggle with variable fonts; leave OFF for 4–8× faster activation.
+                  </p>
+                </div>
+                <Switch
+                  data-testid="prefer-static-faces-switch"
+                  checked={Boolean(prefs.preferStaticFaces)}
+                  onCheckedChange={(on) => setDesktopPrefs({ preferStaticFaces: on })}
+                />
+              </label>
+              <label className="fm-settings-row flex items-center justify-between gap-3 rounded-md bg-secondary text-sm">
+                <div>
+                  <p className="font-medium flex items-center gap-1.5">
+                    HKCU per-user font registry sync
+                    {zeroRamLocked ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                        <Lock className="size-2.5" />
+                        Locked ON
+                      </span>
+                    ) : null}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {zeroRamLocked
+                      ? "Required and locked ON in Zero-RAM Instant mode so active fonts stay live across Creative, Office, and Browser apps at 0 MB RAM."
+                      : "Mirror temporary session fonts under HKCU\\...\\Fonts so Photoshop, Illustrator, Figma, Affinity, Corel, and Office detect them instantly."}
+                  </p>
+                </div>
+                <Switch
+                  data-testid="hkcu-registry-sync-switch"
+                  disabled={zeroRamLocked}
+                  checked={effectiveHkcu}
+                  onCheckedChange={(on) => {
+                    if (!zeroRamLocked) setDesktopPrefs({ hkcuRegistrySync: on });
+                  }}
+                />
+              </label>
+            </div>
+
+            {/* Backup & Restore */}
+            <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="backup-restore-card">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">Backup & Restore</p>
+                <p className="text-xs text-muted-foreground">
+                  Export or restore your Favorites, Collections, Custom Tags, Metadata Lookup corrections, ignored watched paths, OpenType feature choices, duplicate hiding, and desktop settings as a JSON file.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="export-backup-btn"
+                  onClick={() => void exportLibraryBackup()}
+                >
+                  <Download className="size-3.5 mr-1" />
+                  Export backup
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="import-backup-btn"
+                  onClick={() => void importLibraryBackup()}
+                >
+                  <Upload className="size-3.5 mr-1" />
+                  Import backup
+                </Button>
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="cache" className="space-y-3" data-testid="settings-panel-cache">
+            {/* Universal Font Cache Hygiene */}
+            <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="font-cache-hygiene-card">
+              <div className="min-w-0">
+                <p className="text-sm font-medium flex items-center gap-1.5">
+                  <Sparkles className="size-3.5" />
+                  Font Cache Hygiene
+                </p>
+                <p className="text-xs text-muted-foreground">{activeCacheScopeHint}</p>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="fm-settings-opts flex flex-wrap" role="group" aria-label="Cache cleanup scope">
+                  {cacheScopeOpts.map((opt) => (
+                    <Button
+                      key={opt.id}
+                      type="button"
+                      size="sm"
+                      variant={cacheCleanScope === opt.id ? "default" : "outline"}
+                      aria-pressed={cacheCleanScope === opt.id}
+                      title={opt.hint}
+                      data-testid={`cache-scope-${opt.id}`}
+                      onClick={() => setDesktopPrefs({ cacheCleanScope: opt.id })}
+                    >
+                      {opt.label}
+                    </Button>
+                  ))}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={cacheStage !== "idle"}
+                  data-testid="clean-temp-cache-btn"
+                  onClick={() => void handleScanFontCaches()}
+                >
+                  <Trash2 className="size-3.5 mr-1" />
+                  {cacheStage === "scanning"
+                    ? "Scanning…"
+                    : cacheStage === "cleaning"
+                      ? "Cleaning…"
+                      : "Tidy Font Caches"}
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-background/50 px-2.5 py-2 text-xs text-muted-foreground">
+                <div>
+                  Cleanable ({cacheCleanScope}):{" "}
+                  <span className="font-mono text-foreground tabular-nums">
+                    {cleanableFiles.toLocaleString()} files ({formatBytes(cleanableBytes)})
+                  </span>
+                  {blockedFiles > 0 ? (
+                    <span className="ml-2 text-amber-500">
+                      · {blockedFiles.toLocaleString()} locked by running apps
+                    </span>
+                  ) : null}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-[11px]"
                   onClick={() =>
-                    setDesktopPrefs({
-                      activationMode: opt.id,
-                      closeToTray: opt.id !== "session-only",
-                      ...(opt.id === "instant-zero-ram" ? { hkcuRegistrySync: true } : {}),
+                    openFontCacheRestartPrompt({
+                      title: "Restart Windows Font Cache service?",
+                      reason:
+                        "Manually flush Windows FontCache service locks and refresh system font handles across apps.",
+                      context: "manual",
                     })
                   }
                 >
-                  {opt.label}
+                  <RefreshCw className="size-3 mr-1" />
+                  Restart Font Cache…
                 </Button>
-              ))}
-            </div>
-          </div>
-          <label className="fm-settings-row flex items-center justify-between gap-3 rounded-md bg-secondary text-sm">
-            <div>
-              <p className="font-medium">Start with Windows</p>
-              <p className="text-xs text-muted-foreground">
-                Launch Fonths automatically when you sign in (uses Task Scheduler when elevated).
-              </p>
-            </div>
-            <Switch
-              checked={prefs.startWithWindows}
-              onCheckedChange={(on) => setDesktopPrefs({ startWithWindows: on })}
-            />
-          </label>
-          <label className="fm-settings-row flex items-center justify-between gap-3 rounded-md bg-secondary text-sm">
-            <div>
-              <p className="font-medium">Start minimized in background</p>
-              <p className="text-xs text-muted-foreground">
-                {zeroRamLocked
-                  ? "Start silently at Windows login without opening the window. In Zero-RAM Instant mode, active HKCU fonts are already live at login."
-                  : "Launch the pure-Rust headless daemon (`--daemon`) at Windows login to activate your saved fonts immediately without opening WebView2."}
-              </p>
-            </div>
-            <Switch
-              data-testid="start-minimized-switch"
-              checked={Boolean(prefs.startMinimized)}
-              onCheckedChange={(on) => setDesktopPrefs({ startMinimized: on })}
-            />
-          </label>
-        </div>
-
-        {/* Group 3: Win32 Session Table & Font Format Policy */}
-        <div className="space-y-2" data-testid="gdi-restore-card">
-          <label className="fm-settings-row flex items-center justify-between gap-3 rounded-md bg-secondary text-sm">
-            <div>
-              <p className="font-medium flex items-center gap-1.5">
-                <Zap className="size-3.5" />
-                Fast Win32 Session Table restore
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Automatic on reopen — Isolated copy session stage stays ready so the next launch restores fast without locking your source files, skipping deep SFNT re-checks on verified folders.
-              </p>
-            </div>
-            <Switch
-              data-testid="fast-gdi-restore-switch"
-              checked={prefs.fastSessionResume !== false}
-              onCheckedChange={(on) => setDesktopPrefs({ fastSessionResume: on })}
-            />
-          </label>
-          <label className="fm-settings-row flex items-center justify-between gap-3 rounded-md bg-secondary text-sm">
-            <div>
-              <p className="font-medium">Prefer static fonts (compatibility mode)</p>
-              <p className="text-xs text-muted-foreground">
-                Download and register separate static weights instead of 1 Variable TTF per family. Turn ON if older apps struggle with variable fonts; leave OFF for 4–8× faster activation.
-              </p>
-            </div>
-            <Switch
-              data-testid="prefer-static-faces-switch"
-              checked={Boolean(prefs.preferStaticFaces)}
-              onCheckedChange={(on) => setDesktopPrefs({ preferStaticFaces: on })}
-            />
-          </label>
-          <label className="fm-settings-row flex items-center justify-between gap-3 rounded-md bg-secondary text-sm">
-            <div>
-              <p className="font-medium flex items-center gap-1.5">
-                HKCU per-user font registry sync
-                {zeroRamLocked ? (
-                  <span className="inline-flex items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                    <Lock className="size-2.5" />
-                    Locked ON
+              </div>
+              <label className="flex items-center justify-between gap-3 pt-1 text-xs text-muted-foreground">
+                <div>
+                  <span className="font-medium text-foreground">
+                    Never prompt or restart Windows Font Cache
                   </span>
-                ) : null}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {zeroRamLocked
-                  ? "Required and locked ON in Zero-RAM Instant mode so active fonts stay live across Creative, Office, and Browser apps at 0 MB RAM."
-                  : "Mirror temporary session fonts under HKCU\\...\\Fonts so Photoshop, Illustrator, Figma, Affinity, Corel, and Office detect them instantly."}
-              </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Disable automatic lock prompts when svchost/FontCache holds a deactivated font (you can still restart manually above).
+                  </p>
+                </div>
+                <Switch
+                  data-testid="never-prompt-fontcache-switch"
+                  checked={Boolean(neverPromptFontCacheRestart)}
+                  onCheckedChange={(on) => setDesktopPrefs({ neverPromptFontCacheRestart: on })}
+                />
+              </label>
             </div>
-            <Switch
-              data-testid="hkcu-registry-sync-switch"
-              disabled={zeroRamLocked}
-              checked={effectiveHkcu}
-              onCheckedChange={(on) => {
-                if (!zeroRamLocked) setDesktopPrefs({ hkcuRegistrySync: on });
-              }}
-            />
-          </label>
-        </div>
+          </TabsContent>
 
-        {/* Group 4: Smart Deletion */}
-        <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="delete-mode-card">
-          <div className="min-w-0">
-            <p className="text-sm font-medium flex items-center gap-1.5">
-              <Trash2 className="size-3.5" />
-              Delete behavior
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Choose whether deleting library fonts moves them to the Recycle Bin or permanently removes them. Temporary/preview fonts are always permanently deleted automatically.
-            </p>
-          </div>
-          <div className="fm-settings-opts flex flex-wrap" role="group" aria-label="Delete behavior">
-            {deleteModeOpts.map((opt) => (
-              <Button
-                key={opt.id}
-                type="button"
-                size="sm"
-                variant={deleteMode === opt.id ? (opt.id === "permanent" ? "destructive" : "default") : "outline"}
-                aria-pressed={deleteMode === opt.id}
-                title={opt.hint}
-                data-testid={`delete-mode-${opt.id}`}
-                onClick={() => setDesktopPrefs({ deleteMode: opt.id })}
-              >
-                {opt.label}
-              </Button>
-            ))}
-          </div>
-        </div>
-
-        {/* Group 5: Universal Font Cache Hygiene */}
-        <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="font-cache-hygiene-card">
-          <div className="min-w-0">
-            <p className="text-sm font-medium flex items-center gap-1.5">
-              <Sparkles className="size-3.5" />
-              Font Cache Hygiene
-            </p>
-            <p className="text-xs text-muted-foreground">{activeCacheScopeHint}</p>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="fm-settings-opts flex flex-wrap" role="group" aria-label="Cache cleanup scope">
-              {cacheScopeOpts.map((opt) => (
-                <Button
-                  key={opt.id}
-                  type="button"
-                  size="sm"
-                  variant={cacheCleanScope === opt.id ? "default" : "outline"}
-                  aria-pressed={cacheCleanScope === opt.id}
-                  title={opt.hint}
-                  data-testid={`cache-scope-${opt.id}`}
-                  onClick={() => setDesktopPrefs({ cacheCleanScope: opt.id })}
-                >
-                  {opt.label}
-                </Button>
-              ))}
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={cacheStage !== "idle"}
-              data-testid="clean-temp-cache-btn"
-              onClick={() => void handleScanFontCaches()}
-            >
-              <Trash2 className="size-3.5 mr-1" />
-              {cacheStage === "scanning"
-                ? "Scanning…"
-                : cacheStage === "cleaning"
-                  ? "Cleaning…"
-                  : "Tidy Font Caches"}
-            </Button>
-          </div>
-          <label className="flex items-center justify-between gap-3 pt-1 text-xs text-muted-foreground">
-            <div>
-              <span className="font-medium text-foreground">
-                Never prompt or restart Windows Font Cache
-              </span>
-              <p className="text-[11px] text-muted-foreground">
-                Disable automatic lock prompts when svchost/FontCache holds a deactivated font (you can still restart manually below).
-              </p>
-            </div>
-            <Switch
-              data-testid="never-prompt-fontcache-switch"
-              checked={Boolean(neverPromptFontCacheRestart)}
-              onCheckedChange={(on) => setDesktopPrefs({ neverPromptFontCacheRestart: on })}
-            />
-          </label>
-        </div>
-
-        {/* Group 6: Live Diagnostics & Health */}
-        {(() => {
-          const cleanableFiles = diagnostics?.cleanableCacheFiles ?? diagnostics?.detectedCacheFiles ?? 0;
-          const cleanableBytes = diagnostics?.cleanableCacheBytes ?? diagnostics?.detectedCacheBytes ?? 0;
-          const blockedFiles = diagnostics?.blockedCacheFiles ?? 0;
-          const blockedBytes = diagnostics?.blockedCacheBytes ?? 0;
-          const staleHkcu = diagnostics?.staleHkcuCount ?? 0;
-          const orphanStage = diagnostics?.orphanedStageFiles ?? 0;
-          const orphanBytes = diagnostics?.orphanedStageBytes ?? 0;
-          const gdiObjs = diagnostics?.gdiObjects ?? gdiState?.gdiObjects ?? 0;
-          const gdiHigh = gdiObjs >= 8_000;
-          const healthIssues: {
-            id: string;
-            label: string;
-            actionLabel?: string;
-            onAction?: () => void;
-          }[] = [];
-          if (offlineWatchIds.length > 0) {
-            healthIssues.push({
-              id: "offline-watch",
-              label: `${offlineWatchIds.length} watched folder${offlineWatchIds.length === 1 ? " is" : "s are"} currently offline/unplugged (fonts preserved)`,
-              actionLabel: "Retry Sync",
-              onAction: () => void refreshWatchedFolders(),
-            });
-          }
-          if (staleHkcu > 0) {
-            healthIssues.push({
-              id: "stale-hkcu",
-              label: `${staleHkcu.toLocaleString()} stale Fonths HKCU font registry key${staleHkcu === 1 ? "" : "s"} detected`,
-              actionLabel: reconcilingHkcu ? "Reconciling…" : "Reconcile HKCU",
-              onAction: () => {
-                if (reconcilingHkcu) return;
-                setReconcilingHkcu(true);
-                void reconcileHkcuSession()
-                  .then((res) => {
-                    if (res) {
-                      toast.success(
-                        `Reconciled HKCU registry (${res.pruned} stale pruned, ${res.synced} synced)`,
-                        { id: "fm-hkcu-reconcile" },
-                      );
-                    }
-                    return refreshDiagnostics(cacheCleanScope);
-                  })
-                  .catch((err) => {
-                    toast.error(
-                      err instanceof Error ? err.message : "Failed to reconcile HKCU registry.",
-                      { id: "fm-hkcu-reconcile" },
-                    );
-                  })
-                  .finally(() => setReconcilingHkcu(false));
-              },
-            });
-          }
-          if (orphanStage > 0) {
-            healthIssues.push({
-              id: "orphan-stage",
-              label: `${orphanStage.toLocaleString()} orphaned stage file${orphanStage === 1 ? "" : "s"} in gdi-maps (${formatBytes(orphanBytes)})`,
-              actionLabel: "Tidy Caches",
-              onAction: () => void handleScanFontCaches(),
-            });
-          }
-          if (diskHealth.corrupt > 0 || diskHealth.incomplete > 0) {
-            healthIssues.push({
-              id: "disk-integrity",
-              label: `${diskHealth.incomplete} incomplete · ${diskHealth.corrupt} corrupt face${diskHealth.corrupt === 1 ? "" : "s"} in Google folder`,
-              actionLabel: syncingCdn ? "Syncing…" : "Update Google files",
-              onAction: () => void handleSyncGoogleCdn(),
-            });
-          }
-          if (gdiHigh) {
-            healthIssues.push({
-              id: "gdi-pressure",
-              label: `GDI handles near 10,000 quota (${gdiObjs.toLocaleString()}) — consider deactivating unused families`,
-            });
-          }
-          const startupStatus = diagnostics?.startupTaskStatus;
-          if (startupStatus && startupStatus !== "sandbox" && startupStatus !== "unknown") {
-            if (startWithWindows && startupStatus === "none") {
-              healthIssues.push({
-                id: "startup-missing",
-                label: "Start with Windows is ON, but no Windows startup entry is registered",
-                actionLabel: "Re-apply",
-                onAction: () => {
-                  void applyDesktopPrefs(useFontStore.getState().desktopPrefs, { force: true }).then(() => {
-                    toast.success("Startup task sync requested", { id: "fm-startup-sync" });
-                    window.setTimeout(() => void refreshDiagnostics(cacheCleanScope), 450);
-                  });
-                },
-              });
-            } else if (!startWithWindows && (startupStatus === "task_scheduler" || startupStatus === "startup_folder")) {
-              healthIssues.push({
-                id: "startup-leftover",
-                label: "Start with Windows is OFF, but a Windows startup entry still exists",
-                actionLabel: "Remove",
-                onAction: () => {
-                  void applyDesktopPrefs(useFontStore.getState().desktopPrefs, { force: true }).then(() => {
-                    toast.success("Startup entry removal requested", { id: "fm-startup-sync" });
-                    window.setTimeout(() => void refreshDiagnostics(cacheCleanScope), 450);
-                  });
-                },
-              });
-            }
-          }
-          return (
+          <TabsContent value="diagnostics" className="space-y-3" data-testid="settings-panel-diagnostics">
+            {/* Live Diagnostics & Health */}
             <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="diagnostics-health-card">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -893,6 +1098,7 @@ export function DesktopSettings() {
                           size="sm"
                           variant="outline"
                           className="h-6 px-2 text-[11px]"
+                          data-testid={issue.testId}
                           onClick={issue.onAction}
                         >
                           {issue.actionLabel}
@@ -908,133 +1114,8 @@ export function DesktopSettings() {
                 </p>
               ) : null}
             </div>
-          );
-        })()}
-
-        {/* Group 4: Font Engine & Library Folders */}
-        <div className="fm-settings-stack fm-settings-row mb-1 rounded-md bg-secondary" data-testid="dwrite-engine-card">
-          <div className="min-w-0">
-            <p className="text-sm font-medium flex items-center gap-1.5">
-              <Cpu className="size-3.5" />
-              Font Engine (Fontations + HarfRust)
-              {engineInfo?.elevated ? (
-                <span className="inline-flex items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                  <ShieldCheck className="size-3" />
-                  Admin
-                </span>
-              ) : null}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {engineInfo
-                ? `${engineInfo.engine} · Win32 Session Table (${engineInfo.activationMode}) · System Fonts protected (${engineInfo.systemFontCount.toLocaleString()} installed in Windows\\Fonts)`
-                : "Pure-Rust Fontations (read-fonts + skrifa + harfrust) + font:// protocol with Win32 Session Table activation. System Fonts remain protected."}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Google: {googleCount.toLocaleString()} catalog · Watched: {uploadCount.toLocaleString()} · On disk: {diskCount.toLocaleString()} · Active: {liveCount.toLocaleString()}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              aria-label="Open Library folder"
-              onClick={() => void openActivatedFolder()}
-            >
-              <FolderOpen className="size-3.5 mr-1" />
-              Fonths
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              aria-label="Open Google Fonts folder"
-              data-testid="open-google-folder-btn"
-              onClick={() => void openActivatedFolder("google")}
-            >
-              <FolderOpen className="size-3.5 mr-1" />
-              Providers\Google
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={syncingCdn}
-              data-testid="sync-google-cdn-btn"
-              onClick={() => void handleSyncGoogleCdn()}
-            >
-              <RefreshCw className={`size-3.5 mr-1 ${syncingCdn ? "animate-spin" : ""}`} />
-              {syncingCdn ? "Syncing CDN…" : "Update Google files"}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={verifyingGoogle || syncingCdn}
-              data-testid="verify-google-files-btn"
-              title="Parse every downloaded Google TTF/OTF header and OpenType table directory to catch corrupt or incomplete files"
-              onClick={() => void handleVerifyGoogleFiles()}
-            >
-              <ShieldCheck className="size-3.5 mr-1" />
-              {verifyingGoogle ? "Verifying…" : "Verify integrity"}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={purgingNonGoogle}
-              data-testid="purge-non-google-btn"
-              onClick={() => void handleScanNonGoogle()}
-            >
-              <Eraser className="size-3.5 mr-1" />
-              {purgingNonGoogle ? "Scanning…" : "Purge non-Google"}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              aria-label="Optimize Library (replace redundant static fonts with Variable TTF)"
-              title="Replace redundant static weights with 1 Variable TTF per family to cut file count and speed up activation"
-              data-testid="refresh-documents-settings"
-              onClick={() => setOptimizeConfirmOpen(true)}
-            >
-              <Zap className="size-3.5 mr-1" />
-              Optimize Library
-            </Button>
-          </div>
-        </div>
-
-        {/* Group 5: Backup & Restore */}
-        <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="backup-restore-card">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">Backup & Restore</p>
-            <p className="text-xs text-muted-foreground">
-              Export or restore your Favorites, Collections, Custom Tags, Metadata Lookup corrections, ignored watched paths, OpenType feature choices, duplicate hiding, and desktop settings as a JSON file.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-testid="export-backup-btn"
-              onClick={() => void exportLibraryBackup()}
-            >
-              <Download className="size-3.5 mr-1" />
-              Export backup
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-testid="import-backup-btn"
-              onClick={() => void importLibraryBackup()}
-            >
-              <Upload className="size-3.5 mr-1" />
-              Import backup
-            </Button>
-          </div>
-        </div>
+          </TabsContent>
+        </Tabs>
       </DialogContent>
 
       <Dialog open={optimizeConfirmOpen} onOpenChange={setOptimizeConfirmOpen}>

@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
-import { Code2, Copy, Eye, EyeOff, FolderOpen, GripVertical, Heart, Italic, Layers, Power, Sparkles, Trash2 } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { Check, Code2, Copy, Eye, EyeOff, FolderOpen, GripVertical, Heart, Italic, Layers, Power, Sparkles, SplitSquareHorizontal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,7 @@ import { Slider } from "@/components/ui/slider";
 import { cssFamilyStack, evictFamilyPreview, loadFont, loadItalicFace, pinCss, subscribeFontReady, unpinCss } from "@/lib/fonts/loader";
 import { isDesktopShellSync } from "@/lib/desktop/open-fonts";
 import { openActivatedFolder } from "@/lib/fonts/os-activate";
+import { sendFontsToPlayground } from "@/lib/fonts/playground-bus";
 import { openContextMenu, type ContextMenuEntry } from "@/lib/context-menu-bus";
 import { axesForFont, axisStep, defaultWeightForFont, fontDisplayName, formatFvar, hasRealItalic, isItalicOnlyFace, italicPreviewStyle, previewAxisValues, previewWghtAxis, variationStyle } from "@/lib/fonts/axes";
 import { isEmojiFamily, previewSample } from "@/lib/fonts/emoji";
@@ -250,11 +252,18 @@ export const FontCard = memo(function FontCard({
   font,
   preview,
   layout,
+  selected = false,
+  focused = false,
+  onCardClick,
 }: {
   font: FontRecord;
   preview: PreviewSettings;
   layout: "grid" | "list";
+  selected?: boolean;
+  focused?: boolean;
+  onCardClick?: (e: MouseEvent<HTMLElement>, fontId: string) => void;
 }) {
+  const navigate = useNavigate();
   const ref = useRef<HTMLElement>(null);
   const specRef = useRef<HTMLParagraphElement>(null);
   const [ready, setReady] = useState(false);
@@ -734,6 +743,15 @@ export const FontCard = memo(function FontCard({
       },
       {
         kind: "item",
+        label: "Compare in Playground",
+        icon: <SplitSquareHorizontal className="size-3.5" />,
+        onSelect: () => {
+          sendFontsToPlayground({ leftId: font.id });
+          void navigate({ to: "/playground" });
+        },
+      },
+      {
+        kind: "item",
         label: favorite ? "Remove from Favorites" : "Add to Favorites",
         icon: <Heart className={cn("size-3.5", favorite && "fill-current text-destructive")} />,
         onSelect: () => toggleFavorite(font.id),
@@ -834,14 +852,19 @@ export const FontCard = memo(function FontCard({
       <article
         ref={ref}
       data-font-card-family={font.family}
+      data-font-card-id={font.id}
+      data-selected={selected ? "true" : undefined}
+      data-focused={focused ? "true" : undefined}
       // Pointer clicks anywhere on the card (specimen included) bubble here; inner
       // controls isolate(). Keyboard and screen readers use the Open button below.
-      onClick={() => selectFont(font.id)}
+      onClick={(e) => (onCardClick ? onCardClick(e, font.id) : selectFont(font.id))}
       onContextMenu={handleCardContextMenu}
       className={cn(
         "fm-font-card group relative w-full overflow-hidden rounded-xl text-left shadow-border",
         layout === "list" ? "fm-layout-list flex flex-col" : "fm-layout-grid flex flex-col",
         THEME[preview.theme],
+        selected && "ring-2 ring-primary ring-offset-1 ring-offset-background",
+        !selected && focused && "ring-1 ring-ring/70",
       )}
     >
       <button
@@ -849,13 +872,25 @@ export const FontCard = memo(function FontCard({
         className="fm-card-open absolute inset-0 z-0 cursor-pointer focus-visible:outline-none"
         aria-label={`Open ${fontDisplayName(font)}`}
       />
+      {selected ? (
+        <span
+          aria-hidden="true"
+          data-testid="card-selected-badge"
+          className="pointer-events-none absolute left-2 top-2 z-30 flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
+        >
+          <Check className="size-3.5" />
+        </span>
+      ) : null}
       {hasCollections ? (
         <button
           type="button"
           draggable
           title="Drag to a collection"
           aria-label="Drag to a collection"
-          className="absolute left-2 top-2 z-30 flex size-7 cursor-grab items-center justify-center rounded-full bg-background/80 text-muted-foreground opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100 active:cursor-grabbing"
+          className={cn(
+            "absolute top-2 z-30 flex size-7 cursor-grab items-center justify-center rounded-full bg-background/80 text-muted-foreground opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100 active:cursor-grabbing",
+            selected ? "left-9" : "left-2",
+          )}
           onPointerDown={isolate}
           onClick={(e) => e.stopPropagation()}
           onDragStart={(e) => {

@@ -54,9 +54,9 @@ Tiers (**Minimal / Standard / Deep Safe**) stream live byte/file progress, suppo
 | Path | Role |
 | --- | --- |
 | `src/routes/` | App routes (`/` Library, `/playground`, `/duplicates`, `/glyphs`, `__root.tsx`). |
-| `src/components/font-studio/` | Library grid, Preview toolbar, Inspector (`Sample / Weights / OpenType / Custom`), Playground, Glyphs map, Smart Import, Diagnostics & Font Cache Hygiene UI. |
-| `src/lib/fonts/` | Store, loader (`font://` + CSS2), SuperSearch parser, Google/Noto script specimens, `glyph-map.ts`, watched folder & metadata-lookup helpers. |
-| `src-tauri/src/` | Rust backend (`lib.rs`, `daemon.rs`, `font_protocol.rs`, `meta_index.rs`, `scanner.rs`, `renderer.rs`, `activate/`, `activator.rs`, `parse.rs`, `fast_parse.rs`, `google_cdn.rs`, `font_cache.rs`, `delete_ops.rs`, `namepatch.rs`, `session_stage.rs`). |
+| `src/components/font-studio/` | Library grid (multi-select batch bar & keyboard navigation), Preview toolbar, Inspector (`Sample / Weights / OpenType / Custom` + 1-click Compare in Playground), Playground, Glyphs map, Smart Import, and 4-tab Settings (`General / Library & Sync / Cache Hygiene / Diagnostics`). |
+| `src/lib/fonts/` | Store, loader (`font://` + CSS2), `playground-bus.ts`, SuperSearch parser, Google/Noto script specimens, `glyph-map.ts`, watched folder & metadata-lookup helpers. |
+| `src-tauri/src/` | Rust backend (`lib.rs`, `daemon.rs`, `font_protocol.rs`, `meta_index.rs`, `scanner.rs`, `renderer.rs`, `activate/` incl. `vf_policy.rs`, `activator.rs`, `parse.rs`, `fast_parse.rs`, `google_cdn.rs`, `font_cache.rs`, `delete_ops.rs`, `namepatch.rs`, `session_stage.rs`). |
 | `website/` | Standalone static product landing website (`index.html`, `styles.css`, `app.js`, `assets/`). |
 | `docs/` | Architecture reference (`ARCHITECTURE.md`), full release changelog (`CHANGELOG.md`), and screenshots (`screenshots/`). |
 | `scripts/tests/` | Automated Node contract & logic unit test suites (`npm.cmd test`). |

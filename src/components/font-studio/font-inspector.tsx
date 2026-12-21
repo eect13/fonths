@@ -13,6 +13,7 @@ import {
   Power,
   RotateCcw,
   Sparkles,
+  SplitSquareHorizontal,
   Trash2,
   X,
 } from "lucide-react";
@@ -34,6 +35,7 @@ import { Switch } from "@/components/ui/switch";
 import { formatInspectorCss } from "@/lib/fonts/css-export";
 import { formatBytes } from "@/lib/fonts/hash";
 import { cssFamilyStack, evictFamilyPreview, loadFont, loadFontWeight, loadItalicFace } from "@/lib/fonts/loader";
+import { sendFontsToPlayground } from "@/lib/fonts/playground-bus";
 import { synthesisForFont } from "@/lib/fonts/synthesis";
 import { findFont, folderTree, collectionIsWatched, tagsFor, useFontStore } from "@/lib/fonts/store";
 import { useLiveAxes } from "@/lib/fonts/live-axes";
@@ -802,6 +804,17 @@ export function FontInspector() {
                   >
                     <Copy className="size-3.5" />
                   </Button>
+                </HelpTip>
+                <HelpTip label="Compare in Playground">
+                  <Link
+                    to="/playground"
+                    aria-label="Compare in Playground"
+                    data-testid="inspector-compare-playground"
+                    onClick={() => sendFontsToPlayground({ leftId: font.id })}
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground no-underline hover:bg-accent hover:text-foreground"
+                  >
+                    <SplitSquareHorizontal className="size-3.5" />
+                  </Link>
                 </HelpTip>
                 <HelpTip label="Open full glyph map">
                   <Link

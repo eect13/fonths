@@ -131,21 +131,28 @@ const LICENSE_NAV: { id: FontLicense; icon: typeof Library }[] = [
 
 const EMPTY_IDS: string[] = [];
 
-function tallyFonts(list: FontRecord[], customTags: Record<string, string[]>) {
+function tallyFonts(
+  list: FontRecord[],
+  customTags: Record<string, string[]>,
+  opts: { wantLicense?: boolean; wantTags?: boolean } = {},
+) {
+  const { wantLicense = true, wantTags = true } = opts;
   const license = { free: 0, freeware: 0, personal: 0, commercial: 0, unknown: 0 };
   const category = { sans: 0, serif: 0, display: 0, handwriting: 0, mono: 0, other: 0, icons: 0 };
   const tags = new Map<string, number>();
   let variable = 0;
   let italic = 0;
   for (const font of list) {
-    license[fontLicense(font)] += 1;
+    if (wantLicense) license[fontLicense(font)] += 1;
     category[font.category] += 1;
     if (isVariableCatalogFamily(font)) variable += 1;
     if (font.italic) italic += 1;
-    for (const tag of tagsFor(font, customTags)) {
-      const key = tag.trim().toLowerCase();
-      if (!key) continue;
-      tags.set(key, (tags.get(key) ?? 0) + 1);
+    if (wantTags) {
+      for (const tag of tagsFor(font, customTags)) {
+        const key = tag.trim().toLowerCase();
+        if (!key) continue;
+        tags.set(key, (tags.get(key) ?? 0) + 1);
+      }
     }
   }
   return { license, category, tags, variable, italic };
@@ -198,8 +205,8 @@ function ProviderRefresh() {
   const label = busy
     ? "Updating Google Fonts…"
     : syncedAt
-      ? `Refresh the Google Fonts catalog and check the latest GitHub app release. Last updated ${relativeSync(syncedAt)}. Does not replace TTF files — Retry a family for that.`
-      : "Refresh Google Fonts, and check whether a newer app release is on GitHub. Does not replace TTF files on disk.";
+      ? `Check Google Fonts for catalog or CDN file updates and check the latest GitHub app release. Last updated ${relativeSync(syncedAt)}. Prompts before downloading updated font files.`
+      : "Check Google Fonts for catalog or CDN file updates and check whether a newer app release is on GitHub. Prompts before downloading updated font files.";
   return (
     <HelpTip label={label} side="right" wide>
       <button
@@ -280,10 +287,20 @@ export function Sidebar({
       scoped = scoped.filter((f) => hasFieldCorrection(metadataCorrections[f.id], rawById.get(f.id) ?? f));
       viewed = viewed.filter((f) => hasFieldCorrection(metadataCorrections[f.id], rawById.get(f.id) ?? f));
     }
-    const licenses = tallyFonts(facet.startsWith("license:") ? scoped : viewed, customTags);
-    const styles = tallyFonts(facet.startsWith("category:") ? scoped : viewed, customTags);
-    const tagged = tallyFonts(facet.startsWith("tag:") ? scoped : viewed, customTags);
-    const current = tallyFonts(viewed, customTags);
+    const wantLicense = licenseOpen || facet.startsWith("license:");
+    const wantTags = tagsOpen || facet.startsWith("tag:");
+    const current = tallyFonts(viewed, customTags, { wantLicense, wantTags });
+    const licenses =
+      wantLicense && facet.startsWith("license:")
+        ? tallyFonts(scoped, customTags, { wantLicense: true, wantTags: false })
+        : current;
+    const styles = facet.startsWith("category:")
+      ? tallyFonts(scoped, customTags, { wantLicense: false, wantTags: false })
+      : current;
+    const tagged =
+      wantTags && facet.startsWith("tag:")
+        ? tallyFonts(scoped, customTags, { wantLicense: false, wantTags: true })
+        : current;
     return {
       license: licenses.license,
       category: styles.category,
@@ -306,6 +323,8 @@ export function Sidebar({
     recentIds,
     onlyCorrectedMetadata,
     metadataCorrections,
+    licenseOpen,
+    tagsOpen,
   ]);
   const counts = {
     ...facetCounts,

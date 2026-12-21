@@ -12,6 +12,7 @@ import { colorKindOf } from "@/lib/fonts/color-font";
 import { isEmojiFamily } from "@/lib/fonts/emoji";
 import { googleFontId } from "@/lib/fonts/catalog";
 import { cssFamilyStack, loadFont, loadFontWeight } from "@/lib/fonts/loader";
+import { subscribePlaygroundTarget } from "@/lib/fonts/playground-bus";
 import { nativeFamilyLayout } from "@/lib/fonts/native-parse";
 import { HIDDEN as HIDDEN_OT_TAGS, labelForFeature } from "@/lib/fonts/ot-features";
 import { scriptDir, scriptLang } from "@/lib/fonts/scripts";
@@ -186,6 +187,15 @@ export function Playground() {
   );
   const [rightId, setRightId] = useState(
     () => (typeof snap.rightId === "string" && snap.rightId) || googleFontId("Source Sans 3"),
+  );
+
+  useEffect(
+    () =>
+      subscribePlaygroundTarget((target) => {
+        if (target.leftId) setLeftId(target.leftId);
+        if (target.rightId) setRightId(target.rightId);
+      }),
+    [],
   );
   const [leftSize, setLeftSize] = useState(
     () => (typeof snap.leftSize === "number" && snap.leftSize >= 12 ? snap.leftSize : 48),

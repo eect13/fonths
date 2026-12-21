@@ -16,10 +16,11 @@ Activate, preview, inspect, compare, and organize local typefaces and `1,961` of
 - **In-Place Watched Folders & Lossless WOFF/WOFF2:** Scans external folders natively with `rayon` SHA-256 `mtime` guards, preserves narrow/condensed/book cuts, unpacks WOFF/WOFF2 losslessly (`wuff`), and enforces smart format priority (`TTF > OTF > TTC > WOFF2 > WOFF`).
 - **Sticky Inspector, Playground, Glyphs & SuperSearch:**
   - SuperSearch filters: `xh:`, `contrast:`, `weight:`, `width:`, `opsz:`, `axis:`, `ot:`, `category:`, `license:`
-  - Sticky `Sample | Weights | OpenType | Custom` Inspector with upright default naming and live variation sliders
-  - Hang-free Playground with multi-font comparison & unified fuzzy font picker
+  - **Multi-Select & Keyboard Navigation:** `Ctrl`/`Shift`-click font cards for a floating batch action bar (**Activate**, **Add to Collection**, **Favorite**, **Compare in Playground**) and navigate cards hands-free with `Arrow` keys, `Enter`, `Space`, `F`, and `Esc`
+  - Sticky `Sample | Weights | OpenType | Custom` Inspector with 1-click **Compare in Playground**, upright default naming, and live variation sliders
+  - Hang-free Playground with side-by-side comparison & unified fuzzy font picker
   - Row-virtualized Glyphs Explorer grouped cleanly like Google Fonts (`Uppercase`, `Lowercase`, `Numbers`, `Punctuation`, `Currency`, `Math`, `Symbols`, `Marks`, `Whitespace`, scripts, `Emoji`, `Icons & Private Use`)
-- **Deduplication, Metadata Lookup & Verified Cache Hygiene:** Exact-byte SHA-256 duplicate finder, `System > Google Fonts > Local` overlap warnings, non-destructive metadata lookup overlays, Restart Manager prompts when `svchost/FontCache` locks handles, and 3-tier **Font Cache Hygiene** strictly scoped to verified providers (**Fonths `gdi-maps`**, **Adobe CoolType / TypeSupport / TypeSpt / CoreSync**, **Microsoft `FontCache`**, and the **Windows Font Cache Service**).
+- **Deduplication, Tabbed Settings & Verified Cache Hygiene:** Exact-byte SHA-256 duplicate finder, `System > Google Fonts > Local` overlap warnings, non-destructive metadata lookup overlays, 4-tab Settings (**General | Library & Sync | Cache Hygiene | Diagnostics**) with 1-click incomplete-family Repair, Restart Manager prompts when `svchost/FontCache` locks handles, and 3-tier **Font Cache Hygiene** strictly scoped to verified providers (**Fonths `gdi-maps`**, **Adobe CoolType / TypeSupport / TypeSpt / CoreSync**, **Microsoft `FontCache`**, and the **Windows Font Cache Service**).
 
 ---
 
@@ -43,7 +44,7 @@ Activate, preview, inspect, compare, and organize local typefaces and `1,961` of
 | **Playground Specimen Studio** | ![Playground](docs/screenshots/playground.png) |
 | **Smart Watched Folders & Import** | ![Smart Import](docs/screenshots/smart-import.png) |
 | **SHA-256 Duplicate Finder** | ![Duplicates](docs/screenshots/duplicates.png) |
-| **Diagnostics & Font Cache Hygiene** | ![Settings](docs/screenshots/settings.png) |
+| **Tabbed Settings & Font Cache Hygiene** | ![Settings](docs/screenshots/settings.png) |
 
 ---
 
