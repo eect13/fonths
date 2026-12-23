@@ -448,9 +448,10 @@ test("Human-critique UX, performance, leak, and Settings tab contracts hold", ()
   assert.match(inspectorSrc, /data-testid="inspector-compare-playground"/);
   assert.match(playgroundSrc, /subscribePlaygroundTarget/);
 
-  // 5. Sidebar lazy tallyFonts + honest ProviderRefresh tooltip
-  assert.match(sidebarSrc, /const wantLicense = licenseOpen/);
-  assert.match(sidebarSrc, /const wantTags = tagsOpen/);
+  // 5. Sidebar single-pass tallyFonts (always populates License & Tags so collapsed sections stay visible!) + honest ProviderRefresh tooltip
+  assert.match(sidebarSrc, /const current = tallyFonts\(viewed, customTags\);/);
+  assert.equal(sidebarSrc.includes("const wantTags = tagsOpen"), false);
+  assert.equal(sidebarSrc.includes("const wantLicense = licenseOpen"), false);
   assert.equal(sidebarSrc.includes("Downloads fonts only when you activate them"), false);
 
   // 6. Tabbed Settings (4 tabs) + Diagnostics 1-click Repair

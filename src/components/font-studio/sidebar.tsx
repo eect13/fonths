@@ -287,20 +287,16 @@ export function Sidebar({
       scoped = scoped.filter((f) => hasFieldCorrection(metadataCorrections[f.id], rawById.get(f.id) ?? f));
       viewed = viewed.filter((f) => hasFieldCorrection(metadataCorrections[f.id], rawById.get(f.id) ?? f));
     }
-    const wantLicense = licenseOpen || facet.startsWith("license:");
-    const wantTags = tagsOpen || facet.startsWith("tag:");
-    const current = tallyFonts(viewed, customTags, { wantLicense, wantTags });
-    const licenses =
-      wantLicense && facet.startsWith("license:")
-        ? tallyFonts(scoped, customTags, { wantLicense: true, wantTags: false })
-        : current;
+    const current = tallyFonts(viewed, customTags);
+    const licenses = facet.startsWith("license:")
+      ? tallyFonts(scoped, customTags, { wantLicense: true, wantTags: false })
+      : current;
     const styles = facet.startsWith("category:")
       ? tallyFonts(scoped, customTags, { wantLicense: false, wantTags: false })
       : current;
-    const tagged =
-      wantTags && facet.startsWith("tag:")
-        ? tallyFonts(scoped, customTags, { wantLicense: false, wantTags: true })
-        : current;
+    const tagged = facet.startsWith("tag:")
+      ? tallyFonts(scoped, customTags, { wantLicense: false, wantTags: true })
+      : current;
     return {
       license: licenses.license,
       category: styles.category,
@@ -323,8 +319,6 @@ export function Sidebar({
     recentIds,
     onlyCorrectedMetadata,
     metadataCorrections,
-    licenseOpen,
-    tagsOpen,
   ]);
   const counts = {
     ...facetCounts,
