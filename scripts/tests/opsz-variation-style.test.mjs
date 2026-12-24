@@ -136,8 +136,8 @@ test("playground: both panes spread leftVarStyle/rightVarStyle from variationSty
   assert.match(playgroundSrc, /variationStyle\(/);
   const spreads = playgroundSrc.match(/\.\.\.\(leftVarStyle \?\? \{\}\)/g) || [];
   const spreadsR = playgroundSrc.match(/\.\.\.\(rightVarStyle \?\? \{\}\)/g) || [];
-  assert.equal(spreads.length, 2, "left pane edit+preview");
-  assert.equal(spreadsR.length, 2, "right pane edit+preview");
+  assert.ok(spreads.length >= 2, `left pane edit+preview (+scale), got ${spreads.length}`);
+  assert.ok(spreadsR.length >= 2, `right pane edit+preview (+scale), got ${spreadsR.length}`);
 });
 
 test("card keeps auto until storedAxes.opsz override", () => {

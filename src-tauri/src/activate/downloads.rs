@@ -1799,6 +1799,7 @@ pub fn repair_incomplete_families_blocking(
             }
         });
     } else {
+        let active_before = load_session_families(&app);
         for family in families {
             if family_known_gdi_session_incapable(&family) {
                 for dir in family_locations(&app, &family) {
@@ -1808,6 +1809,19 @@ pub fn repair_incomplete_families_blocking(
             }
             if family_soft_full_face_exclude_repair(&app, &family) {
                 // Soft full-face without provenance: try-Add first, never Repair re-download.
+            } else if !family_has_intact(&app, &family) {
+                // Brand-new or empty folder requested via Repair / Download-only:
+                // keep inactive if it was not already active in this session.
+                if !active_before.iter().any(|a| a.eq_ignore_ascii_case(&family)) {
+                    let mut locs = family_locations(&app, &family);
+                    if let Ok(dest) = family_dir(&app, &family)
+                        && !locs.iter().any(|d| d == &dest)
+                    {
+                        locs.push(dest);
+                    }
+                    mark_repair_files_only(&family, &locs);
+                }
+                targets.push(family);
             } else if family_is_incomplete(&app, &family) || !family_is_ready(&app, &family) {
                 targets.push(family);
             } else {

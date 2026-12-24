@@ -9,7 +9,7 @@ const loader = readFileSync(join(root, "src/lib/fonts/loader.ts"), "utf8");
 const card = readFileSync(join(root, "src/components/font-studio/font-card.tsx"), "utf8");
 
 test("library cards always load preview, never VF full", () => {
-  assert.match(card, /loadFont\(font, "preview"\)/);
+  assert.match(card, /loadFont\(font, "preview"(?:,\s*[^)]+)?\)/);
   assert.doesNotMatch(card, /loadFont\(font, font\.variable \? "full"/);
   assert.match(loader, /googlePreviewIsCssOnly\(mode, special\)/);
 });
@@ -54,7 +54,7 @@ test("latin on-disk preview is allowed; CJK/Unifont/color is not", () => {
 test("Google preview hrefs use official Google CSS2 only (Fontsource CSS removed)", () => {
   const start = loader.indexOf("function catalogCssHrefs");
   const fn = loader.slice(start, start + 450);
-  assert.match(fn, /return \[googlePreviewCssHref\(font, italic\)\];/);
+  assert.match(fn, /return \[googlePreviewCssHref\(font, italic(?:,\s*extraText)?\)\];/);
   assert.doesNotMatch(loader, /fontsourceCssHrefs|fontsourceCssHref/);
 });
 

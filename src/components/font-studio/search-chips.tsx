@@ -38,6 +38,7 @@ export function SearchChips() {
   const recentIds = useFontStore((s) => s.recentIds);
   const autoHideDuplicates = useFontStore((s) => s.autoHideDuplicates);
   const duplicateHideIds = useFontStore((s) => s.duplicateHideIds);
+  const diskFamilySet = useFontStore((s) => s.diskFamilySet);
   const deferredLocal = useDeferredValue(localFonts);
   const deferredGoogle = useDeferredValue(googleFonts);
 
@@ -59,7 +60,9 @@ export function SearchChips() {
     }
     const trimmedQuery = query.trim();
     if (!trimmedQuery) {
-      return countSearchPresets(baseList, customTags);
+      const next = countSearchPresets(baseList, customTags);
+      if (diskFamilySet.size === 0 && scope !== "uploaded") next["on-disk"] = 0;
+      return next;
     }
     // When filters are already active, intersect counts against the active query so chip numbers
     // show exact remaining matches (removing each chip's own token when that chip is already ON).
@@ -90,6 +93,7 @@ export function SearchChips() {
     recentIds,
     autoHideDuplicates,
     duplicateHideIds,
+    diskFamilySet,
   ]);
 
   const chips = SEARCH_PRESETS.filter((chip) => queryHasToken(query, chip.token) || (counts[chip.id] ?? 0) > 0);

@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { CircleHelp, Copy, Delete, Plus, Power, Search } from "lucide-react";
+import { CircleHelp, Copy, Delete, Download, Italic, Plus, Power, Ruler, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,9 +7,12 @@ import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { FontPicker } from "./font-picker";
 import { HelpTip } from "./help-tip";
-import { cssFamilyStack, loadFont } from "@/lib/fonts/loader";
+import { cssFamilyStack, loadFont, loadFontWeight, loadItalicFace } from "@/lib/fonts/loader";
 import { copyText } from "@/lib/copy-text";
 import { notifyIfUnusual, colorKindOf, shouldWarnColor } from "@/lib/fonts/color-font";
+import { downloadGoogleFamilyOnly } from "@/lib/fonts/os-activate";
+import { metricsFor } from "@/lib/fonts/metrics";
+import { hasRealItalic } from "@/lib/fonts/axes";
 import {
   filterCategoriesByScript,
   filterGlyphs,
@@ -83,9 +86,22 @@ export function GlyphMap() {
   const [scriptFilter, setScriptFilter] = useState("all");
   const [pinnedCatId, setPinnedCatId] = useState<string | null>(null);
   const [cellSize, setCellSize] = useState<CellSizeKey>("m");
+  const [showGuides, setShowGuides] = useState(true);
+  const [previewWeight, setPreviewWeight] = useState<number>(400);
+  const [previewItalic, setPreviewItalic] = useState(false);
   const [virt, setVirt] = useState({ scrollTop: 0, height: 420, cols: 8, rowHeight: 49 });
   const gridRef = useRef<HTMLDivElement>(null);
   const cellTarget = CELL_SIZES[cellSize];
+
+  const requestedFont = useMemo(
+    () => (storeSelectedId ? findFont(storeSelectedId, localFonts, googleFonts) : undefined),
+    [storeSelectedId, localFonts, googleFonts],
+  );
+  const requestedMissingFromDisk = Boolean(
+    requestedFont &&
+      requestedFont.source === "google" &&
+      !inspectable.some((f) => f.id === requestedFont.id),
+  );
 
   const font = useMemo(
     () =>
@@ -94,6 +110,12 @@ export function GlyphMap() {
         : findFont(fontId, localFonts, googleFonts),
     [fontId, systemFonts, localFonts, googleFonts],
   );
+
+  useEffect(() => {
+    if (requestedFont && inspectable.some((f) => f.id === requestedFont.id) && requestedFont.id === storeSelectedId && fontId !== requestedFont.id) {
+      setFontId(requestedFont.id);
+    }
+  }, [inspectable, requestedFont, storeSelectedId, fontId]);
 
   useEffect(() => {
     if (font) return;
@@ -115,6 +137,8 @@ export function GlyphMap() {
     }
     setScriptFilter("all");
     setPinnedCatId(null);
+    setPreviewWeight(cur.weights?.includes(400) ? 400 : (cur.weights?.[0] ?? 400));
+    setPreviewItalic(false);
     if (cur.source !== "system") {
       void loadFont(cur);
     }
@@ -323,11 +347,31 @@ export function GlyphMap() {
 
   if (!inspectable.length) {
     return (
-      <div className="fm-empty-pane flex flex-1 flex-col items-center justify-center text-center" data-testid="glyphs-empty">
+      <div className="fm-empty-pane flex flex-1 flex-col items-center justify-center gap-3 text-center" data-testid="glyphs-empty">
         <p className="font-heading text-3xl">Character Map</p>
-        <p className="mt-2 max-w-sm text-sm text-muted-foreground">
+        <p className="mt-1 max-w-sm text-sm text-muted-foreground">
           Add local font files, download a Google font, or load System fonts to browse every glyph without activating first.
         </p>
+        {requestedMissingFromDisk && requestedFont ? (
+          <div
+            data-testid="glyphs-download-banner"
+            className="mt-2 flex flex-wrap items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs"
+          >
+            <span className="text-muted-foreground">
+              <strong className="text-foreground">{requestedFont.family}</strong> isn&apos;t downloaded yet.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 gap-1.5 text-xs"
+              data-testid="glyphs-download-requested-btn"
+              onClick={() => void downloadGoogleFamilyOnly(requestedFont.family)}
+            >
+              <Download className="size-3.5" />
+              Download &amp; inspect
+            </Button>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -341,6 +385,8 @@ export function GlyphMap() {
   const glyphRenderStyle: React.CSSProperties = {
     fontFamily: glyphFace,
     fontSynthesis: "none",
+    fontWeight: previewWeight,
+    fontStyle: previewItalic ? "italic" : "normal",
     ...(resolvedColorKind !== "none"
       ? {
           fontPalette: "normal",
@@ -367,6 +413,27 @@ export function GlyphMap() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {requestedMissingFromDisk && requestedFont ? (
+        <div
+          data-testid="glyphs-download-banner"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/40 px-3 py-2 text-xs md:px-4"
+        >
+          <span className="text-muted-foreground">
+            <strong className="text-foreground">{requestedFont.family}</strong> isn&apos;t downloaded yet — download to inspect its full glyph map without activating.
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            className="h-7 gap-1.5 text-xs"
+            data-testid="glyphs-download-requested-btn"
+            onClick={() => void downloadGoogleFamilyOnly(requestedFont.family)}
+          >
+            <Download className="size-3.5" />
+            Download &amp; inspect
+          </Button>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-end gap-3 border-b border-border p-3 md:px-4">
         <div className="min-w-56 flex-1">
           <Label className="mb-1.5 block">Font</Label>
@@ -463,6 +530,49 @@ export function GlyphMap() {
                 </option>
               ))}
             </select>
+          </div>
+        ) : null}
+        {font && (font.weights.length > 1 || hasRealItalic(font)) ? (
+          <div className="flex flex-col gap-1 pb-0.5">
+            <Label>Style</Label>
+            <div className="flex h-11 items-center gap-1 rounded-md border border-border px-1.5">
+              {font.weights.length > 1 ? (
+                <select
+                  aria-label="Glyph preview weight"
+                  value={previewWeight}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setPreviewWeight(next);
+                    void loadFontWeight(font, next, previewItalic);
+                  }}
+                  className="h-8 rounded bg-card px-1.5 font-mono text-xs text-foreground"
+                >
+                  {font.weights.map((w) => (
+                    <option key={w} value={w}>
+                      {w}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {hasRealItalic(font) ? (
+                <button
+                  type="button"
+                  aria-pressed={previewItalic}
+                  aria-label="Glyph preview italic"
+                  onClick={() => {
+                    const next = !previewItalic;
+                    setPreviewItalic(next);
+                    if (next) void loadItalicFace(font);
+                  }}
+                  className={cn(
+                    "flex size-8 items-center justify-center rounded-sm transition-colors",
+                    previewItalic ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  <Italic className="size-3.5" />
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : null}
         <p className="flex items-center gap-1 pb-2 text-xs text-muted-foreground">
@@ -706,16 +816,59 @@ export function GlyphMap() {
         <aside className="flex w-full shrink-0 flex-col border-t border-border p-3 lg:w-72 lg:border-l lg:border-t-0 lg:p-4">
           {(() => {
             const selectedBadge = selected ? invisibleGlyphBadge(selected.cp) : null;
+            const gm = font ? metricsFor(font) : null;
+            const emPx = 64;
+            const boxH = 128;
+            const baselineY = Math.round(boxH * 0.72);
+            const capRatio = gm?.capHeight && gm.upem ? Math.min(0.95, Math.max(0.5, gm.capHeight / gm.upem)) : 0.7;
+            const xRatio = gm?.xh ? Math.min(capRatio - 0.05, Math.max(0.25, gm.xh)) : 0.5;
+            const capY = Math.round(baselineY - emPx * capRatio);
+            const xY = Math.round(baselineY - emPx * xRatio);
+            const ascY = Math.round(baselineY - emPx * Math.min(1, capRatio + 0.14));
+            const descY = Math.round(baselineY + emPx * 0.24);
             return (
-              <p
-                className={cn(
-                  "flex h-28 items-center justify-center rounded-lg border border-border bg-card",
-                  selectedBadge ? "font-mono text-base tracking-wide text-muted-foreground" : "text-6xl",
-                )}
-                style={selectedBadge ? undefined : glyphRenderStyle}
-              >
-                {selectedBadge ?? (selected ? glyphDisplay(selected) : " ")}
-              </p>
+              <div className="relative flex h-32 items-center justify-center overflow-hidden rounded-lg border border-border bg-card">
+                {showGuides && !selectedBadge ? (
+                  <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+                    <div className="absolute inset-x-0 border-t border-dashed border-border/50" style={{ top: ascY }} />
+                    <div className="absolute inset-x-0 border-t border-primary/35" style={{ top: capY }}>
+                      <span className="absolute right-1.5 -top-3 font-mono text-[8px] uppercase text-primary/70">cap</span>
+                    </div>
+                    <div className="absolute inset-x-0 border-t border-dashed border-primary/30" style={{ top: xY }}>
+                      <span className="absolute right-1.5 -top-3 font-mono text-[8px] text-primary/60">x</span>
+                    </div>
+                    <div className="absolute inset-x-0 border-t border-foreground/30" style={{ top: baselineY }}>
+                      <span className="absolute right-1.5 -top-3 font-mono text-[8px] uppercase text-muted-foreground">base</span>
+                    </div>
+                    <div className="absolute inset-x-0 border-t border-dashed border-border/50" style={{ top: descY }} />
+                  </div>
+                ) : null}
+                <p
+                  className={cn(
+                    "relative z-10 leading-none",
+                    selectedBadge ? "font-mono text-base tracking-wide text-muted-foreground" : "text-[64px]",
+                  )}
+                  style={selectedBadge ? undefined : glyphRenderStyle}
+                >
+                  {selectedBadge ?? (selected ? glyphDisplay(selected) : " ")}
+                </p>
+                <button
+                  type="button"
+                  data-testid="glyph-guides-toggle"
+                  aria-pressed={showGuides}
+                  title="Toggle typographic optical metric guides (ascender, cap, x-height, baseline, descender)"
+                  onClick={() => setShowGuides((v) => !v)}
+                  className={cn(
+                    "absolute right-1.5 top-1.5 z-20 inline-flex h-5 items-center gap-0.5 rounded px-1.5 font-mono text-[9px] transition-colors",
+                    showGuides
+                      ? "bg-primary/15 text-primary"
+                      : "bg-secondary/80 text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Ruler className="size-2.5" />
+                  Guides
+                </button>
+              </div>
             );
           })()}
           {selected ? (

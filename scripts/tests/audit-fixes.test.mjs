@@ -467,3 +467,74 @@ test("Human-critique UX, performance, leak, and Settings tab contracts hold", ()
   assert.equal("@tanstack/router-plugin" in (pkg.devDependencies ?? {}), false);
   assert.equal(existsSync(resolve(here, "../../src-tauri/src/activate/vf_policy.rs")), true);
 });
+
+test("Typographer & graphic designer audit contracts hold (Tiers A, B, C)", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const loaderSrc = readFileSync(resolve(here, "../../src/lib/fonts/loader.ts"), "utf8");
+  const inspectorSrc = readFileSync(resolve(here, "../../src/components/font-studio/font-inspector.tsx"), "utf8");
+  const toolbarSrc = readFileSync(resolve(here, "../../src/components/font-studio/preview-toolbar.tsx"), "utf8");
+  const playgroundSrc = readFileSync(resolve(here, "../../src/components/font-studio/playground.tsx"), "utf8");
+  const glyphMapSrc = readFileSync(resolve(here, "../../src/components/font-studio/glyph-map.tsx"), "utf8");
+  const cardSrc = readFileSync(resolve(here, "../../src/components/font-studio/font-card.tsx"), "utf8");
+  const gridSrc = readFileSync(resolve(here, "../../src/components/font-studio/library-grid.tsx"), "utf8");
+  const metricsSrc = readFileSync(resolve(here, "../../src/lib/fonts/metrics.ts"), "utf8");
+  const osActivateSrc = readFileSync(resolve(here, "../../src/lib/fonts/os-activate.ts"), "utf8");
+
+  // Tier A1: Latin Google Fonts preview query includes punctuation & custom typed chars
+  const qLatin = decodeURIComponent(
+    googlePreviewTextQuery({ family: "Inter", source: "google" }, "CAFÉ & CO. — $49"),
+  );
+  assert.ok(qLatin.includes("&"), "Latin preview must include ampersand");
+  assert.ok(qLatin.includes("—"), "Latin preview must include em dash");
+  assert.ok(qLatin.includes("$"), "Latin preview must include dollar sign");
+  assert.ok(qLatin.includes("É"), "Latin preview must include custom typed diacritics");
+  // Non-Latin cap remains <= 100
+  const qArab = decodeURIComponent(
+    googlePreviewTextQuery({ family: "Alexandria", source: "google" }, "CAFÉ & CO. — $49"),
+  );
+  assert.ok(qArab.length <= 100, `Arabic preview must remain <= 100 chars (got ${qArab.length})`);
+
+  // Tier A1: non-400 static fallback uses defaultWeightForFont
+  assert.match(loaderSrc, /const defWeight = defaultWeightForFont\(font\);/);
+  assert.match(loaderSrc, /latinSourceUrls\(font\.family,\s*false,\s*defWeight\)/);
+
+  // Tier A2 + A3: Inspector honest catalog-VF hint, italic Weights fetch, layered Escape
+  assert.match(inspectorSrc, /data-testid="inspector-catalog-vf-hint"/);
+  assert.match(inspectorSrc, /Variable on Google/);
+  assert.match(inspectorSrc, /loadFontWeight\(cur,\s*w,\s*italicOn\)/);
+  assert.match(inspectorSrc, /if\s*\(e\.defaultPrevented\)\s*return;/);
+
+  // Tier A4 + B2: Playground Italic, clean CSS export, AutoTextarea ResizeObserver, Measure, Scale, Copy <link>
+  assert.match(playgroundSrc, /italicTestId="playground-left-italic"/);
+  assert.match(playgroundSrc, /italicTestId="playground-right-italic"/);
+  assert.match(playgroundSrc, /st\.fontVariationSettings !== "normal"/);
+  assert.match(playgroundSrc, /new ResizeObserver/);
+  assert.match(playgroundSrc, /data-testid="playground-measure-group"/);
+  assert.match(playgroundSrc, /data-testid="playground-scale-toggle"/);
+  assert.match(playgroundSrc, /data-testid="playground-copy-google-link"/);
+
+  // Tier B1: PreviewToolbar sort, case, weight, true size, group local families
+  assert.match(toolbarSrc, /data-testid="toolbar-sort-btn"/);
+  assert.match(toolbarSrc, /data-testid="toolbar-case-btn"/);
+  assert.match(toolbarSrc, /data-testid="toolbar-weight-group"/);
+  assert.match(toolbarSrc, /data-testid="toolbar-true-size-toggle"/);
+  assert.match(toolbarSrc, /data-testid="toolbar-group-families-toggle"/);
+
+  // Tier B3: Glyphs download-only handoff banner & optical metric guides
+  assert.match(glyphMapSrc, /data-testid="glyphs-download-banner"/);
+  assert.match(glyphMapSrc, /data-testid="glyph-guides-toggle"/);
+
+  // Tier C1 + C2: Download-only, Google specimen link, on-disk icon & source:disk, fit badge, batch upgrades, Ctrl+A, system hint
+  assert.match(osActivateSrc, /export async function downloadGoogleFamilyOnly/);
+  assert.match(inspectorSrc, /data-testid="inspector-download-only-btn"/);
+  assert.match(inspectorSrc, /data-testid="inspector-google-specimen-link"/);
+  assert.match(cardSrc, /data-testid="card-fit-badge"/);
+  assert.match(cardSrc, /data-testid="card-on-disk-icon"/);
+  assert.match(cardSrc, /data-testid="card-cut-count"/);
+  assert.match(metricsSrc, /token:\s*"source:disk"/);
+  assert.match(gridSrc, /data-testid="batch-deactivate-btn"/);
+  assert.match(gridSrc, /data-testid="batch-remove-collection-btn"/);
+  assert.match(gridSrc, /data-testid="batch-new-collection-input"/);
+  assert.match(gridSrc, /data-testid="system-search-hint"/);
+  assert.match(gridSrc, /e\.key\.toLowerCase\(\)\s*===\s*"a"/);
+});

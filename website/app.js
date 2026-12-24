@@ -8,16 +8,16 @@ const TOUR_ITEMS = {
     alt: "Fonths Library view showing font cards and instant activation controls",
   },
   inspector: {
-    title: "Sticky Inspector — Sample, Weights, OpenType & 1-Click Compare",
-    desc: "Live variable axes, optical sizing, sibling static cuts, 1-click Compare in Playground, and pure-Rust HarfRust OpenType feature toggles inside one docked inspector.",
+    title: "Sticky Inspector — Honest Variable Controls, Download-Only & 1-Click Compare",
+    desc: "Live variable weight sliders before download, italic-aware Weights, pure-Rust HarfRust OpenType toggles, Download-only offline staging, and 1-click Compare in Playground or Google Fonts lookup.",
     src: "assets/screenshots/inspector.png",
-    alt: "Fonths Sticky Inspector showing OpenType features and axis controls",
+    alt: "Fonths Sticky Inspector showing variable weight controls and OpenType features",
   },
   playground: {
-    title: "Playground — Hang-Free Pairing & Specimen Studio",
-    desc: "Compare headings and body fonts side-by-side with unified fuzzy font search, waterfall scales, and custom tracking or line height.",
+    title: "Editorial Playground — Italic, Measure, Scale Waterfall & Copy <link>",
+    desc: "Compare headings and body fonts side-by-side with Italic toggles, Case Transform, 45ch/65ch/Full measure, H1–Caption Scale waterfall, clean CSS export, and Google Fonts <link> copy.",
     src: "assets/screenshots/playground.png",
-    alt: "Fonths Playground pairing workspace",
+    alt: "Fonths Playground editorial pairing workspace",
   },
   "smart-import": {
     title: "Smart Import & Watched Folders — Variable / Static Checklists",

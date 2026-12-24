@@ -57,7 +57,7 @@ test("register filters by .download-source / planned keys", () => {
 test("preview CSS: Google cards use Google CSS2 only (Fontsource CSS removed)", () => {
   const start = loader.indexOf("function catalogCssHrefs");
   const fn = loader.slice(start, start + 450);
-  assert.match(fn, /return \[googlePreviewCssHref\(font, italic\)\];/);
+  assert.match(fn, /return \[googlePreviewCssHref\(font, italic(?:,\s*extraText)?\)\];/);
   assert.doesNotMatch(loader, /fontsourceCssHref/);
 });
 

@@ -51,7 +51,7 @@ import { refineLicense, coerceLicense } from "./license";
 import { fontMime } from "./fs-drop";
 import { coerceDesktopPrefs, DEFAULT_DESKTOP_PREFS, type DesktopPrefs } from "@/lib/desktop/prefs";
 import { isDesktopShellSync } from "@/lib/desktop/open-fonts";
-import { mergeMetrics } from "./metrics";
+import { mergeMetrics, setDiskFamilyProvider } from "./metrics";
 import { computeLocalCutSlot, localSlotsCollide } from "./cut-slot";
 import { fontMetricsFromLayout, lookupWebFontMetadataNative, type IndexedFamilyMeta } from "./native-parse";
 import { snapAxes } from "./axes";
@@ -510,6 +510,8 @@ function withDisk(names: string[]) {
   }
   return { diskFamilies, diskFamilySet };
 }
+
+setDiskFamilyProvider(() => useFontStore.getState().diskFamilySet);
 
 function withSettled(names: string[]) {
   const settledFamilies: string[] = [];

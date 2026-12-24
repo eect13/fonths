@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, ChevronDown, ChevronUp, Columns2, Copy, Lock, RotateCcw, Shuffle, Sparkles, Square, Undo2, Unlock, X, ZoomIn } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, ChevronUp, Columns2, Copy, Globe, Italic, Lock, RotateCcw, Shuffle, Sparkles, Square, Undo2, Unlock, X, ZoomIn } from "lucide-react";
 import { toast } from "sonner";
 import { copyText } from "@/lib/copy-text";
 import { Badge } from "@/components/ui/badge";
@@ -9,9 +9,10 @@ import { Slider } from "@/components/ui/slider";
 import { FontPicker } from "./font-picker";
 import { inDesktopShell } from "@/lib/desktop/open-fonts";
 import { colorKindOf } from "@/lib/fonts/color-font";
+import { exportLinkTag } from "@/lib/fonts/css-export";
 import { isEmojiFamily } from "@/lib/fonts/emoji";
 import { googleFontId } from "@/lib/fonts/catalog";
-import { cssFamilyStack, loadFont, loadFontWeight } from "@/lib/fonts/loader";
+import { cssFamilyStack, loadFont, loadFontWeight, loadItalicFace } from "@/lib/fonts/loader";
 import { subscribePlaygroundTarget } from "@/lib/fonts/playground-bus";
 import { nativeFamilyLayout } from "@/lib/fonts/native-parse";
 import { HIDDEN as HIDDEN_OT_TAGS, labelForFeature } from "@/lib/fonts/ot-features";
@@ -19,12 +20,14 @@ import { scriptDir, scriptLang } from "@/lib/fonts/scripts";
 import { loadSystemFonts } from "@/lib/fonts/system-fonts";
 import { synthesisForFont } from "@/lib/fonts/synthesis";
 import { allFonts, findFont, useFontStore } from "@/lib/fonts/store";
-import type { FontRecord } from "@/lib/fonts/types";
+import type { FontRecord, PreviewTextTransform } from "@/lib/fonts/types";
 import {
   axesForFont,
   defaultAxisValues,
   defaultWeightForFont,
+  hasRealItalic,
   instancesForFont,
+  isItalicOnlyFace,
   resolvedAxisValues,
   variationStyle,
 } from "@/lib/fonts/axes";
@@ -85,6 +88,11 @@ type PlaygroundSnapshot = {
   otFeatures?: Record<string, boolean>;
   lockHeading?: boolean;
   lockBody?: boolean;
+  leftItalic?: boolean;
+  rightItalic?: boolean;
+  leftCase?: PreviewTextTransform;
+  bodyMeasure?: 45 | 65 | null;
+  viewMode?: "pair" | "scale";
 };
 
 function loadPlaygroundSnapshot(): PlaygroundSnapshot {
@@ -147,8 +155,22 @@ function AutoTextarea({
     style?.lineHeight,
     style?.letterSpacing,
     style?.fontWeight,
+    style?.fontStyle,
+    style?.textTransform,
+    style?.fontFeatureSettings,
     style?.fontVariationSettings,
   ]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      el.style.height = "auto";
+      el.style.height = `${Math.max(el.scrollHeight, 36)}px`;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   return (
     <textarea
@@ -252,6 +274,15 @@ export function Playground() {
   );
   const [lockHeading, setLockHeading] = useState(() => Boolean(snap.lockHeading));
   const [lockBody, setLockBody] = useState(() => Boolean(snap.lockBody));
+  const [leftItalic, setLeftItalic] = useState(() => Boolean(snap.leftItalic));
+  const [rightItalic, setRightItalic] = useState(() => Boolean(snap.rightItalic));
+  const [leftCase, setLeftCase] = useState<PreviewTextTransform>(
+    () => (snap.leftCase && ["none", "uppercase", "lowercase"].includes(snap.leftCase) ? snap.leftCase : "none"),
+  );
+  const [bodyMeasure, setBodyMeasure] = useState<45 | 65 | null>(() =>
+    snap.bodyMeasure === 45 || snap.bodyMeasure === 65 || snap.bodyMeasure === null ? snap.bodyMeasure : 65,
+  );
+  const [viewMode, setViewMode] = useState<"pair" | "scale">(() => (snap.viewMode === "scale" ? "scale" : "pair"));
 
   // Ensure System Fonts load reactively if a saved or chosen pair uses an OS font (`s:*`).
   useEffect(() => {
@@ -311,6 +342,11 @@ export function Playground() {
       otFeatures,
       lockHeading,
       lockBody,
+      leftItalic,
+      rightItalic,
+      leftCase,
+      bodyMeasure,
+      viewMode,
     }),
     [
       leftId,
@@ -334,6 +370,11 @@ export function Playground() {
       otFeatures,
       lockHeading,
       lockBody,
+      leftItalic,
+      rightItalic,
+      leftCase,
+      bodyMeasure,
+      viewMode,
     ],
   );
 
@@ -426,18 +467,31 @@ export function Playground() {
     const rightAxesResolved = resolvedAxisValues(axesForFont(right), { ...rightAxes, wght: rightAxes.wght ?? rightWeight });
     const leftStyle = variationStyle(leftAxesResolved, axesForFont(left));
     const rightStyle = variationStyle(rightAxesResolved, axesForFont(right));
-    const fmtExtra = (st: ReturnType<typeof variationStyle>, lh: number, trk: number) => {
+    const fmtExtra = (
+      st: ReturnType<typeof variationStyle>,
+      lh: number,
+      trk: number,
+      opts: { italic?: boolean; textTransform?: PreviewTextTransform; maxCh?: number | null } = {},
+    ) => {
       const lines: string[] = [
         `  line-height: ${lh.toFixed(2)};`,
         ...(trk !== 0 ? [`  letter-spacing: ${trk.toFixed(3)}em;`] : []),
+        ...(opts.textTransform && opts.textTransform !== "none"
+          ? [`  text-transform: ${opts.textTransform};`]
+          : []),
+        ...(opts.maxCh ? [`  max-width: ${opts.maxCh}ch;`] : []),
         ...(featureSettings ? [`  font-feature-settings: ${featureSettings};`] : []),
       ];
-      if (st.fontStyle && st.fontStyle !== "normal") lines.push(`  font-style: ${st.fontStyle};`);
+      if (st.fontVariationSettings && st.fontVariationSettings !== "normal") {
+        lines.push(`  font-variation-settings: ${st.fontVariationSettings};`);
+      }
+      if (opts.italic) lines.push("  font-style: italic;");
+      else if (st.fontStyle && st.fontStyle !== "normal") lines.push(`  font-style: ${st.fontStyle};`);
       if (st.fontStretch) lines.push(`  font-stretch: ${st.fontStretch};`);
       if (st.fontOpticalSizing) lines.push(`  font-optical-sizing: ${st.fontOpticalSizing};`);
       return lines.length ? `\n${lines.join("\n")}` : "";
     };
-    return `h1 {\n  font-family: ${cssFamilyStack(left)};\n  font-weight: ${Math.round(leftAxesResolved.wght ?? leftWeight)};\n  font-size: ${leftSize}px;\n  font-variation-settings: ${leftStyle.fontVariationSettings};${fmtExtra(leftStyle, leftLineHeight, leftTracking)}\n}\n\np {\n  font-family: ${cssFamilyStack(right)};\n  font-weight: ${Math.round(rightAxesResolved.wght ?? rightWeight)};\n  font-size: ${rightSize}px;\n  font-variation-settings: ${rightStyle.fontVariationSettings};${fmtExtra(rightStyle, rightLineHeight, rightTracking)}\n}`;
+    return `h1 {\n  font-family: ${cssFamilyStack(left)};\n  font-weight: ${Math.round(leftAxesResolved.wght ?? leftWeight)};\n  font-size: ${leftSize}px;${fmtExtra(leftStyle, leftLineHeight, leftTracking, { italic: leftItalic, textTransform: leftCase })}\n}\n\np {\n  font-family: ${cssFamilyStack(right)};\n  font-weight: ${Math.round(rightAxesResolved.wght ?? rightWeight)};\n  font-size: ${rightSize}px;${fmtExtra(rightStyle, rightLineHeight, rightTracking, { italic: rightItalic, maxCh: bodyMeasure })}\n}`;
   }, [
     left,
     right,
@@ -451,6 +505,10 @@ export function Playground() {
     rightTracking,
     leftAxes,
     rightAxes,
+    leftItalic,
+    rightItalic,
+    leftCase,
+    bodyMeasure,
     featureSettings,
   ]);
 
@@ -609,6 +667,8 @@ export function Playground() {
     setRightTracking(leftTracking);
     setLeftAxes(rightAxes);
     setRightAxes(leftAxes);
+    setLeftItalic(rightItalic);
+    setRightItalic(leftItalic);
   }
 
   function applyPreset(preset: PairingPreset) {
@@ -792,7 +852,9 @@ export function Playground() {
     lineHeight: leftLineHeight,
     letterSpacing: `${leftTracking}em`,
     fontWeight: leftAxes.wght ?? leftWeight,
-    fontSynthesis: left ? synthesisForFont(left, { weight: leftAxes.wght ?? leftWeight }) : "weight",
+    fontStyle: leftItalic ? "italic" : (leftVarStyle?.fontStyle ?? "normal"),
+    textTransform: leftCase !== "none" ? leftCase : undefined,
+    fontSynthesis: left ? synthesisForFont(left, { italicOn: leftItalic, weight: leftAxes.wght ?? leftWeight }) : "weight",
     fontFeatureSettings: featureSettings,
     fontPalette: leftColor !== "none" ? "normal" : undefined,
     fontVariantEmoji: leftIsMonoEmoji ? "text" : leftColor !== "none" ? "emoji" : undefined,
@@ -804,7 +866,9 @@ export function Playground() {
     lineHeight: rightLineHeight,
     letterSpacing: `${rightTracking}em`,
     fontWeight: rightAxes.wght ?? rightWeight,
-    fontSynthesis: right ? synthesisForFont(right, { weight: rightAxes.wght ?? rightWeight }) : "weight",
+    fontStyle: rightItalic ? "italic" : (rightVarStyle?.fontStyle ?? "normal"),
+    maxWidth: bodyMeasure ? `${bodyMeasure}ch` : undefined,
+    fontSynthesis: right ? synthesisForFont(right, { italicOn: rightItalic, weight: rightAxes.wght ?? rightWeight }) : "weight",
     fontFeatureSettings: featureSettings,
     fontPalette: rightColor !== "none" ? "normal" : undefined,
     fontVariantEmoji: rightIsMonoEmoji ? "text" : rightColor !== "none" ? "emoji" : undefined,
@@ -858,6 +922,15 @@ export function Playground() {
           }}
           weights={left?.weights ?? [400, 700]}
           font={left}
+          italic={leftItalic}
+          italicTestId="playground-left-italic"
+          onToggleItalic={() => {
+            const next = !leftItalic;
+            setLeftItalic(next);
+            if (next && left) void loadItalicFace(left);
+          }}
+          textCase={leftCase}
+          onTextCase={setLeftCase}
           axes={left ? axesForFont(left) : []}
           instances={left ? instancesForFont(left) : []}
           axisValues={leftAxes}
@@ -894,6 +967,13 @@ export function Playground() {
           }}
           weights={right?.weights ?? [400, 700]}
           font={right}
+          italic={rightItalic}
+          italicTestId="playground-right-italic"
+          onToggleItalic={() => {
+            const next = !rightItalic;
+            setRightItalic(next);
+            if (next && right) void loadItalicFace(right);
+          }}
           axes={right ? axesForFont(right) : []}
           instances={right ? instancesForFont(right) : []}
           axisValues={rightAxes}
@@ -1029,6 +1109,32 @@ export function Playground() {
             Pairs
           </Button>
           <span className="hidden h-3.5 w-px bg-border sm:inline-block" aria-hidden />
+          <div className="flex items-center gap-0.5" role="group" aria-label="Body measure" data-testid="playground-measure-group">
+            {([45, 65, null] as const).map((m) => (
+              <Button
+                key={m ?? "full"}
+                type="button"
+                size="sm"
+                variant={bodyMeasure === m ? "secondary" : "ghost"}
+                className="h-6 px-1.5 font-mono text-[10px]"
+                title={m ? `Constrain body copy measure to ${m} characters per line` : "Full width body measure"}
+                onClick={() => setBodyMeasure(m)}
+              >
+                {m ? `${m}ch` : "Full"}
+              </Button>
+            ))}
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant={viewMode === "scale" ? "default" : "outline"}
+            className="h-6 px-2 text-[11px]"
+            data-testid="playground-scale-toggle"
+            title="Toggle between Heading/Body pair and H1–Caption typographic scale waterfall"
+            onClick={() => setViewMode((v) => (v === "pair" ? "scale" : "pair"))}
+          >
+            {viewMode === "scale" ? "Scale" : "Pair"}
+          </Button>
           <Button
             type="button"
             size="sm"
@@ -1143,30 +1249,57 @@ export function Playground() {
           data-testid="playground-viewport-primary"
         >
           <div style={zoomWrapperStyle}>
-            <AutoTextarea
-              value={heading}
-              onChange={setHeading}
-              aria-label="Heading sample"
-              dir={left ? scriptDir(left) : undefined}
-              lang={left ? scriptLang(left) : undefined}
-              className="outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              style={{
-                ...headingBaseStyle,
-                ...(leftVarStyle ?? {}),
-              }}
-            />
-            <AutoTextarea
-              value={body}
-              onChange={setBody}
-              aria-label="Body sample"
-              dir={right ? scriptDir(right) : undefined}
-              lang={right ? scriptLang(right) : undefined}
-              className="mt-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              style={{
-                ...bodyBaseStyle,
-                ...(rightVarStyle ?? {}),
-              }}
-            />
+            {viewMode === "scale" ? (
+              <div className="space-y-4" data-testid="playground-scale-primary">
+                <div>
+                  <span className="mb-1 block font-mono text-[10px] uppercase opacity-50">H1 · {leftSize}px</span>
+                  <p dir={left ? scriptDir(left) : undefined} lang={left ? scriptLang(left) : undefined} className="break-words [overflow-wrap:anywhere]" style={{ ...headingBaseStyle, ...(leftVarStyle ?? {}) }}>{heading}</p>
+                </div>
+                <div>
+                  <span className="mb-1 block font-mono text-[10px] uppercase opacity-50">H2 · {Math.max(20, Math.round(leftSize * 0.67))}px</span>
+                  <p dir={left ? scriptDir(left) : undefined} lang={left ? scriptLang(left) : undefined} className="break-words [overflow-wrap:anywhere]" style={{ ...headingBaseStyle, ...(leftVarStyle ?? {}), fontSize: Math.max(20, Math.round(leftSize * 0.67)) }}>{heading}</p>
+                </div>
+                <div>
+                  <span className="mb-1 block font-mono text-[10px] uppercase opacity-50">H3 · {Math.max(16, Math.round(leftSize * 0.46))}px</span>
+                  <p dir={left ? scriptDir(left) : undefined} lang={left ? scriptLang(left) : undefined} className="break-words [overflow-wrap:anywhere]" style={{ ...headingBaseStyle, ...(leftVarStyle ?? {}), fontSize: Math.max(16, Math.round(leftSize * 0.46)) }}>{heading}</p>
+                </div>
+                <div>
+                  <span className="mb-1 block font-mono text-[10px] uppercase opacity-50">Body · {rightSize}px{bodyMeasure ? ` · ${bodyMeasure}ch` : ""}</span>
+                  <p dir={right ? scriptDir(right) : undefined} lang={right ? scriptLang(right) : undefined} className="break-words [overflow-wrap:anywhere]" style={{ ...bodyBaseStyle, ...(rightVarStyle ?? {}) }}>{body}</p>
+                </div>
+                <div>
+                  <span className="mb-1 block font-mono text-[10px] uppercase opacity-50">Caption · {Math.max(11, Math.round(rightSize * 0.72))}px</span>
+                  <p dir={right ? scriptDir(right) : undefined} lang={right ? scriptLang(right) : undefined} className="break-words [overflow-wrap:anywhere]" style={{ ...bodyBaseStyle, ...(rightVarStyle ?? {}), fontSize: Math.max(11, Math.round(rightSize * 0.72)) }}>{body}</p>
+                </div>
+              </div>
+            ) : (
+              <>
+                <AutoTextarea
+                  value={heading}
+                  onChange={setHeading}
+                  aria-label="Heading sample"
+                  dir={left ? scriptDir(left) : undefined}
+                  lang={left ? scriptLang(left) : undefined}
+                  className="outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  style={{
+                    ...headingBaseStyle,
+                    ...(leftVarStyle ?? {}),
+                  }}
+                />
+                <AutoTextarea
+                  value={body}
+                  onChange={setBody}
+                  aria-label="Body sample"
+                  dir={right ? scriptDir(right) : undefined}
+                  lang={right ? scriptLang(right) : undefined}
+                  className="mt-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  style={{
+                    ...bodyBaseStyle,
+                    ...(rightVarStyle ?? {}),
+                  }}
+                />
+              </>
+            )}
           </div>
         </article>
         {!singlePane ? (
@@ -1185,28 +1318,55 @@ export function Playground() {
           data-testid="playground-viewport-inverted"
         >
           <div style={zoomWrapperStyle}>
-            <p
-              dir={left ? scriptDir(left) : undefined}
-              lang={left ? scriptLang(left) : undefined}
-              className="break-words [overflow-wrap:anywhere]"
-              style={{
-                ...headingBaseStyle,
-                ...(leftVarStyle ?? {}),
-              }}
-            >
-              {heading}
-            </p>
-            <p
-              dir={right ? scriptDir(right) : undefined}
-              lang={right ? scriptLang(right) : undefined}
-              className="mt-4 max-w-prose break-words [overflow-wrap:anywhere]"
-              style={{
-                ...bodyBaseStyle,
-                ...(rightVarStyle ?? {}),
-              }}
-            >
-              {body}
-            </p>
+            {viewMode === "scale" ? (
+              <div className="space-y-4">
+                <div>
+                  <span className="mb-1 block font-mono text-[10px] uppercase opacity-50">H1 · {leftSize}px</span>
+                  <p dir={left ? scriptDir(left) : undefined} lang={left ? scriptLang(left) : undefined} className="break-words [overflow-wrap:anywhere]" style={{ ...headingBaseStyle, ...(leftVarStyle ?? {}) }}>{heading}</p>
+                </div>
+                <div>
+                  <span className="mb-1 block font-mono text-[10px] uppercase opacity-50">H2 · {Math.max(20, Math.round(leftSize * 0.67))}px</span>
+                  <p dir={left ? scriptDir(left) : undefined} lang={left ? scriptLang(left) : undefined} className="break-words [overflow-wrap:anywhere]" style={{ ...headingBaseStyle, ...(leftVarStyle ?? {}), fontSize: Math.max(20, Math.round(leftSize * 0.67)) }}>{heading}</p>
+                </div>
+                <div>
+                  <span className="mb-1 block font-mono text-[10px] uppercase opacity-50">H3 · {Math.max(16, Math.round(leftSize * 0.46))}px</span>
+                  <p dir={left ? scriptDir(left) : undefined} lang={left ? scriptLang(left) : undefined} className="break-words [overflow-wrap:anywhere]" style={{ ...headingBaseStyle, ...(leftVarStyle ?? {}), fontSize: Math.max(16, Math.round(leftSize * 0.46)) }}>{heading}</p>
+                </div>
+                <div>
+                  <span className="mb-1 block font-mono text-[10px] uppercase opacity-50">Body · {rightSize}px{bodyMeasure ? ` · ${bodyMeasure}ch` : ""}</span>
+                  <p dir={right ? scriptDir(right) : undefined} lang={right ? scriptLang(right) : undefined} className="break-words [overflow-wrap:anywhere]" style={{ ...bodyBaseStyle, ...(rightVarStyle ?? {}) }}>{body}</p>
+                </div>
+                <div>
+                  <span className="mb-1 block font-mono text-[10px] uppercase opacity-50">Caption · {Math.max(11, Math.round(rightSize * 0.72))}px</span>
+                  <p dir={right ? scriptDir(right) : undefined} lang={right ? scriptLang(right) : undefined} className="break-words [overflow-wrap:anywhere]" style={{ ...bodyBaseStyle, ...(rightVarStyle ?? {}), fontSize: Math.max(11, Math.round(rightSize * 0.72)) }}>{body}</p>
+                </div>
+              </div>
+            ) : (
+              <>
+                <p
+                  dir={left ? scriptDir(left) : undefined}
+                  lang={left ? scriptLang(left) : undefined}
+                  className="break-words [overflow-wrap:anywhere]"
+                  style={{
+                    ...headingBaseStyle,
+                    ...(leftVarStyle ?? {}),
+                  }}
+                >
+                  {heading}
+                </p>
+                <p
+                  dir={right ? scriptDir(right) : undefined}
+                  lang={right ? scriptLang(right) : undefined}
+                  className="mt-4 break-words [overflow-wrap:anywhere]"
+                  style={{
+                    ...bodyBaseStyle,
+                    ...(rightVarStyle ?? {}),
+                  }}
+                >
+                  {body}
+                </p>
+              </>
+            )}
           </div>
         </article>
         ) : null}
@@ -1306,6 +1466,28 @@ export function Playground() {
         </div>
 
         <div className="ml-auto flex items-center gap-2">
+          {(left?.source === "google" || right?.source === "google") ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-xs"
+              data-testid="playground-copy-google-link"
+              title="Copy Google Fonts <link> stylesheet tag for the paired Google font(s)"
+              onClick={async () => {
+                const pairGoogle = [left, right].filter((f): f is FontRecord => Boolean(f && f.source === "google"));
+                const uniq = Array.from(new Map(pairGoogle.map((f) => [f.id, f])).values());
+                try {
+                  await copyText(exportLinkTag(uniq));
+                  toast.success("Google Fonts <link> copied", { id: "fm-pair-glink" });
+                } catch {
+                  toast.error("Clipboard blocked — select and press Ctrl+C");
+                }
+              }}
+            >
+              <Globe className="size-3" />
+              Copy &lt;link&gt;
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="outline"
@@ -1336,6 +1518,11 @@ function PaneControls({
   locked = false,
   onToggleLock,
   lockTestId,
+  italic = false,
+  onToggleItalic,
+  italicTestId,
+  textCase,
+  onTextCase,
   fontId,
   onFont,
   size,
@@ -1357,6 +1544,11 @@ function PaneControls({
   locked?: boolean;
   onToggleLock?: () => void;
   lockTestId?: string;
+  italic?: boolean;
+  onToggleItalic?: () => void;
+  italicTestId?: string;
+  textCase?: PreviewTextTransform;
+  onTextCase?: (next: PreviewTextTransform) => void;
   fontId: string;
   onFont: (id: string) => void;
   size: number;
@@ -1374,6 +1566,7 @@ function PaneControls({
   axisValues: Record<string, number>;
   onAxis: (tag: string, value: number) => void;
 }) {
+  const showItalicToggle = Boolean(onToggleItalic && font && (hasRealItalic(font) || isItalicOnlyFace(font)));
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
@@ -1401,6 +1594,48 @@ function PaneControls({
               {locked ? <Lock className="size-2.5" /> : <Unlock className="size-2.5" />}
               <span>{locked ? "Locked" : "Lock"}</span>
             </button>
+          ) : null}
+          {showItalicToggle ? (
+            <button
+              type="button"
+              aria-pressed={italic}
+              aria-label={`Toggle ${label} italic`}
+              data-testid={italicTestId}
+              title={`Toggle ${label} italic`}
+              onClick={onToggleItalic}
+              className={cn(
+                "inline-flex h-5 items-center justify-center rounded px-1.5 text-[10px] font-medium transition-colors",
+                italic
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-secondary/80 text-muted-foreground hover:bg-secondary hover:text-foreground",
+              )}
+            >
+              <Italic className="size-2.5" />
+            </button>
+          ) : null}
+          {onTextCase ? (
+            <div className="flex items-center gap-0.5 rounded bg-secondary/80 p-0.5" role="group" aria-label={`${label} case`}>
+              {([
+                { id: "none", label: "Aa" },
+                { id: "uppercase", label: "AA" },
+                { id: "lowercase", label: "aa" },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={(textCase ?? "none") === opt.id}
+                  onClick={() => onTextCase(opt.id)}
+                  className={cn(
+                    "h-4 rounded px-1 font-mono text-[9px] leading-none transition-colors",
+                    (textCase ?? "none") === opt.id
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           ) : null}
         </div>
         <span className="font-mono text-[11px] tabular-nums text-muted-foreground">

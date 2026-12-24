@@ -25,6 +25,7 @@ export interface FontMetadataCorrection {
 export type PreviewTheme = "paper" | "ink" | "newsprint" | "blueprint";
 export type LibraryView = "grid" | "list";
 export type PreviewAlign = "left" | "center" | "right";
+export type PreviewTextTransform = "none" | "uppercase" | "lowercase" | "capitalize";
 export type LibrarySort = "name-asc" | "name-desc" | "popular" | "recent";
 export type LibraryScope =
   | "all"
@@ -148,6 +149,14 @@ export interface PreviewSettings {
   sort: LibrarySort;
   align: PreviewAlign;
   italic: boolean;
+  /** Optional case transform applied to specimen previews. */
+  textTransform?: PreviewTextTransform;
+  /** Optional global preview weight override (null = font default). */
+  previewWeight?: number | null;
+  /** When true, disable FitSpecimen auto-shrinking so cards show exact optical size. */
+  trueSize?: boolean;
+  /** When true, collapse sibling local/watched static cuts into one card per family. */
+  groupLocalFamilies?: boolean;
 }
 
 export interface DuplicateGroup {

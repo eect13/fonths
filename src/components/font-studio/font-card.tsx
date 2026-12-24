@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Code2, Copy, Eye, EyeOff, FolderOpen, GripVertical, Heart, Italic, Layers, Power, Sparkles, SplitSquareHorizontal, Trash2 } from "lucide-react";
+import { Check, Code2, Copy, Download, Eye, EyeOff, FolderOpen, Globe, GripVertical, HardDrive, Heart, Italic, Layers, Power, Sparkles, SplitSquareHorizontal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,9 +12,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Slider } from "@/components/ui/slider";
-import { cssFamilyStack, evictFamilyPreview, loadFont, loadItalicFace, pinCss, subscribeFontReady, unpinCss } from "@/lib/fonts/loader";
+import { cssFamilyStack, evictFamilyPreview, loadFont, loadFontWeight, loadItalicFace, pinCss, subscribeFontReady, unpinCss } from "@/lib/fonts/loader";
+import { exportLinkTag } from "@/lib/fonts/css-export";
 import { isDesktopShellSync } from "@/lib/desktop/open-fonts";
-import { openActivatedFolder } from "@/lib/fonts/os-activate";
+import { downloadGoogleFamilyOnly, openActivatedFolder } from "@/lib/fonts/os-activate";
 import { sendFontsToPlayground } from "@/lib/fonts/playground-bus";
 import { openContextMenu, type ContextMenuEntry } from "@/lib/context-menu-bus";
 import { axesForFont, axisStep, defaultWeightForFont, fontDisplayName, formatFvar, hasRealItalic, isItalicOnlyFace, italicPreviewStyle, previewAxisValues, previewWghtAxis, variationStyle } from "@/lib/fonts/axes";
@@ -76,6 +77,8 @@ const FitSpecimen = memo(function FitSpecimen({
   children,
   fitKey,
   specRef,
+  trueSize = false,
+  onFitPx,
 }: {
   ready: boolean;
   loaded?: boolean;
@@ -89,6 +92,8 @@ const FitSpecimen = memo(function FitSpecimen({
   /** The specimen's text, so the auto-fit reruns on text changes, not on every render. */
   fitKey: string;
   specRef: RefObject<HTMLParagraphElement | null>;
+  trueSize?: boolean;
+  onFitPx?: (px: number | null) => void;
 }) {
   const maxSize = typeof style.fontSize === "number" ? style.fontSize : Number.parseFloat(String(style.fontSize ?? 36));
   const fittedPx = useRef(0);
@@ -130,7 +135,7 @@ const FitSpecimen = memo(function FitSpecimen({
         budget =
           pane.clientHeight - (Number.parseFloat(cs.paddingTop) || 0) - (Number.parseFloat(cs.paddingBottom) || 0);
       }
-      const key = `${startSize}|${fitKey}|${faceTick}|${String(style.fontFamily)}|${String(style.fontStyle)}|${String(style.lineHeight)}|${String(style.letterSpacing)}|${el.clientWidth}|${Math.round(budget)}`;
+      const key = `${startSize}|${trueSize ? "1" : "0"}|${fitKey}|${faceTick}|${String(style.fontFamily)}|${String(style.fontStyle)}|${String(style.textTransform)}|${String(style.lineHeight)}|${String(style.letterSpacing)}|${el.clientWidth}|${Math.round(budget)}`;
       if (key === lastFitKeyRef.current && fittedPx.current > 0) {
         el.style.fontSize = `${fittedPx.current}px`;
         return;
@@ -138,7 +143,7 @@ const FitSpecimen = memo(function FitSpecimen({
       el.style.fontSize = `${startSize}px`;
       let chosen = startSize;
       const minFitPx = 11;
-      if (el.scrollHeight > budget + 1 && startSize > minFitPx && budget > 0) {
+      if (!trueSize && el.scrollHeight > budget + 1 && startSize > minFitPx && budget > 0) {
         let lo = minFitPx;
         let hi = startSize;
         chosen = lo;
@@ -156,12 +161,14 @@ const FitSpecimen = memo(function FitSpecimen({
       }
       fittedPx.current = chosen;
       lastFitKeyRef.current = key;
+      if (!trueSize && chosen < startSize - 1) onFitPx?.(Math.round(chosen));
+      else onFitPx?.(null);
     });
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(raf);
     };
-  }, [ready, loaded, faceTick, fitKey, maxSize, style.fontFamily, style.fontStyle, style.lineHeight, style.letterSpacing, specRef]);
+  }, [ready, loaded, faceTick, fitKey, maxSize, trueSize, onFitPx, style.fontFamily, style.fontStyle, style.textTransform, style.lineHeight, style.letterSpacing, specRef]);
 
   return (
     <p
@@ -254,6 +261,7 @@ export const FontCard = memo(function FontCard({
   layout,
   selected = false,
   focused = false,
+  cutCount,
   onCardClick,
 }: {
   font: FontRecord;
@@ -261,6 +269,7 @@ export const FontCard = memo(function FontCard({
   layout: "grid" | "list";
   selected?: boolean;
   focused?: boolean;
+  cutCount?: number;
   onCardClick?: (e: MouseEvent<HTMLElement>, fontId: string) => void;
 }) {
   const navigate = useNavigate();
@@ -268,12 +277,14 @@ export const FontCard = memo(function FontCard({
   const specRef = useRef<HTMLParagraphElement>(null);
   const [ready, setReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [fitPx, setFitPx] = useState<number | null>(null);
   const [italicOn, setItalicOn] = useState(isItalicOnlyFace(font) || Boolean(preview.italic));
   const [axisHeld, setAxisHeld] = useState(false);
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
   const vfPrimed = useRef(false);
   const activated = useFontStore((s) => s.activatedSet.has(font.id));
   const famKey = font.family.trim().toLowerCase();
+  const onDisk = useFontStore((s) => font.source === "google" && s.diskFamilySet.has(famKey));
   const settledInStore = useFontStore((s) => s.settledFamilySet.has(famKey));
   const hardIncapable = isKnownGdiSessionIncapable(font.family);
   const settled = settledInStore && !activated;
@@ -302,9 +313,23 @@ export const FontCard = memo(function FontCard({
   const selectFont = useFontStore((s) => s.selectFont);
   const setPreviewAxis = useFontStore((s) => s.setPreviewAxis);
   const storedAxes = useLiveAxes(font.id);
-  const cardWeight = storedAxes?.wght ?? defaultWeightForFont(font);
+  const globalPreviewWeight = preview.previewWeight ?? null;
+  const cardWghtAxis = axesForFont(font).find((a) => a.tag === "wght") ?? previewWghtAxis(font);
+  const globalWeightMapped =
+    globalPreviewWeight != null
+      ? cardWghtAxis
+        ? Math.min(cardWghtAxis.max, Math.max(cardWghtAxis.min, globalPreviewWeight))
+        : font.weights.length
+          ? [...font.weights].sort(
+              (a, b) => Math.abs(a - globalPreviewWeight) - Math.abs(b - globalPreviewWeight) || a - b,
+            )[0]!
+          : globalPreviewWeight
+      : null;
+  const cardWeight = storedAxes?.wght ?? globalWeightMapped ?? defaultWeightForFont(font);
   const fontRef = useRef(font);
   fontRef.current = font;
+  const sampleTextRef = useRef(preview.sampleText);
+  sampleTextRef.current = preview.sampleText;
   const italicOnly = isItalicOnlyFace(font);
   const realItalic = hasRealItalic(font);
 
@@ -338,7 +363,7 @@ export const FontCard = memo(function FontCard({
         dwellTimer = null;
         loadStarted = true;
         const font = fontRef.current;
-        void loadFont(font, "preview").finally(() => setLoaded(true));
+        void loadFont(font, "preview", sampleTextRef.current).finally(() => setLoaded(true));
       }, 60);
     };
 
@@ -389,6 +414,13 @@ export const FontCard = memo(function FontCard({
     if (!italicOn) return;
     void loadItalicFace(fontRef.current);
   }, [italicOn, font.id]);
+
+  useEffect(() => {
+    if (!ready || globalWeightMapped == null || font.source !== "google") return;
+    if (globalWeightMapped !== defaultWeightForFont(font) && !font.variable && !font.catalogVariable) {
+      void loadFontWeight(fontRef.current, globalWeightMapped, italicOn);
+    }
+  }, [ready, globalWeightMapped, font, italicOn]);
 
   const stack = cssFamilyStack(font);
   const axes = axesForFont(font);
@@ -447,6 +479,7 @@ export const FontCard = memo(function FontCard({
     fontSize: layout === "list" ? Math.min(preview.fontSize, 48) : preview.fontSize,
     lineHeight: preview.lineHeight,
     letterSpacing: `${preview.letterSpacing}em`,
+    textTransform: preview.textTransform && preview.textTransform !== "none" ? preview.textTransform : undefined,
     fontStyle: resolvedFontStyle,
     fontWeight: paintWeightN,
     fontVariationSettings: paintFvs,
@@ -678,6 +711,38 @@ export const FontCard = memo(function FontCard({
       </Badge>
     ) : null;
 
+  const fitBadge =
+    fitPx != null && !preview.trueSize ? (
+      <span
+        data-testid="card-fit-badge"
+        className="shrink-0 whitespace-nowrap font-mono text-[9px] text-muted-foreground/80"
+        title={`Auto-shrunk from ${preview.fontSize}px to ${fitPx}px to fit card — enable True size in ⋯ to compare exact optical scale`}
+      >
+        fit {fitPx}px
+      </span>
+    ) : null;
+  const cutBadge =
+    cutCount && cutCount > 1 ? (
+      <Badge
+        variant="outline"
+        className="shrink-0 whitespace-nowrap px-1.5 text-[10px] text-muted-foreground"
+        data-testid="card-cut-count"
+        title={`${cutCount} grouped cuts — click to view all weights in Inspector`}
+      >
+        {cutCount} cuts
+      </Badge>
+    ) : null;
+  const onDiskBadge =
+    onDisk && !activated ? (
+      <span
+        data-testid="card-on-disk-icon"
+        title="Downloaded on disk — offline ready"
+        className="inline-flex shrink-0 items-center text-muted-foreground/80"
+      >
+        <HardDrive className="size-3" />
+      </span>
+    ) : null;
+
   const specimen = (
     <FitSpecimen
       ready={ready}
@@ -685,6 +750,8 @@ export const FontCard = memo(function FontCard({
       specRef={specRef}
       weight={paintWeightN}
       fvs={typeof paintFvs === "string" ? paintFvs : undefined}
+      trueSize={Boolean(preview.trueSize)}
+      onFitPx={setFitPx}
       className={cn(
         "fm-spec fm-spec-fit w-full transition-opacity duration-200",
         effectiveItalicOn ? "fm-spec-italic" : "fm-spec-roman",
@@ -732,6 +799,14 @@ export const FontCard = memo(function FontCard({
         icon: <Power className="size-3.5" />,
         disabled: pending || pendingOff,
         onSelect: () => toggleActivated(font.id),
+      });
+    }
+    if (font.source === "google" && isDesktopShellSync() && !onDisk && !activated) {
+      items.push({
+        kind: "item",
+        label: "Download only (keep inactive)",
+        icon: <Download className="size-3.5" />,
+        onSelect: () => void downloadGoogleFamilyOnly(font.family),
       });
     }
     items.push(
@@ -797,6 +872,19 @@ export const FontCard = memo(function FontCard({
           toast.success("Copied CSS font-family");
         },
       },
+      ...(font.source === "google"
+        ? [
+            {
+              kind: "item" as const,
+              label: "Copy Google <link>",
+              icon: <Globe className="size-3.5" />,
+              onSelect: () => {
+                void navigator.clipboard?.writeText(exportLinkTag([font]));
+                toast.success("Copied Google Fonts <link>");
+              },
+            },
+          ]
+        : []),
     );
 
     if (isDesktopShellSync() && font.source !== "system") {
@@ -910,6 +998,9 @@ export const FontCard = memo(function FontCard({
             <span className="min-w-0 truncate text-sm font-medium">{fontDisplayName(font)}</span>
             {italicBtn}
             <span className="ml-auto flex min-w-0 items-center gap-1.5">
+              {fitBadge}
+              {onDiskBadge}
+              {cutBadge}
               {vfBadge}
               {colorBadge}
               {iconsBadge}
@@ -937,6 +1028,9 @@ export const FontCard = memo(function FontCard({
             <span className="min-w-0 truncate text-sm font-medium">{fontDisplayName(font)}</span>
             {italicBtn}
             <span className="ml-auto flex min-w-0 items-center gap-1.5">
+              {fitBadge}
+              {onDiskBadge}
+              {cutBadge}
               {vfBadge}
               {colorBadge}
               {iconsBadge}

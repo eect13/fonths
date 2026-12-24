@@ -831,6 +831,50 @@ export async function repairIncompleteFamilies(families: string[] = []): Promise
   }
 }
 
+/**
+ * Download a Google Fonts family to `Documents\Fonths\Providers\Google` without activating it
+ * in Windows. Uses Rust's existing `repair_files_only` path so inactive fonts stay inactive.
+ */
+export async function downloadGoogleFamilyOnly(family: string): Promise<boolean> {
+  const clean = family.trim();
+  if (!clean) return false;
+  if (!(await inDesktopShell())) {
+    toast.message("Download requires the Windows desktop app", {
+      description: "Web preview streams Google Fonts directly from Google's CDN.",
+    });
+    return false;
+  }
+  void bindDownloadEvents();
+  toast.message(`Downloading ${clean} to library (inactive)…`, {
+    id: `fm-dl-only-${clean.toLowerCase()}`,
+    description: "Files will be saved offline without activating in Windows.",
+  });
+  try {
+    const result = await tauriInvoke<RepairResult>("repair_incomplete_families", {
+      families: [clean],
+    });
+    const queued = result?.queued ?? 0;
+    if (queued > 0) {
+      startGooglePoll("download");
+      void syncManagedDocumentsRoot();
+      return true;
+    }
+    await syncManagedDocumentsRoot();
+    toast.success(`${clean} is ready on disk (inactive)`, {
+      id: `fm-dl-only-${clean.toLowerCase()}`,
+      description: "Available offline for inspection and glyph browsing.",
+    });
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err ?? "download failed");
+    toast.error(`Could not download ${clean}`, {
+      id: `fm-dl-only-${clean.toLowerCase()}`,
+      description: msg,
+    });
+    return false;
+  }
+}
+
 function emit() {
   job = { ...job };
   listeners.forEach((fn) => fn());

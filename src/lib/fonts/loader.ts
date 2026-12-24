@@ -521,10 +521,13 @@ function previewFamilyParam(font: FontRecord, italic = false): string {
   return `family=${family}:wght@${defW}`;
 }
 
+const LATIN_PREVIEW_PUNCT = ".,!?;:&-—'\"()$€%+@#";
+
 /** Library CSS2: Regular 400 + `text=` of the specimen — not the full unicode-range sheet.
  *  Noto Sans JP CSS2 without text= is 100+ faces and freezes WebView2. */
 export function googlePreviewTextQuery(
   font: ScriptTarget | (Exclude<ScriptTarget, string> & { coversLatin?: boolean }),
+  extraText?: string,
 ) {
   const sample = scriptSampleText(font);
   const subset = scriptSubset(font);
@@ -534,14 +537,24 @@ export function googlePreviewTextQuery(
   const coversLatin =
     typeof font !== "string" && Boolean((font as { coversLatin?: boolean }).coversLatin);
   const bilingual = Boolean(sample) && (subset === "arabic" || coversLatin);
-  const raw = latin ? pangram : bilingual ? `${sample} ${pangram}` : sample || pangram;
+  const extra = extraText?.trim() ?? "";
+  const extraChars =
+    extra && (latin || coversLatin)
+      ? Array.from(extra).filter((ch) => !/\s/.test(ch)).join("")
+      : "";
+  const base = latin
+    ? `${pangram} ${LATIN_PREVIEW_PUNCT}`
+    : bilingual
+      ? `${sample} ${pangram}`
+      : sample || pangram;
+  const raw = extraChars ? (latin ? `${extraChars} ${base}` : `${base}${extraChars}`) : base;
   let out = "";
   const seen = new Set<string>();
   for (const ch of raw) {
     if (seen.has(ch)) continue;
     seen.add(ch);
     out += ch;
-    if (out.length >= 100) break;
+    if (latin ? out.length >= 140 : out.length >= 100) break;
   }
   return encodeURIComponent(out || "Aa");
 }
@@ -550,6 +563,7 @@ export function googlePreviewCssHref(
   font: Pick<FontRecord, "family" | "italic" | "catalogVariable" | "variable" | "weights" | "axes"> &
     Partial<Pick<FontRecord, "source" | "script" | "coversLatin">>,
   italic = false,
+  extraText?: string,
 ) {
   const family = font.family.replace(/ /g, "+");
   const span = css2WghtSpan(font);
@@ -586,7 +600,7 @@ export function googlePreviewCssHref(
       return `https://fonts.googleapis.com/css2?${face}&display=swap`;
     }
   }
-  return `https://fonts.googleapis.com/css2?${face}&text=${googlePreviewTextQuery(font)}&display=swap`;
+  return `https://fonts.googleapis.com/css2?${face}&text=${googlePreviewTextQuery(font, extraText)}&display=swap`;
 }
 
 /** Latin on-disk TTF/OTF for cards: convertFileSrc. Never CJK / Unifont / color. VF latin on disk is allowed. */
@@ -598,10 +612,10 @@ export function googlePreviewMayUseLocalDisk(font: FontRecord) {
   );
 }
 
-function catalogCssHrefs(font: FontRecord, mode: FontLoadMode, italic = false): string[] {
+function catalogCssHrefs(font: FontRecord, mode: FontLoadMode, italic = false, extraText?: string): string[] {
   // Catalog VF (42dot, etc.) must use CSS2 wght range even when badge `variable` is still false.
   if (mode === "preview" && !isSpecialPreviewFont(font)) {
-    return [googlePreviewCssHref(font, italic)];
+    return [googlePreviewCssHref(font, italic, extraText)];
   }
   const display = isSpecialPreviewFont(font) ? "block" : "swap";
   return [googleCssHref(previewFamilyParam(font, italic), display)];
@@ -1031,25 +1045,38 @@ function fullVfFamilyParam(font: FontRecord, italic = false): string {
   return `family=${family}:${tags.join(",")}@${ranges.join(",")}`;
 }
 
-export function loadGoogleFont(font: FontRecord, mode: FontLoadMode = "preview"): Promise<void> {
+export function loadGoogleFont(
+  font: FontRecord,
+  mode: FontLoadMode = "preview",
+  extraText?: string,
+): Promise<void> {
   if (font.source !== "google") return Promise.resolve();
+  const special = isSpecialPreviewFont(font);
+  const hrefs = catalogCssHrefs(font, mode, false, extraText);
+  const wantPreviewHref = mode === "preview" && !special ? hrefs[0] : undefined;
   const have = loadedGoogle.get(font.id);
   if (have === "full") return Promise.resolve();
-  if (have === mode && (mode !== "preview" || googleLinks.has(`cover:${font.id}`))) return Promise.resolve();
+  const existingLink = googleLinks.get(`cover:${font.id}`);
+  if (
+    have === mode &&
+    (mode !== "preview" || (existingLink && (!wantPreviewHref || existingLink.dataset.href === wantPreviewHref)))
+  ) {
+    return Promise.resolve();
+  }
   const gate = `${font.id}:${mode}`;
   const pending = inflight.get(gate);
-  if (pending) return pending;
+  if (pending && (!wantPreviewHref || existingLink?.dataset.href === wantPreviewHref)) return pending;
 
-  const special = isSpecialPreviewFont(font);
   const probe = isEmojiFamily(font.family) ? "😀" : scriptProbe(font);
   const wantVf = Boolean(font.variable || font.catalogVariable);
+  const defWeight = defaultWeightForFont(font);
 
   const promise = (async () => {
-    const hrefs = catalogCssHrefs(font, mode);
     // Card preview: CSS only (static + VF range). Do not fetch VF woff2 / parse
     // axes / convertFileSrc a CJK TTF — that hangs Google Fonts scrolling.
     if (googlePreviewIsCssOnly(mode, special)) {
-      if (wantVf ? hasLoadedCssFace(font.family, true) : familyLoaded(font.family, probe)) {
+      const sameHref = !wantPreviewHref || googleLinks.get(`cover:${font.id}`)?.dataset.href === wantPreviewHref;
+      if (sameHref && (wantVf ? hasLoadedCssFace(font.family, true) : familyLoaded(font.family, probe))) {
         loadedGoogle.set(font.id, "preview");
         return;
       }
@@ -1098,15 +1125,17 @@ export function loadGoogleFont(font: FontRecord, mode: FontLoadMode = "preview")
         return;
       }
     }
-    const net = special ? specialSourceUrls(font.family) : latinSourceUrls(font.family);
+    const net = special ? specialSourceUrls(font.family) : latinSourceUrls(font.family, false, defWeight);
     const skipSpecialDirectUrl = special && !isEmojiFamily(font.family);
-    if (!wantVf && !skipSpecialDirectUrl && (await fetchFaceAndCache(font, net))) {
+    if (!wantVf && !skipSpecialDirectUrl && (await fetchFaceAndCache(font, net, "normal", defWeight))) {
       loadedGoogle.set(font.id, special || font.variable ? "full" : mode);
       if (!special && !font.variable) {
-        if (font.italic) void fetchFaceAndCache(font, latinSourceUrls(font.family, true, 400), "italic", 400);
+        if (font.italic) {
+          void fetchFaceAndCache(font, latinSourceUrls(font.family, true, defWeight), "italic", defWeight);
+        }
         if (mode === "full") {
           for (const w of font.weights) {
-            if (w === 400) continue;
+            if (w === defWeight) continue;
             void fetchFaceAndCache(font, latinSourceUrls(font.family, false, w), "normal", w);
           }
         }
@@ -1123,7 +1152,7 @@ export function loadGoogleFont(font: FontRecord, mode: FontLoadMode = "preview")
     }
     const fallback = await loadFaceFromUrls(
       font.family,
-      special ? specialSourceUrls(font.family) : latinSourceUrls(font.family),
+      special ? specialSourceUrls(font.family) : latinSourceUrls(font.family, false, defWeight),
     );
     await waitForFamily(font.family, probe, special ? 2500 : 600);
     if (fallback || familyLoaded(font.family, probe)) {
@@ -1243,7 +1272,11 @@ export async function loadLocalFont(font: FontRecord): Promise<void> {
   return promise;
 }
 
-export function loadFont(font: FontRecord, mode: FontLoadMode = "preview"): Promise<void> {
+export function loadFont(
+  font: FontRecord,
+  mode: FontLoadMode = "preview",
+  extraText?: string,
+): Promise<void> {
   if (font.source === "system") {
     // Already in the OS font table. Do not inject FontFace from C:\Windows\Fonts —
     // convertFileSrc often fails, and a failed face with the same family name
@@ -1253,7 +1286,7 @@ export function loadFont(font: FontRecord, mode: FontLoadMode = "preview"): Prom
   if (font.source === "local") {
     return font.originPath ? loadPathFont(font) : loadLocalFont(font);
   }
-  return loadGoogleFont(font, mode);
+  return loadGoogleFont(font, mode, extraText);
 }
 
 async function loadPathFont(font: FontRecord): Promise<void> {
@@ -1385,12 +1418,12 @@ export function googleCssUrls(fonts: FontRecord[]): string[] {
 }
 
 /** Batched Google CSS2 preloading for the visible viewport slice. */
-export function primeGooglePreview(fonts: FontRecord[]): Promise<void> {
+export function primeGooglePreview(fonts: FontRecord[], extraText?: string): Promise<void> {
   const google = fonts.filter(primeGooglePreviewAllows);
   if (!google.length || typeof document === "undefined") return Promise.resolve();
   return Promise.all(
     google.map((font) => {
-      const href = googlePreviewCssHref(font);
+      const href = googlePreviewCssHref(font, false, extraText);
       return href ? injectGoogleCss(href, `cover:${font.id}`, font.family) : Promise.resolve();
     }),
   ).then(() => undefined);

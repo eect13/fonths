@@ -6,6 +6,8 @@ import {
   FolderSearch,
   Heart,
   Layers,
+  MinusCircle,
+  Plus,
   Power,
   RefreshCw,
   RotateCcw,
@@ -21,10 +23,12 @@ import { ActiveSetGuard } from "./active-set-guard";
 import { activateSet, confirmDeactivateSet } from "./activate-toggle";
 import { UploadsResetDialog } from "./uploads-reset-dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { inDesktopShell, isDesktopShellSync } from "@/lib/desktop/open-fonts";
 import { activateQueueIds } from "@/lib/fonts/activate-queue.mjs";
 import { primeGooglePreview } from "@/lib/fonts/loader";
+import { fontMatchesSearch, parseSearchQuery } from "@/lib/fonts/metrics";
 import { sendFontsToPlayground } from "@/lib/fonts/playground-bus";
 import { loadSystemFonts } from "@/lib/fonts/system-fonts";
 import {
@@ -94,16 +98,20 @@ function useScroller() {
 function LibraryBatchBar({
   selectedIds,
   fonts,
+  virtualCollectionId,
   onClear,
 }: {
   selectedIds: string[];
   fonts: FontRecord[];
+  virtualCollectionId?: string | null;
   onClear: () => void;
 }) {
   const navigate = useNavigate();
   const collections = useFontStore((s) => s.collections);
   const favorites = useFontStore((s) => s.favorites);
+  const activatedSet = useFontStore((s) => s.activatedSet);
   const [colOpen, setColOpen] = useState(false);
+  const [newColName, setNewColName] = useState("");
 
   const selectedFonts = useMemo(() => {
     const byId = new Map(fonts.map((f) => [f.id, f] as const));
@@ -113,6 +121,10 @@ function LibraryBatchBar({
   const activatableIds = useMemo(
     () => selectedFonts.filter((f) => f.source !== "system").map((f) => f.id),
     [selectedFonts],
+  );
+  const activeSelectedIds = useMemo(
+    () => activatableIds.filter((id) => activatedSet.has(id)),
+    [activatableIds, activatedSet],
   );
   const virtualCols = useMemo(() => collections.filter((c) => !c.watchPath), [collections]);
   const allFav = selectedIds.length > 0 && selectedIds.every((id) => favorites.includes(id));
@@ -140,6 +152,20 @@ function LibraryBatchBar({
         <Power className="size-3.5" />
         Activate
       </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="h-7 px-2.5 text-xs"
+        disabled={activeSelectedIds.length === 0}
+        data-testid="batch-deactivate-btn"
+        onClick={() => {
+          void confirmDeactivateSet(activeSelectedIds, `${activeSelectedIds.length} selected`);
+        }}
+      >
+        <Power className="size-3.5 opacity-60" />
+        Deactivate
+      </Button>
       <Popover open={colOpen} onOpenChange={setColOpen}>
         <PopoverTrigger asChild>
           <Button
@@ -147,39 +173,97 @@ function LibraryBatchBar({
             size="sm"
             variant="outline"
             className="h-7 px-2.5 text-xs"
-            disabled={activatableIds.length === 0 || virtualCols.length === 0}
+            disabled={activatableIds.length === 0}
             data-testid="batch-collection-btn"
           >
             <Layers className="size-3.5" />
             Collection
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="center" side="top" className="w-56 p-1.5">
-          <p className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-            Add {activatableIds.length} to collection
-          </p>
-          <div className="max-h-52 space-y-0.5 overflow-y-auto">
-            {virtualCols.map((col) => (
-              <button
-                key={col.id}
-                type="button"
-                className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs hover:bg-secondary"
-                onClick={() => {
-                  const store = useFontStore.getState();
-                  for (const id of activatableIds) store.addToCollection(col.id, id);
-                  setColOpen(false);
-                  toast.success(`Added ${activatableIds.length} to ${col.name}`);
-                }}
-              >
-                <span className="truncate">{col.name}</span>
-                <span className="ml-2 text-[10px] text-muted-foreground tabular-nums">
-                  {col.fontIds.length}
-                </span>
-              </button>
-            ))}
-          </div>
+        <PopoverContent align="center" side="top" className="w-60 p-1.5">
+          <form
+            className="mb-1.5 flex gap-1 border-b border-border pb-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const name = newColName.trim();
+              if (!name) return;
+              const store = useFontStore.getState();
+              const id = store.addCollection(name);
+              for (const fid of activatableIds) store.addToCollection(id, fid);
+              setNewColName("");
+              setColOpen(false);
+              toast.success(`Created "${name}" with ${activatableIds.length} fonts`);
+            }}
+          >
+            <Input
+              value={newColName}
+              onChange={(e) => setNewColName(e.target.value)}
+              placeholder={`New collection (${activatableIds.length})`}
+              className="h-7 text-xs"
+              data-testid="batch-new-collection-input"
+            />
+            <Button
+              type="submit"
+              size="icon-sm"
+              variant="secondary"
+              className="size-7 shrink-0"
+              disabled={!newColName.trim()}
+              aria-label="Create collection from selected"
+            >
+              <Plus className="size-3.5" />
+            </Button>
+          </form>
+          {virtualCols.length > 0 ? (
+            <>
+              <p className="px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                Add {activatableIds.length} to collection
+              </p>
+              <div className="max-h-48 space-y-0.5 overflow-y-auto">
+                {virtualCols.map((col) => (
+                  <button
+                    key={col.id}
+                    type="button"
+                    className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs hover:bg-secondary"
+                    onClick={() => {
+                      const store = useFontStore.getState();
+                      for (const id of activatableIds) store.addToCollection(col.id, id);
+                      setColOpen(false);
+                      toast.success(`Added ${activatableIds.length} to ${col.name}`);
+                    }}
+                  >
+                    <span className="truncate">{col.name}</span>
+                    <span className="ml-2 text-[10px] text-muted-foreground tabular-nums">
+                      {col.fontIds.length}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className="px-2 py-1 text-[11px] text-muted-foreground">
+              Type a name above to create a collection.
+            </p>
+          )}
         </PopoverContent>
       </Popover>
+      {virtualCollectionId ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 px-2.5 text-xs"
+          data-testid="batch-remove-collection-btn"
+          onClick={() => {
+            const store = useFontStore.getState();
+            for (const id of selectedIds) store.toggleInCollection(virtualCollectionId, id);
+            onClear();
+            toast.success(`Removed ${selectedIds.length} from collection`);
+          }}
+        >
+          <MinusCircle className="size-3.5" />
+          Remove
+        </Button>
+      ) : null}
       <Button
         type="button"
         size="sm"
@@ -210,6 +294,9 @@ function LibraryBatchBar({
         className="h-7 px-2.5 text-xs"
         data-testid="batch-compare-btn"
         onClick={() => {
+          if (selectedIds.length > 2) {
+            toast.message(`Comparing first 2 of ${selectedIds.length} selected in Playground`);
+          }
           sendFontsToPlayground({ leftId: selectedIds[0], rightId: selectedIds[1] });
           void navigate({ to: "/playground" });
         }}
@@ -306,7 +393,7 @@ export function LibraryGrid() {
     return activated;
   }, [scope, activated]);
 
-  const fonts = useMemo(
+  const rawFonts = useMemo(
     () => {
       const skip = hideDupIds.length ? new Set(hideDupIds) : null;
       const localPool =
@@ -351,6 +438,50 @@ export function LibraryGrid() {
     ],
   );
 
+  const { fonts, cutCounts } = useMemo(() => {
+    if (!preview.groupLocalFamilies) {
+      return { fonts: rawFonts, cutCounts: null as Map<string, number> | null };
+    }
+    const counts = new Map<string, number>();
+    const best = new Map<string, FontRecord>();
+    const score = (f: FontRecord) =>
+      (f.variable ? 100 : 0) +
+      (!f.italic ? 40 : 0) +
+      ((f.weights[0] ?? 400) === 400 ? 20 : 0) -
+      Math.abs((f.weights[0] ?? 400) - 400) / 100;
+    const out: FontRecord[] = [];
+    for (const f of rawFonts) {
+      if (f.source !== "local") {
+        out.push(f);
+        continue;
+      }
+      const key = f.family.trim().toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      const prev = best.get(key);
+      if (!prev) {
+        best.set(key, f);
+        out.push(f);
+      } else if (score(f) > score(prev)) {
+        const idx = out.indexOf(prev);
+        if (idx >= 0) out[idx] = f;
+        best.set(key, f);
+      }
+    }
+    return { fonts: out, cutCounts: counts };
+  }, [rawFonts, preview.groupLocalFamilies]);
+
+  const systemSearchCount = useFontStore((s) => {
+    const q = deferredQuery.trim();
+    if (scope === "system" || q.length < 2 || fonts.length >= 12 || !s.systemFonts.length) return 0;
+    const clauses = parseSearchQuery(q);
+    if (!clauses.length) return 0;
+    let n = 0;
+    for (const f of s.systemFonts) {
+      if (fontMatchesSearch(f, clauses, s.customTags)) n += 1;
+    }
+    return n;
+  });
+
   const inner = Math.max(280, box.width - 24);
   const cols = list ? 1 : Math.max(1, Math.floor((inner + GAP) / (COL_MIN + GAP)));
   const rowH = list ? LIST_H : GRID_H;
@@ -371,11 +502,12 @@ export function LibraryGrid() {
   primeSliceRef.current = primeSlice;
 
   useEffect(() => {
+    const sample = deferredPreview.sampleText;
     const timer = window.setTimeout(() => {
-      void primeGooglePreview(primeSliceRef.current);
+      void primeGooglePreview(primeSliceRef.current, sample);
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [primeIds]);
+  }, [primeIds, deferredPreview.sampleText]);
 
   useEffect(() => {
     setSelectedIds([]);
@@ -460,6 +592,17 @@ export function LibraryGrid() {
 
       const listFonts = fontsRef.current;
       if (!listFonts.length) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        const cap = 500;
+        const picked = listFonts.slice(0, cap).map((f) => f.id);
+        setSelectedIds(picked);
+        if (listFonts.length > cap) {
+          toast.message(`Selected first ${cap} of ${listFonts.length.toLocaleString()} fonts`);
+        }
+        return;
+      }
 
       if (
         !e.ctrlKey &&
@@ -712,12 +855,27 @@ export function LibraryGrid() {
       </div>
     ) : null;
 
+  const systemHintBar =
+    systemSearchCount > 0 ? (
+      <div className="flex items-center justify-center border-b border-border bg-secondary/30 px-3 py-1.5 text-xs">
+        <button
+          type="button"
+          data-testid="system-search-hint"
+          onClick={() => useFontStore.getState().setScope("system")}
+          className="inline-flex items-center gap-1 rounded-full bg-secondary px-3 py-1 text-foreground transition-colors hover:bg-accent"
+        >
+          Also {systemSearchCount.toLocaleString()} match{systemSearchCount === 1 ? "" : "es"} in System Fonts →
+        </button>
+      </div>
+    ) : null;
+
   if (fonts.length === 0) {
     return (
       <div ref={boxRef} className="flex flex-1 flex-col">
         {uploadedBar}
         {watchedBar}
         {systemBar}
+        {systemHintBar}
         <div className="fm-empty-pane flex flex-1 flex-col items-center justify-center text-center">
           <p className="font-heading text-3xl">
             {scope === "system" && (systemBusy || desktopShell) && !query.trim()
@@ -755,6 +913,7 @@ export function LibraryGrid() {
       {uploadedBar}
       {watchedBar}
       {systemBar}
+      {systemHintBar}
       <div className="relative w-full" style={{ height: totalH }}>
         <div
           className={list ? "fm-library-surface flex flex-col" : "fm-library-surface grid"}
@@ -775,6 +934,7 @@ export function LibraryGrid() {
               layout={preview.view}
               selected={selectedSet.has(font.id)}
               focused={focusedId === font.id}
+              cutCount={cutCounts && font.source === "local" ? cutCounts.get(font.family.trim().toLowerCase()) : undefined}
               onCardClick={handleCardClick}
             />
           ))}
@@ -784,12 +944,13 @@ export function LibraryGrid() {
         <LibraryBatchBar
           selectedIds={selectedIds}
           fonts={fonts}
+          virtualCollectionId={watchedId && !activeWatched ? watchedId : null}
           onClear={() => setSelectedIds([])}
         />
       ) : null}
       <div className="flex flex-wrap items-center justify-center gap-2 px-4 pb-8 pt-1 text-xs text-muted-foreground">
         <span>
-          {fonts.length.toLocaleString()} typeface{fonts.length === 1 ? "" : "s"} · scroll to browse · Ctrl/Shift-click to multi-select
+          {fonts.length.toLocaleString()} typeface{fonts.length === 1 ? "" : "s"} · scroll to browse · Ctrl/Shift-click or Ctrl+A to multi-select
         </span>
       </div>
       <UploadsResetDialog open={uploadsOpen} onOpenChange={setUploadsOpen} />

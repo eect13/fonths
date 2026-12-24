@@ -50,7 +50,15 @@ export const SEARCH_PRESETS: { id: string; label: string; token: string; hint: s
   { id: "opsz-display", label: "Display opsz", token: "opsz:36-144", hint: "Display optical size", group: "opsz" },
   { id: "variable", label: "Variable", token: "variable", hint: "Catalog VF or on-disk fvar" },
   { id: "italic", label: "Italic", token: "italic", hint: "Italic faces" },
+  { id: "on-disk", label: "On disk", token: "source:disk", hint: "Downloaded locally & offline-ready" },
 ];
+
+const EMPTY_DISK_SET: ReadonlySet<string> = new Set();
+let diskFamilyProvider: () => ReadonlySet<string> = () => EMPTY_DISK_SET;
+
+export function setDiskFamilyProvider(provider: () => ReadonlySet<string>) {
+  diskFamilyProvider = provider;
+}
 
 const WDTH_STOPS = [50, 62.5, 75, 87.5, 100, 112.5, 125, 150, 200];
 
@@ -338,6 +346,10 @@ function normalizeSourceToken(v: string): string {
     case "windows":
     case "os":
       return "system";
+    case "disk":
+    case "downloaded":
+    case "offline":
+      return "disk";
     default:
       return v;
   }
@@ -672,8 +684,15 @@ function matchClause(
           v === font.category.toLowerCase() ||
           (v === "icons" && tags.some((t) => t.toLowerCase() === "icons")),
       );
-    case "source":
-      return clause.values.includes(font.source.toLowerCase());
+    case "source": {
+      const src = font.source.toLowerCase();
+      return clause.values.some((v) => {
+        if (v === "disk") {
+          return src === "local" || diskFamilyProvider().has(font.family.trim().toLowerCase());
+        }
+        return v === src;
+      });
+    }
     case "script": {
       const kind = scriptKindOf(font).toLowerCase();
       return clause.values.some((v) => v === kind || (v === "latin" && font.coversLatin));

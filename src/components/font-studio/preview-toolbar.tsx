@@ -1,5 +1,5 @@
 import { startTransition, useEffect, useRef, useState } from "react";
-import { AlignCenter, AlignLeft, AlignRight, Check, ChevronsUpDown, Italic, LayoutGrid, List, MoreHorizontal } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, ArrowUpDown, Check, ChevronsUpDown, Italic, LayoutGrid, List, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -11,11 +11,21 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
 import { HelpTip } from "./help-tip";
 import { SearchChips } from "./search-chips";
-import { ALIGN_LABEL, SAMPLE_PRESETS, SORT_LABEL, type LibrarySort, type PreviewAlign, type PreviewTheme } from "@/lib/fonts/types";
+import { ALIGN_LABEL, SAMPLE_PRESETS, SORT_LABEL, type LibrarySort, type PreviewAlign, type PreviewTextTransform, type PreviewTheme } from "@/lib/fonts/types";
 import { useFontStore } from "@/lib/fonts/store";
 import { cn } from "@/lib/utils";
+
+const CASE_ORDER: { id: PreviewTextTransform; short: string; label: string }[] = [
+  { id: "none", short: "Aa", label: "Original case" },
+  { id: "uppercase", short: "AA", label: "Uppercase" },
+  { id: "lowercase", short: "aa", label: "Lowercase" },
+  { id: "capitalize", short: "Ti", label: "Title case" },
+];
+
+const PREVIEW_WEIGHTS: (number | null)[] = [null, 300, 400, 600, 700, 900];
 
 const PRIMARY_THEMES: { id: PreviewTheme; label: string; hint: string }[] = [
   { id: "paper", label: "Paper", hint: "Light paper specimen" },
@@ -40,6 +50,12 @@ export function PreviewToolbar() {
   const setPreview = useFontStore((s) => s.setPreview);
   const sort = preview.sort ?? "name-asc";
   const align = preview.align ?? "left";
+  const textTransform = preview.textTransform ?? "none";
+  const previewWeight = preview.previewWeight ?? null;
+  const trueSize = Boolean(preview.trueSize);
+  const groupLocalFamilies = Boolean(preview.groupLocalFamilies);
+  const caseIdx = Math.max(0, CASE_ORDER.findIndex((c) => c.id === textTransform));
+  const currentCase = CASE_ORDER[caseIdx]!;
 
   const [sampleText, setSampleText] = useState(preview.sampleText);
   const [fontSize, setFontSize] = useState(preview.fontSize);
@@ -188,7 +204,14 @@ export function PreviewToolbar() {
     setFontSize(36);
     setLineHeight(1.3);
     setLetterSpacing(0);
-    setPreview({ fontSize: 36, lineHeight: 1.3, letterSpacing: 0 });
+    setPreview({
+      fontSize: 36,
+      lineHeight: 1.3,
+      letterSpacing: 0,
+      textTransform: "none",
+      previewWeight: null,
+      trueSize: false,
+    });
   }
 
   return (
@@ -265,6 +288,21 @@ export function PreviewToolbar() {
           >
             <Italic />
           </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={textTransform !== "none" ? "default" : "ghost"}
+            className="h-7 min-w-7 px-1.5 font-mono text-[11px]"
+            aria-label={`Text case: ${currentCase.label}`}
+            title={`Case: ${currentCase.label} — click to cycle (Original / UPPER / lower / Title)`}
+            data-testid="toolbar-case-btn"
+            onClick={() => {
+              const next = CASE_ORDER[(caseIdx + 1) % CASE_ORDER.length]!;
+              setPreview({ textTransform: next.id });
+            }}
+          >
+            {currentCase.short}
+          </Button>
         </div>
 
         {/* Streamlined Light/Dark surface switch (proof themes folded into More menu) */}
@@ -288,6 +326,30 @@ export function PreviewToolbar() {
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                aria-label={`Sort: ${SORT_LABEL[sort]}`}
+                data-testid="toolbar-sort-btn"
+              >
+                <ArrowUpDown className="size-3.5" />
+                <span className="hidden sm:inline">{SORT_LABEL[sort]}</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-40">
+              <DropdownMenuLabel>Sort</DropdownMenuLabel>
+              {SORTS.map((id) => (
+                <DropdownMenuItem key={id} onSelect={() => setPreview({ sort: id })}>
+                  <span className="flex-1">{SORT_LABEL[id]}</span>
+                  {sort === id && <Check className="size-3.5" />}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="icon-sm" variant="ghost" className="size-7" aria-label="More specimen options">
@@ -333,7 +395,7 @@ export function PreviewToolbar() {
                   />
                 </div>
               </div>
-              {fontSize !== 36 || lineHeight !== 1.3 || letterSpacing !== 0 ? (
+              {fontSize !== 36 || lineHeight !== 1.3 || letterSpacing !== 0 || textTransform !== "none" || previewWeight !== null || trueSize ? (
                 <div className="px-2 pb-1">
                   <Button
                     type="button"
@@ -346,6 +408,55 @@ export function PreviewToolbar() {
                   </Button>
                 </div>
               ) : null}
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Preview weight</DropdownMenuLabel>
+              <div
+                className="flex flex-wrap gap-1 px-2 pb-1.5"
+                role="group"
+                aria-label="Global preview weight"
+                data-testid="toolbar-weight-group"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                {PREVIEW_WEIGHTS.map((w) => (
+                  <button
+                    key={w ?? "auto"}
+                    type="button"
+                    aria-pressed={previewWeight === w}
+                    onClick={() => setPreview({ previewWeight: w })}
+                    className={cn(
+                      "h-6 rounded px-1.5 font-mono text-[10px] tabular-nums transition-colors",
+                      previewWeight === w
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-secondary text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {w ?? "Auto"}
+                  </button>
+                ))}
+              </div>
+              <DropdownMenuSeparator />
+              <label
+                className="flex cursor-pointer items-center justify-between gap-2 px-2 py-1.5 text-xs"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <span>True size (no auto-fit)</span>
+                <Switch
+                  data-testid="toolbar-true-size-toggle"
+                  checked={trueSize}
+                  onCheckedChange={(on) => setPreview({ trueSize: on })}
+                />
+              </label>
+              <label
+                className="flex cursor-pointer items-center justify-between gap-2 px-2 py-1.5 text-xs"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <span>Group local families</span>
+                <Switch
+                  data-testid="toolbar-group-families-toggle"
+                  checked={groupLocalFamilies}
+                  onCheckedChange={(on) => setPreview({ groupLocalFamilies: on })}
+                />
+              </label>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>More surfaces</DropdownMenuLabel>
               {EXTRA_THEMES.map((t) => (

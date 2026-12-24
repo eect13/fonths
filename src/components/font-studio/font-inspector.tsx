@@ -4,6 +4,7 @@ import {
   ChevronDown,
   CircleHelp,
   Copy,
+  Download,
   ExternalLink,
   EyeOff,
   FolderOpen,
@@ -32,7 +33,7 @@ import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
-import { formatInspectorCss } from "@/lib/fonts/css-export";
+import { exportLinkTag, formatInspectorCss } from "@/lib/fonts/css-export";
 import { formatBytes } from "@/lib/fonts/hash";
 import { cssFamilyStack, evictFamilyPreview, loadFont, loadFontWeight, loadItalicFace } from "@/lib/fonts/loader";
 import { sendFontsToPlayground } from "@/lib/fonts/playground-bus";
@@ -62,6 +63,7 @@ import {
   isItalicOnlyFace,
   italicPreviewStyle,
   previewAxisValues,
+  previewWghtAxis,
   realItalicAxes,
   variationStyle,
 } from "@/lib/fonts/axes";
@@ -82,7 +84,7 @@ import {
   labelForFeature,
   togglesFor,
 } from "@/lib/fonts/ot-features";
-import { openActivatedFolder, deleteFontFiles } from "@/lib/fonts/os-activate";
+import { downloadGoogleFamilyOnly, openActivatedFolder, deleteFontFiles } from "@/lib/fonts/os-activate";
 import { openSystemFontsFolder } from "@/lib/fonts/system-fonts";
 import { isDesktopShellSync } from "@/lib/desktop/open-fonts";
 import { copyText } from "@/lib/copy-text";
@@ -314,6 +316,7 @@ export function FontInspector() {
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
+      if (e.defaultPrevented) return;
       if (e.key === "Escape") setInspectorOpen(false);
     }
     window.addEventListener("keydown", onKey);
@@ -351,10 +354,10 @@ export function FontInspector() {
       }
     } else if (curAxes.length === 0 && cur.weights.length > 1) {
       for (const w of cur.weights) {
-        void loadFontWeight(cur, w, false);
+        void loadFontWeight(cur, w, italicOn);
       }
     }
-  }, [activeFontId, previewMode]);
+  }, [activeFontId, previewMode, italicOn]);
 
   const layoutTags = parsedTags ?? font?.otFeatures;
   const userOtTags = useMemo(
@@ -499,6 +502,8 @@ export function FontInspector() {
 
   const displayName = fontDisplayName(font);
   const isWatched = font.source === "local" && Boolean(font.originPath);
+  const previewWght = previewWghtAxis(font);
+  const isCatalogVfOnly = Boolean(font.catalogVariable && axes.length === 0);
   const sourceLabel =
     font.source === "google"
       ? "Google Fonts"
@@ -510,9 +515,13 @@ export function FontInspector() {
   const weightSummary =
     axes.length > 0 || font.variable
       ? `${axes.length || 1} axis`
-      : font.weights.length > 1
-        ? `${font.weights.length} weights`
-        : `${font.weights[0] ?? 400}`;
+      : isCatalogVfOnly
+        ? font.weights.length > 1
+          ? `Variable · ${font.weights.length} weights`
+          : "Variable"
+        : font.weights.length > 1
+          ? `${font.weights.length} weights`
+          : `${font.weights[0] ?? 400}`;
 
   const virtualCollections = folderTree(collections).filter(
     (row) => !collectionIsWatched(collections, row.folder.id),
@@ -746,9 +755,9 @@ export function FontInspector() {
           </div>
 
           <div className="px-[var(--fm-inspector-pad)] pb-3">
-            <div className="flex items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1">
               <div
-                className="flex items-center gap-0.5 rounded-md bg-secondary p-0.5"
+                className="flex min-w-0 items-center gap-0.5 rounded-md bg-secondary p-0.5"
                 role="tablist"
                 aria-label="Inspector preview specimen"
               >
@@ -768,7 +777,7 @@ export function FontInspector() {
                     data-testid={`inspector-preview-mode-${mode.id}`}
                     onClick={() => setPreviewMode(mode.id)}
                     className={cn(
-                      "h-6 rounded px-2 text-[11px] font-medium transition-colors",
+                      "h-6 rounded px-1.5 text-[10px] font-medium transition-colors",
                       previewMode === mode.id
                         ? "bg-primary text-primary-foreground"
                         : "text-muted-foreground hover:text-foreground",
@@ -778,14 +787,14 @@ export function FontInspector() {
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-0.5">
+              <div className="flex shrink-0 items-center gap-0">
                 {previewDirty ? (
                   <HelpTip label="Reset preview overrides">
                     <Button
                       type="button"
                       size="icon-sm"
                       variant="ghost"
-                      className="size-7"
+                      className="size-6"
                       aria-label="Reset preview overrides"
                       onClick={handleResetPreview}
                     >
@@ -798,20 +807,41 @@ export function FontInspector() {
                     type="button"
                     size="icon-sm"
                     variant="ghost"
-                    className="size-7"
+                    className="size-6"
                     aria-label="Copy CSS"
                     onClick={handleCopyCss}
                   >
                     <Copy className="size-3.5" />
                   </Button>
                 </HelpTip>
+                {font.source === "google" ? (
+                  <HelpTip label="Copy Google Fonts <link>">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-6"
+                      aria-label="Copy Google Fonts link"
+                      data-testid="inspector-copy-google-link"
+                      onClick={() => {
+                        const tag = exportLinkTag([font]);
+                        void copyText(tag).then(
+                          () => toast.success("Google Fonts <link> copied", { id: "fm-copy-glink" }),
+                          () => toast.error("Clipboard blocked", { id: "fm-copy-glink" }),
+                        );
+                      }}
+                    >
+                      <Globe className="size-3.5" />
+                    </Button>
+                  </HelpTip>
+                ) : null}
                 <HelpTip label="Compare in Playground">
                   <Link
                     to="/playground"
                     aria-label="Compare in Playground"
                     data-testid="inspector-compare-playground"
                     onClick={() => sendFontsToPlayground({ leftId: font.id })}
-                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground no-underline hover:bg-accent hover:text-foreground"
+                    className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground no-underline hover:bg-accent hover:text-foreground"
                   >
                     <SplitSquareHorizontal className="size-3.5" />
                   </Link>
@@ -820,7 +850,7 @@ export function FontInspector() {
                   <Link
                     to="/glyphs"
                     aria-label="Full glyph map"
-                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground no-underline hover:bg-accent hover:text-foreground"
+                    className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground no-underline hover:bg-accent hover:text-foreground"
                   >
                     <Grid3x3 className="size-3.5" />
                   </Link>
@@ -1070,6 +1100,32 @@ export function FontInspector() {
                       </Button>
                     </HelpTip>
                   ) : null}
+                  {font.source === "google" && isDesktopShellSync() && !diskHasFamily && !isOn ? (
+                    <HelpTip label="Download full font files to Documents for offline inspection and Glyphs without activating in Windows.">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        data-testid="inspector-download-only-btn"
+                        onClick={() => void downloadGoogleFamilyOnly(font.family)}
+                      >
+                        <Download />
+                        Download
+                      </Button>
+                    </HelpTip>
+                  ) : null}
+                  {font.source === "google" ? (
+                    <HelpTip label="Open specimen page on fonts.google.com">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        data-testid="inspector-google-specimen-link"
+                        onClick={() => void openTrustedFontSearch("google", font.family)}
+                      >
+                        <ExternalLink />
+                        Google Fonts
+                      </Button>
+                    </HelpTip>
+                  ) : null}
                   {font.source === "google" && (diskHasFamily || isOn) ? (
                     <HelpTip label="Remove downloaded files from Documents / Fonths / Providers / Google. The family stays in Google Fonts.">
                       <Button
@@ -1109,6 +1165,53 @@ export function FontInspector() {
                         if (tag === "slnt") setItalicOn(Math.abs(value) >= 0.05);
                       }}
                     />
+                  </section>
+                ) : isCatalogVfOnly ? (
+                  <section className="space-y-2" data-testid="inspector-catalog-vf-section">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label>Weight &amp; axes</Label>
+                      <span
+                        className="text-[11px] text-muted-foreground"
+                        data-testid="inspector-catalog-vf-hint"
+                      >
+                        Variable on Google · Activate or Download for full axes
+                      </span>
+                    </div>
+                    {previewWght ? (
+                      <AxisSliders
+                        axes={[previewWght]}
+                        values={{ wght: weight }}
+                        onChange={(tag, value) => {
+                          setPreviewAxis(font.id, tag, value);
+                          if (tag === "wght") {
+                            void loadFontWeight(font, Math.round(value), effectiveItalicOn);
+                          }
+                        }}
+                      />
+                    ) : null}
+                    {font.weights.length > 1 ? (
+                      <div className="flex flex-wrap gap-1">
+                        {font.weights.map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            title={`${weightName(w)} (${w})`}
+                            onClick={() => {
+                              setPreviewAxis(font.id, "wght", w);
+                              void loadFontWeight(font, w, effectiveItalicOn);
+                            }}
+                            className={cn(
+                              "h-7 min-w-9 rounded-md px-2 font-mono text-xs tabular-nums",
+                              Math.abs(weight - w) < 15
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-secondary text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {w}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                   </section>
                 ) : font.weights.length > 1 ? (
                   <section className="space-y-2">
