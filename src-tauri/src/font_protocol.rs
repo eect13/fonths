@@ -107,6 +107,9 @@ pub fn decode_font_uri_path(uri_path: &str) -> Option<PathBuf> {
         return None;
     }
     let decoded = percent_decode(trimmed);
+    if decoded.replace('\\', "/").split('/').any(|seg| seg == "..") {
+        return None;
+    }
     #[cfg(windows)]
     let normalized = {
         let stripped = decoded.strip_prefix('/').unwrap_or(&decoded);

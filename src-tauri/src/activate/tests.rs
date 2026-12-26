@@ -4058,6 +4058,7 @@ mod c260_tests {
         assert!(body.contains("#[cfg(test)]"));
     }
 
+    #[cfg(windows)]
     #[test]
     #[should_panic(expected = "real user dir")]
     fn c260_p2_guard_panics_on_real_localappdata() {
