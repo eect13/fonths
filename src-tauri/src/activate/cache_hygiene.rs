@@ -1,4 +1,6 @@
-use super::{sandbox_root, winfont};
+use super::sandbox_root;
+#[cfg(windows)]
+use super::winfont;
 use serde::Serialize;
 use std::time::Duration;
 use tauri::AppHandle;
