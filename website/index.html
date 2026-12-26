@@ -6,14 +6,14 @@
     <title>Fonths — Zero-RAM Windows Font Manager in Pure Rust</title>
     <meta
       name="description"
-      content="Activate, inspect, compare, and organize local typefaces and 1,961 Google Fonts on Windows with 0 MB idle background RAM and 100% pure-Rust Fontations."
+      content="Activate, inspect, compare, and organize local typefaces and 1,961 Google Fonts on Windows with 0 MB idle background RAM and a pure-Rust Fontations desktop engine."
     />
     <meta property="og:title" content="Fonths 2.12.6 — Zero-RAM Windows Font Manager" />
     <meta
       property="og:description"
       content="Instant HKCU & isolated staged activation, Google Fontations + HarfRust inspection, watched folders, SuperSearch, Google Fonts-style glyph explorer, and verified font cache hygiene."
     />
-    <meta property="og:image" content="assets/screenshots/library.png" />
+    <meta property="og:image" content="https://eect13.github.io/fonths/assets/screenshots/library.png" />
     <meta name="theme-color" content="#0c0c0d" />
     <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
     <link rel="apple-touch-icon" href="assets/icon-256.png" />
@@ -448,7 +448,7 @@
                 Reads SFNT tables, variable axes (<code>fvar</code>, <code>STAT</code>,
                 <code>opsz</code>), metrics, and OpenType GSUB/GPOS features natively in Rust via
                 <code>read-fonts</code>, <code>skrifa</code>, <code>harfrust</code>, and
-                <code>tiny-skia</code> over a zero-copy <code>font://</code> protocol.
+                <code>tiny-skia</code> over a direct binary <code>font://</code> protocol (no base64/JSON IPC).
               </p>
             </article>
 
@@ -1150,9 +1150,10 @@ npm run preview:desktop   # Launch live Tauri desktop app</code></pre>
                 </svg>
               </summary>
               <p>
-                Windows natively loads per-user <code>HKCU\...\Fonts</code> entries across
-                applications (Adobe Creative Cloud, Affinity, CorelDRAW, Figma, Word) without
-                requiring Fonths to remain running in memory. When you reopen Fonths, it adopts the
+                When you close Fonths in Zero-RAM Instant mode, Windows keeps per-user
+                <code>HKCU\...\Fonts</code> entries backed by isolated copies in
+                <code>%LOCALAPPDATA%\Fonths\gdi-maps</code> live with 0 MB app RAM (while open, the UI
+                uses WebView2 and bounded Fontations caches). When you reopen Fonths, it adopts the
                 live registry session in under 20 ms. Clicking <strong>Deactivate All</strong> or
                 uninstalling cleanly removes those temporary session keys.
               </p>

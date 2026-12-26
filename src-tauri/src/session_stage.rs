@@ -447,6 +447,7 @@ pub mod hkcu_session {
     const KEY_SET_VALUE: u32 = 0x0002;
     const KEY_QUERY_VALUE: u32 = 0x0001;
     const REG_SZ: u32 = 1;
+    const ERROR_MORE_DATA: i32 = 234;
     const ERROR_NO_MORE_ITEMS: i32 = 259;
 
     fn wide_str(s: &str) -> Vec<u16> {
@@ -525,24 +526,46 @@ pub mod hkcu_session {
         let mut existing: std::collections::HashMap<String, String> =
             std::collections::HashMap::new();
         let mut idx: u32 = 0;
+        let mut name_buf = vec![0u16; 512];
+        let mut data_buf = vec![0u8; 2048];
         loop {
-            let mut name_buf = vec![0u16; 512];
-            let mut name_len = name_buf.len() as u32;
             let mut val_type: u32 = 0;
-            let mut data_buf = vec![0u8; 1024];
+            let mut rc = ERROR_MORE_DATA;
+            let mut name_len = name_buf.len() as u32;
             let mut data_len = data_buf.len() as u32;
-            let rc = unsafe {
-                RegEnumValueW(
-                    hkey,
-                    idx,
-                    name_buf.as_mut_ptr(),
-                    &mut name_len,
-                    std::ptr::null_mut(),
-                    &mut val_type,
-                    data_buf.as_mut_ptr(),
-                    &mut data_len,
-                )
-            };
+            for _attempt in 0..3 {
+                name_len = name_buf.len() as u32;
+                data_len = data_buf.len() as u32;
+                rc = unsafe {
+                    RegEnumValueW(
+                        hkey,
+                        idx,
+                        name_buf.as_mut_ptr(),
+                        &mut name_len,
+                        std::ptr::null_mut(),
+                        &mut val_type,
+                        data_buf.as_mut_ptr(),
+                        &mut data_len,
+                    )
+                };
+                if rc != ERROR_MORE_DATA {
+                    break;
+                }
+                let next_name = (name_len as usize)
+                    .saturating_add(2)
+                    .max(name_buf.len().saturating_mul(2))
+                    .min(16_384);
+                let next_data = (data_len as usize)
+                    .saturating_add(4)
+                    .max(data_buf.len().saturating_mul(2))
+                    .min(65_536);
+                if next_name > name_buf.len() {
+                    name_buf.resize(next_name, 0);
+                }
+                if next_data > data_buf.len() {
+                    data_buf.resize(next_data, 0);
+                }
+            }
             if rc == ERROR_NO_MORE_ITEMS {
                 break;
             }

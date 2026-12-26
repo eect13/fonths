@@ -11,7 +11,7 @@
     "nf3": "0.3.17"
   },
   "scripts": {
-    "dev": "vite dev --host 0.0.0.0 --port 8080",
+    "dev": "vite dev --host 127.0.0.1 --port 8080",
     "build": "vite build && node scripts/ensure-tauri-index.mjs",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
@@ -58,7 +58,6 @@
     "tailwindcss": "^4.3.0",
     "tw-animate-css": "^1.3.4",
     "wawoff2": "^2.0.1",
-    "zod": "^4.4.0",
     "zustand": "^5.0.0"
   },
   "devDependencies": {

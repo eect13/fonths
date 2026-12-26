@@ -18,17 +18,21 @@ mod winfont_host;
 #[cfg(windows)]
 pub use winfont_host::winfont;
 
+mod cache_hygiene;
 mod cdn_sync;
 mod disk_scan;
 mod downloads;
+mod sandbox;
 mod session;
 mod vf_policy;
 #[cfg(test)]
 mod tests;
 
+pub use cache_hygiene::*;
 pub use cdn_sync::*;
 pub use disk_scan::*;
 pub use downloads::*;
+pub use sandbox::*;
 pub use session::*;
 use vf_policy::*;
 
@@ -52,32 +56,6 @@ fn sanitize(name: &str) -> String {
     }
 }
 
-// ---- c262 sandbox: own app ID + temp library; never the real session ----
-pub const SANDBOX_IDENTIFIER: &str = "app.fonths.sandbox";
-pub const LEGACY_SANDBOX_IDENTIFIER: &str = "app.fontmanager.sandbox";
-static SANDBOX_ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
-
-/// Sandbox is on when the build's identifier is the sandbox one or `FM_SANDBOX_DOCS`
-/// is set. Root = `FM_SANDBOX_DOCS`, else `%TEMP%\fm-sandbox`. Production: None.
-fn sandbox_root_for(identifier: &str, env: Option<std::ffi::OsString>) -> Option<PathBuf> {
-    let env = env.filter(|v| !v.is_empty()).map(PathBuf::from);
-    if identifier == SANDBOX_IDENTIFIER || identifier == LEGACY_SANDBOX_IDENTIFIER || env.is_some() {
-        Some(env.unwrap_or_else(|| std::env::temp_dir().join("fm-sandbox")))
-    } else {
-        None
-    }
-}
-pub fn init_sandbox(identifier: &str) -> Option<PathBuf> {
-    SANDBOX_ROOT
-        .get_or_init(|| sandbox_root_for(identifier, std::env::var_os("FM_SANDBOX_DOCS")))
-        .clone()
-}
-pub fn sandbox_active() -> bool {
-    sandbox_root().is_some()
-}
-fn sandbox_root() -> Option<PathBuf> {
-    SANDBOX_ROOT.get().cloned().flatten()
-}
 
 pub(crate) fn documents_root(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(sb) = sandbox_root() {
@@ -1826,6 +1804,8 @@ fn unregister_family_session(family: &str) -> u32 {
 fn unregister_path(path: &Path) {
     #[cfg(windows)]
     winfont::unregister(path);
+    #[cfg(not(windows))]
+    let _ = path;
 }
 
 fn gdi_flush_local() {
@@ -2033,6 +2013,9 @@ fn persist_activation_sidecars(app: &AppHandle) {
     save_session_paths_in(&root, &stage_paths);
 }
 
+#[cfg(not(windows))]
+fn persist_activation_sidecars(_app: &AppHandle) {}
+
 /// Rebuild/validate `.session-maps.json` against existing stage files; re-stage
 /// missing (copy-only from Documents). Returns stage paths safe for session-paths.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -2094,52 +2077,6 @@ fn merge_unique_paths(primary: Vec<PathBuf>, extra: Vec<PathBuf>) -> Vec<PathBuf
 pub fn quit_unload_budget_for(path_count: usize) -> Duration {
     let ms = (path_count as u64).saturating_mul(15).clamp(12_000, 180_000);
     Duration::from_millis(ms)
-}
-
-/// SCM service names to best-effort restart after Deactivate/Quit unload.
-/// `FontCache` = Windows Font Cache Service (svchost / LOCAL SERVICE).
-/// `FontCache3.0.0.0` = WPF Font Cache when present.
-pub fn font_cache_service_names() -> &'static [&'static str] {
-    &["FontCache", "FontCache3.0.0.0"]
-}
-
-/// Hard cap for FontCache STOP+START so Quit never deadlocks Explorer.
-pub fn font_cache_restart_budget() -> Duration {
-    Duration::from_secs(8)
-}
-
-/// When to schedule a FontCache flush after Removes.
-/// Quit and live Deactivate both flush when we attempted any unload; quit path
-/// must stay inside `font_cache_restart_budget()` (no HWND_BROADCAST).
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn plan_font_cache_flush(attempted_removes: usize) -> bool {
-    attempted_removes > 0
-}
-
-/// Toast / eprintln copy when Documents TTFs stay locked after flush attempt.
-pub fn font_cache_held_message(locked: usize) -> String {
-    format!(
-        "Font Cache still holding {} files — retry as admin or reboot",
-        locked
-    )
-}
-
-/// Windows default `GDIProcessHandleQuota` (per process). Session theoretical max 65_535.
-/// `AddFontResourceEx` puts files in the *font table* — it is not one GDI object per face.
-/// `GetGuiResources(GR_GDIOBJECTS)` counts HFONT/HDC/bitmaps in *this* process (WebView2).
-pub const GDI_OBJECT_DEFAULT_QUOTA: u32 = 10_000;
-/// Soft warn only — never skip Add / never raise the quota.
-pub const GDI_OBJECT_SOFT_WARN: u32 = 8_000;
-/// Hard safety stop well below Windows's 10,000 per-process GDI handle wall so
-/// massive font batches pause cleanly instead of crashing WebView2 / Tauri.
-pub const GDI_OBJECT_HARD_STOP: u32 = 9_200;
-
-pub fn gdi_objects_near_quota(count: u32) -> bool {
-    count >= GDI_OBJECT_SOFT_WARN
-}
-
-pub fn gdi_objects_at_hard_ceiling(count: u32) -> bool {
-    count >= GDI_OBJECT_HARD_STOP
 }
 
 /// Fast 4-byte SFNT/TTC magic header validation (microseconds) so corrupt,
@@ -2218,12 +2155,6 @@ where
         }
     }
     out
-}
-
-pub fn gdi_pressure_message(count: u32) -> String {
-    format!(
-        "This window is using {count} GDI objects (Windows quota {GDI_OBJECT_DEFAULT_QUOTA}). Session fonts are the font table, not one object per face — Chromium handles count. Deactivate some families if the UI hitchs. Live marks are unchanged."
-    )
 }
 
 /// Bounded workers for session_begin register_intact_family parallelism.
@@ -7687,6 +7618,7 @@ fn unload_single_cut_item(
     fully_unloaded_cut_families: &mut Vec<String>,
 ) -> u32 {
     let target_paths = resolve_cut_paths(app, cut);
+    #[cfg_attr(not(windows), allow(unused_assignments))]
     let mut k = 0u32;
     #[cfg(windows)]
     {
@@ -7731,136 +7663,6 @@ fn unload_single_cut_item(
         k = 1;
     }
     k
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FontCacheRestartResponse {
-    pub restarted: bool,
-    pub outcome: String,
-    pub message: String,
-}
-
-#[tauri::command]
-pub async fn restart_windows_font_cache() -> Result<FontCacheRestartResponse, String> {
-    if sandbox_root().is_some() {
-        return Ok(FontCacheRestartResponse {
-            restarted: false,
-            outcome: "sandbox".into(),
-            message: "Skipped Windows FontCache service restart in sandbox mode.".into(),
-        });
-    }
-    #[cfg(windows)]
-    {
-        tauri::async_runtime::spawn_blocking(|| {
-            let outcome = winfont::restart_font_cache_service(font_cache_restart_budget());
-            winfont::flush_cache();
-            match outcome {
-                winfont::FontCacheRestartOutcome::Restarted => FontCacheRestartResponse {
-                    restarted: true,
-                    outcome: "restarted".into(),
-                    message: "Windows Font Cache service restarted cleanly.".into(),
-                },
-                winfont::FontCacheRestartOutcome::AccessDenied => FontCacheRestartResponse {
-                    restarted: false,
-                    outcome: "access_denied".into(),
-                    message: "Administrator permission is required to restart Windows Font Cache.".into(),
-                },
-                winfont::FontCacheRestartOutcome::StopTimedOut
-                | winfont::FontCacheRestartOutcome::StartTimedOut => FontCacheRestartResponse {
-                    restarted: false,
-                    outcome: "timeout".into(),
-                    message: "Windows Font Cache service restart timed out.".into(),
-                },
-                winfont::FontCacheRestartOutcome::NotFound => FontCacheRestartResponse {
-                    restarted: false,
-                    outcome: "not_found".into(),
-                    message: "Windows Font Cache service is not available on this system.".into(),
-                },
-                winfont::FontCacheRestartOutcome::OpenFailed => FontCacheRestartResponse {
-                    restarted: false,
-                    outcome: "open_failed".into(),
-                    message: "Could not open Windows Font Cache service handle.".into(),
-                },
-            }
-        })
-        .await
-        .map_err(|e| e.to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(FontCacheRestartResponse {
-            restarted: false,
-            outcome: "unsupported".into(),
-            message: "Windows Font Cache service is only available on Windows.".into(),
-        })
-    }
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReconcileHkcuResult {
-    pub synced: usize,
-    pub pruned: usize,
-    pub hkcu_entry_count: usize,
-}
-
-#[tauri::command]
-pub async fn reconcile_hkcu_session(_app: AppHandle) -> Result<ReconcileHkcuResult, String> {
-    if sandbox_root().is_some() {
-        return Ok(ReconcileHkcuResult {
-            synced: 0,
-            pruned: 0,
-            hkcu_entry_count: 0,
-        });
-    }
-    #[cfg(windows)]
-    {
-        tauri::async_runtime::spawn_blocking(|| {
-            let stages = winfont::snapshot_stage_paths();
-            let (synced, deleted_diff) = if crate::session_stage::hkcu_sync_enabled() {
-                winfont::diff_reconcile_hkcu_entries(&stages)
-            } else {
-                (0, 0)
-            };
-            let (_, stale_removed) = prune_stale_hkcu_session_entries(false);
-            let hkcu_entry_count = winfont::count_hkcu_session_entries();
-            ReconcileHkcuResult {
-                synced,
-                pruned: deleted_diff.saturating_add(stale_removed),
-                hkcu_entry_count,
-            }
-        })
-        .await
-        .map_err(|e| e.to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(ReconcileHkcuResult {
-            synced: 0,
-            pruned: 0,
-            hkcu_entry_count: 0,
-        })
-    }
-}
-
-#[tauri::command]
-pub async fn flush_font_cache() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(flush_font_cache_blocking)
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-pub fn flush_font_cache_blocking() -> Result<(), String> {
-    if sandbox_root().is_some() {
-        return Ok(());
-    }
-    #[cfg(windows)]
-    {
-        winfont::flush_local();
-        winfont::flush_cache();
-    }
-    Ok(())
 }
 
 /// c255 P2: drop this family's GDI faces left by a failed Activate (per-family Deactivate).

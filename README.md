@@ -1,6 +1,6 @@
 # Fonths `2.12.6`
 
-**Zero-RAM, pure-Rust Windows typeface manager** built with **Tauri v2 (Rust 1.100, edition 2024)**, **Google Fontations (`read-fonts` + `skrifa` + `harfrust` + `tiny-skia`)**, a **zero-copy `font://` custom protocol**, and **React 19 + Vite 8**.
+**Zero-RAM idle Windows typeface manager** built with **Tauri v2 (Rust 1.100, edition 2024)**, **Google Fontations (`read-fonts` + `skrifa` + `harfrust` + `tiny-skia`)**, a **direct binary `font://` custom protocol**, and **React 19 + Vite 8**.
 
 Activate, preview, inspect, compare, and organize local typefaces and `1,961` official Google Fonts across **Adobe Photoshop / Illustrator / InDesign, Microsoft Word, Affinity, CorelDRAW, and Figma**—without cluttering `C:\Windows\Fonts`.
 
@@ -10,8 +10,8 @@ Activate, preview, inspect, compare, and organize local typefaces and `1,961` of
 
 ## Why Fonths?
 
-- **Zero-RAM Instant Activation (Default):** Registers activated fonts via per-user `HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts` and isolated copies in `%LOCALAPPDATA%\Fonths\gdi-maps`. Closing Fonths leaves **0 MB RAM** and **0 background processes** while your fonts remain live across apps and reboots, and reopening adopts the session in **< 20 ms**. Optional **Headless Tray Daemon** (`~6 MB`) and **Temporary Session Only** modes are built in.
-- **100% Pure-Rust Fontations Engine:** Zero C++ native bindings. Reads SFNT tables, variation axes (`fvar` / `STAT` / `opsz`), metrics, cmaps, and glyphs directly with `read-fonts`, `skrifa`, `harfrust`, and `tiny-skia`, streamed over a zero-copy `font://` protocol.
+- **Zero-RAM Instant Activation (Default):** Registers activated fonts via per-user `HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts` and isolated copies in `%LOCALAPPDATA%\Fonths\gdi-maps`. Closing Fonths leaves **0 MB idle background RAM** and **0 background processes** while your fonts remain live across apps and reboots, and reopening adopts the session in **< 20 ms** (while open, the UI uses WebView2 and bounded Fontations caches). Optional **Headless Tray Daemon** (`~6 MB`) and **Temporary Session Only** modes are built in.
+- **Pure-Rust Fontations Desktop Engine:** Zero C++ native bindings in Rust. Reads SFNT tables, variation axes (`fvar` / `STAT` / `opsz`), metrics, cmaps, and glyphs directly with `read-fonts`, `skrifa`, `harfrust`, and `tiny-skia`, streamed over a direct binary `font://` protocol (no base64/JSON IPC overhead).
 - **Official Google Fonts + All 213 Noto Families:** Ships `1,961` Google Fonts (`567` variable) with `23` official typographic tags, `script` vs `handwritten`/`blackletter`/`brush`/`pixel`/`retro` + clean `Icons` separation, ETag/304 conditional updates, monochrome `Noto Emoji` outlines, RTL clearance, and native specimen previews for all `213` Noto families.
 - **In-Place Watched Folders & Lossless WOFF/WOFF2:** Scans external folders natively with `rayon` SHA-256 `mtime` guards, preserves narrow/condensed/book cuts, unpacks WOFF/WOFF2 losslessly (`wuff`), and enforces smart format priority (`TTF > OTF > TTC > WOFF2 > WOFF`).
 - **Sticky Inspector, Playground, Glyphs & SuperSearch:**
@@ -112,6 +112,7 @@ Latest built binaries and installers are staged under `Releases/`:
 - `Releases/fonths.exe`
 - `Releases/Fonths_2.12.6_x64-setup.exe`
 - `Releases/Fonths_2.12.6_x64_en-US.msi`
+- `Releases/SHA256SUMS.txt`
 
 ---
 

@@ -4466,14 +4466,17 @@ mod c263_tests {
         assert_eq!(decoded.len(), 1);
 
         // Lock holder deduplication & empty-slice safety.
-        assert!(winfont::query_file_lock_holders(&[]).is_empty());
-        let dedup = winfont::format_lock_holders(&[
-            "Illustrator.exe".into(),
-            "illustrator.exe".into(),
-            "  fontdrvhost.exe ".into(),
-            "".into(),
-        ]);
-        assert_eq!(dedup, vec!["Illustrator.exe", "fontdrvhost.exe"]);
+        #[cfg(windows)]
+        {
+            assert!(winfont::query_file_lock_holders(&[]).is_empty());
+            let dedup = winfont::format_lock_holders(&[
+                "Illustrator.exe".into(),
+                "illustrator.exe".into(),
+                "  fontdrvhost.exe ".into(),
+                "".into(),
+            ]);
+            assert_eq!(dedup, vec!["Illustrator.exe", "fontdrvhost.exe"]);
+        }
 
         let _ = fs::remove_dir_all(&root);
     }

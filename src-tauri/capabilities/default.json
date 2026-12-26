@@ -38,7 +38,7 @@
       "allow": [
         { "path": "$DOCUMENT/**" },
         { "path": "$DOCUMENT/Font Manager/**" },
-        { "path": "$HOME/**" }
+        { "path": "$DOCUMENT/Fonths/**" }
       ]
     },
     {
@@ -46,7 +46,7 @@
       "allow": [
         { "path": "$DOCUMENT/**" },
         { "path": "$DOCUMENT/Font Manager/**" },
-        { "path": "$HOME/**" }
+        { "path": "$DOCUMENT/Fonths/**" }
       ]
     },
     {

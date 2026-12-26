@@ -1035,6 +1035,7 @@ pub fn find_leftover_stage_files_in(
 pub fn collect_active_stages_and_sources(
     app: &AppHandle,
 ) -> (HashSet<String>, HashMap<String, (String, String)>) {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut active_stages: HashSet<String> = HashSet::new();
     let mut mapped_sources: HashMap<String, (String, String)> = HashMap::new();
     if let Ok(root) = documents_root(app) {

@@ -174,9 +174,10 @@ test("FontCache restart is never silent and exposes Accept/Decline + Diagnostics
 
 test("Pre-ship safeguards: no silent FontCache restart, swap guard, l- drag-drop, offline watch, and cache eviction", () => {
   const modRs = read("src-tauri/src/activate/mod.rs");
-  const flushStart = modRs.indexOf("pub fn flush_font_cache_blocking");
-  assert.ok(flushStart >= 0, "flush_font_cache_blocking must exist");
-  const flushSlice = modRs.slice(flushStart, flushStart + 350);
+  const cacheHygieneRs = read("src-tauri/src/activate/cache_hygiene.rs");
+  const flushStart = cacheHygieneRs.indexOf("pub fn flush_font_cache_blocking");
+  assert.ok(flushStart >= 0, "flush_font_cache_blocking must exist in cache_hygiene.rs");
+  const flushSlice = cacheHygieneRs.slice(flushStart, flushStart + 350);
   assert.ok(
     !flushSlice.includes("restart_font_cache_service"),
     "flush_font_cache_blocking must not silently restart Windows FontCache",
@@ -189,19 +190,21 @@ test("Pre-ship safeguards: no silent FontCache restart, swap guard, l- drag-drop
   assert.match(singleRemoveSlice, /font_protocol::evict_path/);
   assert.match(singleRemoveSlice, /renderer::evict_path/);
 
-  const restartCalls = modRs.match(/winfont::restart_font_cache_service\(/g) ?? [];
-  assert.equal(restartCalls.length, 1, "restart_font_cache_service may only be called from explicit restart_windows_font_cache");
+  const restartCalls =
+    (modRs.match(/winfont::restart_font_cache_service\(/g) ?? []).length +
+    (cacheHygieneRs.match(/winfont::restart_font_cache_service\(/g) ?? []).length;
+  assert.equal(restartCalls, 1, "restart_font_cache_service may only be called from explicit restart_windows_font_cache");
 
   const sessionRs = read("src-tauri/src/activate/session.rs");
   assert.match(sessionRs, /format_lock_holder_infos\(&infos\)/);
 
   const rendererRs = read("src-tauri/src/renderer.rs");
-  assert.ok(!rendererRs.includes("MAX_RENDERER_CACHE_BYTES"), "renderer cache should not impose a byte cap");
+  assert.match(rendererRs, /const FONT_CACHE_MAX_BYTES:\s*usize\s*=\s*384\s*\*\s*1024\s*\*\s*1024/, "renderer cache should enforce a 384 MB high-water cap");
   assert.match(rendererRs, /pub fn cache_bytes\(\)/);
 
   const fontProtocolRs = read("src-tauri/src/font_protocol.rs");
-  assert.ok(!fontProtocolRs.includes("MAX_CACHE_BYTES"), "font:// protocol cache should not impose a byte cap");
-  assert.ok(!fontProtocolRs.includes("MAX_CACHEABLE_FILE_BYTES"), "font:// protocol cache should not skip files by byte cap");
+  assert.match(fontProtocolRs, /const FONT_CACHE_MAX_BYTES:\s*usize\s*=\s*256\s*\*\s*1024\s*\*\s*1024/, "font:// protocol cache should enforce a 256 MB high-water cap");
+  assert.match(fontProtocolRs, /allowed_cors_origin/, "font:// protocol should restrict CORS origins");
   assert.match(fontProtocolRs, /pub fn cache_bytes\(\)/);
 
   const storeTs = read("src/lib/fonts/store.ts");

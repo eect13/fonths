@@ -29,8 +29,9 @@ This document details Fonths' internal architecture, status invariants, pure-Rus
 
 ## Pure-Rust Fontations Engine & Protocol
 
-- **Parsing & Shaping (`src-tauri/src/`):** `read-fonts` + `skrifa` + `harfrust` + `tiny-skia`, parallelized with `rayon` and backed by `memmap2`.
-- **Zero-Copy `font://` Protocol (`font_protocol.rs`):** Streams validated local/staged font bytes directly to the WebView2 UI without base64 cloning or IPC serialization bottlenecks.
+- **Parsing & Shaping (`src-tauri/src/`):** `read-fonts` + `skrifa` + `harfrust` + `tiny-skia`, parallelized with `rayon`. User/watched font files use shared-read byte buffers (`open_shared_read` + immediate handle drop, avoiding mmap locks and external-truncate crashes), while immutable OS fallback fonts in `%SYSTEMROOT%\Fonts` use read-only `memmap2`.
+- **Direct Binary `font://` Protocol (`font_protocol.rs`):** Streams validated local/staged font bytes directly to WebView2 without base64/JSON IPC serialization, with origin-restricted CORS and a **256 MB** LRU byte cap (plus a **384 MB** LRU byte cap in `renderer.rs`).
+- **Modular Activation Engine (`src-tauri/src/activate/`):** Split into focused submodules (`sandbox.rs`, `cache_hygiene.rs`, `vf_policy.rs`, `cdn_sync.rs`, `disk_scan.rs`, `downloads.rs`, `session.rs`, `winfont.rs`).
 - **Lossless WOFF / WOFF2 Unpacking (`parse.rs`, `wuff`):** Unpacks WOFF/WOFF2 streams into temporary desktop SFNT copies while preserving font selection priority (`TTF > OTF > TTC > WOFF2 > WOFF`).
 - **Pre-Indexed SuperSearch (`meta_index.rs`):** Extracts OS/2, `head`, `fvar`, `STAT`, optical size (`opsz`), x-height (`xh:`), contrast (`contrast:`), OpenType tags (`ot:`), and license metadata into `meta-index-v1.json`.
 

@@ -125,7 +125,8 @@ const FitSpecimen = memo(function FitSpecimen({
     const el = specRef.current;
     if (!el || !ready) return;
     let cancelled = false;
-    const raf = window.requestAnimationFrame(() => {
+    let resizeObs: ResizeObserver | null = null;
+    const runFit = () => {
       if (cancelled) return;
       const startSize = Number.isFinite(maxSize) && maxSize > 0 ? maxSize : 36;
       const pane = el.parentElement;
@@ -135,38 +136,48 @@ const FitSpecimen = memo(function FitSpecimen({
         budget =
           pane.clientHeight - (Number.parseFloat(cs.paddingTop) || 0) - (Number.parseFloat(cs.paddingBottom) || 0);
       }
-      const key = `${startSize}|${trueSize ? "1" : "0"}|${fitKey}|${faceTick}|${String(style.fontFamily)}|${String(style.fontStyle)}|${String(style.textTransform)}|${String(style.lineHeight)}|${String(style.letterSpacing)}|${el.clientWidth}|${Math.round(budget)}`;
-      if (key === lastFitKeyRef.current && fittedPx.current > 0) {
+      const safeBudget = Math.max(0, budget - 2);
+      const key = `${startSize}|${trueSize ? "1" : "0"}|${fitKey}|${faceTick}|${String(style.fontFamily)}|${String(style.fontStyle)}|${String(style.textTransform)}|${String(style.lineHeight)}|${String(style.letterSpacing)}|${el.clientWidth}|${Math.round(safeBudget)}`;
+      if (key === lastFitKeyRef.current && fittedPx.current > 0 && (trueSize || el.scrollHeight <= safeBudget)) {
         el.style.fontSize = `${fittedPx.current}px`;
         return;
       }
       el.style.fontSize = `${startSize}px`;
       let chosen = startSize;
       const minFitPx = 11;
-      if (!trueSize && el.scrollHeight > budget + 1 && startSize > minFitPx && budget > 0) {
+      if (!trueSize && el.scrollHeight > safeBudget && startSize > minFitPx && safeBudget > 0) {
         let lo = minFitPx;
         let hi = startSize;
         chosen = lo;
-        for (let step = 0; step < 4; step += 1) {
+        for (let step = 0; step < 7; step += 1) {
           const mid = (lo + hi) * 0.5;
           el.style.fontSize = `${mid}px`;
-          if (el.scrollHeight <= budget + 1) {
+          if (el.scrollHeight <= safeBudget) {
             chosen = mid;
             lo = mid;
           } else {
             hi = mid;
           }
         }
+        chosen = Math.floor(chosen * 2) / 2;
         el.style.fontSize = `${chosen}px`;
       }
       fittedPx.current = chosen;
       lastFitKeyRef.current = key;
       if (!trueSize && chosen < startSize - 1) onFitPx?.(Math.round(chosen));
       else onFitPx?.(null);
-    });
+    };
+    const raf = window.requestAnimationFrame(runFit);
+    if (el.parentElement && typeof ResizeObserver !== "undefined") {
+      resizeObs = new ResizeObserver(() => {
+        if (!cancelled) window.requestAnimationFrame(runFit);
+      });
+      resizeObs.observe(el.parentElement);
+    }
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(raf);
+      resizeObs?.disconnect();
     };
   }, [ready, loaded, faceTick, fitKey, maxSize, trueSize, onFitPx, style.fontFamily, style.fontStyle, style.textTransform, style.lineHeight, style.letterSpacing, specRef]);
 

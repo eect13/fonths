@@ -1,4 +1,4 @@
-//! Zero-copy asynchronous `font://` Tauri custom URI scheme protocol backed by an in-RAM LRU
+//! Direct binary `font://` Tauri custom URI scheme protocol backed by an in-RAM LRU
 //! byte cache and `rayon` background I/O pool (immediate OS handle release, zero mmap file locks).
 //!
 //! Serves local `.ttf`, `.otf`, `.ttc`, `.otc`, `.woff`, and `.woff2` files directly to WebView2
@@ -13,6 +13,7 @@ use tauri::http::{header, Request, Response, StatusCode};
 use tauri::UriSchemeResponder;
 
 const FONT_CACHE_CAPACITY: usize = 128;
+const FONT_CACHE_MAX_BYTES: usize = 256 * 1024 * 1024;
 
 struct BytesCache {
     entries: LruCache<PathBuf, Arc<Vec<u8>>>,
@@ -35,14 +36,17 @@ impl BytesCache {
         if let Some(old) = self.entries.pop(&path) {
             self.total_bytes = self.total_bytes.saturating_sub(old.len());
         }
-        while self.entries.len() >= FONT_CACHE_CAPACITY && !self.entries.is_empty() {
+        while (self.entries.len() >= FONT_CACHE_CAPACITY
+            || self.total_bytes.saturating_add(bytes.len()) > FONT_CACHE_MAX_BYTES)
+            && !self.entries.is_empty()
+        {
             if let Some((_, evicted)) = self.entries.pop_lru() {
                 self.total_bytes = self.total_bytes.saturating_sub(evicted.len());
             } else {
                 break;
             }
         }
-        self.total_bytes += bytes.len();
+        self.total_bytes = self.total_bytes.saturating_add(bytes.len());
         self.entries.put(path, bytes);
     }
 
@@ -212,11 +216,26 @@ fn read_cached_font_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn build_error(status: StatusCode, msg: &str) -> Response<Vec<u8>> {
+fn allowed_cors_origin(origin: Option<&str>) -> String {
+    if let Some(o) = origin {
+        let low = o.to_ascii_lowercase();
+        if low == "http://tauri.localhost"
+            || low == "https://tauri.localhost"
+            || low == "tauri://localhost"
+            || low.starts_with("http://127.0.0.1")
+            || low.starts_with("http://localhost")
+        {
+            return o.to_string();
+        }
+    }
+    "http://tauri.localhost".to_string()
+}
+
+fn build_error(status: StatusCode, msg: &str, cors_origin: &str) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, cors_origin)
         .body(msg.as_bytes().to_vec())
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
@@ -224,13 +243,19 @@ fn build_error(status: StatusCode, msg: &str) -> Response<Vec<u8>> {
 /// Handle an asynchronous `font://` protocol request on the `rayon` threadpool.
 pub fn handle_request(request: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let uri_path = request.uri().path().to_string();
+    let cors_origin = allowed_cors_origin(
+        request
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+    );
     rayon::spawn(move || {
         let Some(path) = decode_font_uri_path(&uri_path) else {
-            responder.respond(build_error(StatusCode::BAD_REQUEST, "invalid font path"));
+            responder.respond(build_error(StatusCode::BAD_REQUEST, "invalid font path", &cors_origin));
             return;
         };
         if !path.is_file() {
-            responder.respond(build_error(StatusCode::NOT_FOUND, "font file not found"));
+            responder.respond(build_error(StatusCode::NOT_FOUND, "font file not found", &cors_origin));
             return;
         }
         match read_cached_font_bytes(&path) {
@@ -238,14 +263,14 @@ pub fn handle_request(request: Request<Vec<u8>>, responder: UriSchemeResponder) 
                 let resp = Response::builder()
                     .status(StatusCode::OK)
                     .header(header::CONTENT_TYPE, mime_for_font(&path))
-                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, cors_origin.as_str())
                     .header(header::CACHE_CONTROL, "no-cache")
                     .body(bytes)
                     .unwrap_or_else(|_| Response::new(Vec::new()));
                 responder.respond(resp);
             }
             Err(err) => {
-                responder.respond(build_error(StatusCode::INTERNAL_SERVER_ERROR, &err));
+                responder.respond(build_error(StatusCode::INTERNAL_SERVER_ERROR, &err, &cors_origin));
             }
         }
     });

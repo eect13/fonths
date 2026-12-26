@@ -1,5 +1,6 @@
 //! Win32 Session Table engine (AddFontResourceExW / RemoveFontResourceExW, HKCU sync, Restart Manager).
 
+#[cfg(windows)]
 use super::*;
 
 #[cfg(windows)]

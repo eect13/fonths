@@ -807,13 +807,23 @@ const fontReadySubs = new Set<FontReadySub>();
 let fontListenerAttached = false;
 let fontNotifyHandle = 0;
 
+function hasLoadedFontFace(family: string): boolean {
+  const target = family.replace(/^["']|["']$/g, "").trim().toLowerCase();
+  if (!target || typeof document === "undefined" || !document.fonts) return false;
+  for (const face of document.fonts) {
+    const fam = face.family.replace(/^["']|["']$/g, "").trim().toLowerCase();
+    if (fam === target && face.status === "loaded") return true;
+  }
+  return false;
+}
+
 function flushFontReadySubs() {
   fontNotifyHandle = 0;
   if (typeof document === "undefined" || !document.fonts?.check) return;
   for (const sub of [...fontReadySubs]) {
     if (!fontReadySubs.has(sub)) continue;
     try {
-      if (document.fonts.check(`24px ${JSON.stringify(sub.family)}`, sub.probe)) {
+      if (hasLoadedFontFace(sub.family) && document.fonts.check(`24px ${JSON.stringify(sub.family)}`, sub.probe)) {
         fontReadySubs.delete(sub);
         sub.onReady();
       }
@@ -845,7 +855,7 @@ export function subscribeFontReady(family: string, probe: string, onReady: () =>
   if (typeof document === "undefined" || !document.fonts?.check) return () => {};
   const cleanProbe = probe.slice(0, 64) || " ";
   try {
-    if (document.fonts.check(`24px ${JSON.stringify(family)}`, cleanProbe)) {
+    if (hasLoadedFontFace(family) && document.fonts.check(`24px ${JSON.stringify(family)}`, cleanProbe)) {
       onReady();
       return () => {};
     }

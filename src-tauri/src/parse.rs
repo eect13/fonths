@@ -1,5 +1,5 @@
-//! Zero-copy OpenType font metadata, layout, cmap, and system-font parser powered by
-//! Google Fontations (`read-fonts`) + `memmap2` (plus WOFF1 & WOFF2 decompression).
+//! OpenType font metadata, layout, cmap, and system-font parser powered by
+//! Google Fontations (`read-fonts`) + shared-read byte buffers (plus WOFF1 & WOFF2 decompression).
 //!
 //! Replaces legacy `ttf-parser` and Windows DirectWrite COM enumeration while keeping
 //! 100% of existing Tauri command names and JSON payloads intact.
@@ -7,7 +7,6 @@
 use crate::activate;
 use crate::scanner::read_name_string;
 use flate2::read::ZlibDecoder;
-use memmap2::Mmap;
 use read_fonts::{
     tables::{
         cmap::{CmapSubtable, PlatformId},
@@ -723,6 +722,22 @@ fn index_cache() -> &'static IndexCacheMap {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+const MAX_PARSE_FONT_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Read a font file via shared-read handle and immediately release the OS handle
+/// (avoids kernel mmap locks and STATUS_IN_PAGE_ERROR if a watched file changes externally).
+fn read_shared_font_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let mut file = crate::fast_parse::open_shared_read(path).map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    if len == 0 || len > max_bytes {
+        return Err("font file size out of bounds".into());
+    }
+    let mut raw = Vec::with_capacity(len as usize);
+    file.read_to_end(&mut raw).map_err(|e| e.to_string())?;
+    drop(file);
+    Ok(raw)
+}
+
 pub fn parse_layout_for_path_cached(path: &Path) -> Result<FontLayout, String> {
     let key = path_mtime_size_key(path);
     if let Some(ref k) = key
@@ -730,14 +745,10 @@ pub fn parse_layout_for_path_cached(path: &Path) -> Result<FontLayout, String> {
             && let Some(hit) = cache.get(k) {
                 return Ok(hit.clone());
             }
-    // Zero-copy mmap + Fontations (`read-fonts`) touches only metadata pages on disk.
-    let file = crate::fast_parse::open_shared_read(path).map_err(|e| e.to_string())?;
-    let layout = if let Ok(mmap) = unsafe { Mmap::map(&file) } {
-        merge_layouts(all_faces(&mmap, |_, _, face| layout_from_face(face))?)?
-    } else if let Ok(Some(compact)) = crate::fast_parse::read_metadata_sfnt_bytes(path) {
+    let layout = if let Ok(Some(compact)) = crate::fast_parse::read_metadata_sfnt_bytes(path) {
         merge_layouts(all_faces(&compact, |_, _, face| layout_from_face(face))?)?
     } else {
-        let data = std::fs::read(path).map_err(|e| e.to_string())?;
+        let data = read_shared_font_bytes(path, MAX_PARSE_FONT_BYTES)?;
         merge_layouts(all_faces(&data, |_, _, face| layout_from_face(face))?)?
     };
     if let Some(k) = key
@@ -750,19 +761,19 @@ pub fn parse_layout_for_path_cached(path: &Path) -> Result<FontLayout, String> {
     Ok(layout)
 }
 
-/// Fast zero-copy read of `OS/2 usWeightClass` for a single font file (defaults to 400 if absent).
+/// Fast read of `OS/2 usWeightClass` for a single font file (defaults to 400 if absent).
 pub(crate) fn read_os2_weight_class(path: &Path) -> Option<u16> {
-    let file = crate::fast_parse::open_shared_read(path).ok()?;
-    if let Ok(mmap) = unsafe { Mmap::map(&file) } {
-        let fref = FileRef::new(&mmap).ok()?;
+    if let Ok(Some(compact)) = crate::fast_parse::read_metadata_sfnt_bytes(path)
+        && let Ok(fref) = FileRef::new(&compact)
+    {
         let face = match fref {
             FileRef::Font(f) => f,
             FileRef::Collection(c) => c.get(0).ok()?,
         };
         return face.os2().ok().map(|o| o.us_weight_class()).filter(|&w| w > 0);
     }
-    let compact = crate::fast_parse::read_metadata_sfnt_bytes(path).ok()??;
-    let fref = FileRef::new(&compact).ok()?;
+    let data = read_shared_font_bytes(path, MAX_PARSE_FONT_BYTES).ok()?;
+    let fref = FileRef::new(&data).ok()?;
     let face = match fref {
         FileRef::Font(f) => f,
         FileRef::Collection(c) => c.get(0).ok()?,
@@ -784,13 +795,8 @@ pub fn parse_family_cmap_blocking(app: AppHandle, family: String) -> Result<Vec<
             return Ok(hit.clone());
         }
     let path = activate::read_family_font_blocking(app, family, None)?;
-    let file = crate::fast_parse::open_shared_read(Path::new(&path)).map_err(|e| e.to_string())?;
-    let glyphs = if let Ok(mmap) = unsafe { Mmap::map(&file) } {
-        with_face(&mmap, cmap_from_face)?
-    } else {
-        let data = std::fs::read(&path).map_err(|e| e.to_string())?;
-        with_face(&data, cmap_from_face)?
-    };
+    let data = read_shared_font_bytes(Path::new(&path), MAX_PARSE_FONT_BYTES)?;
+    let glyphs = with_face(&data, cmap_from_face)?;
     if let Ok(mut cache) = cmap_cache().lock() {
         if cache.len() >= 128 {
             cache.clear();
@@ -816,13 +822,8 @@ pub fn parse_font_cmap_path_blocking(path: String) -> Result<Vec<CmapGlyph>, Str
     {
         return Ok(hit.clone());
     }
-    let file = crate::fast_parse::open_shared_read(p).map_err(|e| e.to_string())?;
-    let glyphs = if let Ok(mmap) = unsafe { Mmap::map(&file) } {
-        with_face(&mmap, cmap_from_face)?
-    } else {
-        let data = std::fs::read(p).map_err(|e| e.to_string())?;
-        with_face(&data, cmap_from_face)?
-    };
+    let data = read_shared_font_bytes(p, MAX_PARSE_FONT_BYTES)?;
+    let glyphs = with_face(&data, cmap_from_face)?;
     if let Some(k) = key
         && let Ok(mut cache) = cmap_cache().lock()
     {
@@ -1062,7 +1063,6 @@ fn index_one_path(path: &Path) -> Result<Vec<FontIndexOut>, String> {
         .unwrap_or("font.ttf")
         .to_string();
     let path_s = path.to_string_lossy().into_owned();
-    let file = crate::fast_parse::open_shared_read(path).map_err(|e| e.to_string())?;
 
     let build_face = |index: u32, total: usize, face: &FontRef<'_>, checksum: &str| {
         let (family, full_name) = face_installed_names(face);
@@ -1095,14 +1095,9 @@ fn index_one_path(path: &Path) -> Result<Vec<FontIndexOut>, String> {
         }
     };
 
-    let out = if let Ok(mmap) = unsafe { Mmap::map(&file) } {
-        let checksum = hex_sha256(&mmap);
-        all_faces(&mmap, |index, total, face| build_face(index, total, face, &checksum))?
-    } else {
-        let data = std::fs::read(path).map_err(|e| e.to_string())?;
-        let checksum = hex_sha256(&data);
-        all_faces(&data, |index, total, face| build_face(index, total, face, &checksum))?
-    };
+    let data = read_shared_font_bytes(path, MAX_PARSE_FONT_BYTES)?;
+    let checksum = hex_sha256(&data);
+    let out = all_faces(&data, |index, total, face| build_face(index, total, face, &checksum))?;
 
     if let Some(k) = cache_key
         && let Ok(mut cache) = index_cache().lock() {
@@ -1115,7 +1110,7 @@ fn index_one_path(path: &Path) -> Result<Vec<FontIndexOut>, String> {
 }
 
 /// Watch-folder / 20k local: parse on disk in parallel std::thread::scope worker threads,
-/// zero-copy via memmap2 + read-fonts. Do not rayon without a profiler — stdlib threads cap at 8 workers.
+/// via shared-read handles + read-fonts (no persistent mmap locks). Do not rayon without a profiler — stdlib threads cap at 8 workers.
 #[tauri::command]
 pub async fn index_font_paths(paths: Vec<String>) -> Result<Vec<FontIndexOut>, String> {
     tauri::async_runtime::spawn_blocking(move || index_font_paths_blocking(paths))
@@ -1281,10 +1276,7 @@ fn parse_system_font_file(path: &Path) -> Vec<SystemFontOut> {
     if meta.len() < 256 || meta.len() > 32 * 1024 * 1024 {
         return Vec::new();
     }
-    let Ok(file) = crate::fast_parse::open_shared_read(path) else {
-        return Vec::new();
-    };
-    let Ok(mmap) = (unsafe { Mmap::map(&file) }) else {
+    let Ok(data) = read_shared_font_bytes(path, 32 * 1024 * 1024) else {
         return Vec::new();
     };
     let file_name = path
@@ -1294,7 +1286,7 @@ fn parse_system_font_file(path: &Path) -> Vec<SystemFontOut> {
         .to_string();
     let path_s = path.to_string_lossy().into_owned();
 
-    let Ok(faces) = all_faces(&mmap, |_, _, face| {
+    let Ok(faces) = all_faces(&data, |_, _, face| {
         let (family, full) = face_installed_names(face);
         let italic = is_italic_face_or_file(face, &file_name);
         let variable = is_variable_face(face);

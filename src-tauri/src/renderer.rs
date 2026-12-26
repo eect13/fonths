@@ -13,9 +13,12 @@
 
 use harfrust::{Buffer, Direction, Feature, ShapeOptions, ShaperFont};
 use lru::LruCache;
+#[cfg(windows)]
 use memmap2::Mmap;
+#[cfg(windows)]
+use read_fonts::model::Blob;
 use read_fonts::{
-    model::{glyph::outline::PathSink, Blob, Font as FontationsFont, Source},
+    model::{glyph::outline::PathSink, Font as FontationsFont, Source},
     types::{GlyphId, Tag},
     FileRef, TableProvider,
 };
@@ -25,7 +28,9 @@ use std::io::Read;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+#[cfg(windows)]
+use std::sync::Arc;
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 use tauri::State;
@@ -33,6 +38,7 @@ use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Transform};
 use tokio::sync::oneshot;
 
 const FONT_CACHE_CAPACITY: usize = 128;
+const FONT_CACHE_MAX_BYTES: usize = 384 * 1024 * 1024;
 const STYLE_CACHE_CAPACITY: usize = 2048;
 const MAX_CANVAS_DIM: i32 = 4096;
 /// Horizontal shear used for synthetic oblique when a family ships no italic face.
@@ -299,13 +305,15 @@ fn face_style_from_bytes(bytes: &[u8]) -> Option<FaceStyle> {
 }
 
 fn read_face_style(path: &str) -> Option<FaceStyle> {
-    let file = crate::fast_parse::open_shared_read(Path::new(path)).ok()?;
-    if file.metadata().ok()?.len() < 12 {
+    let mut file = crate::fast_parse::open_shared_read(Path::new(path)).ok()?;
+    let len = file.metadata().ok()?.len();
+    if !(12..=128 * 1024 * 1024).contains(&len) {
         return None;
     }
-    // SAFETY: read-only map of an on-disk font file opened with FILE_SHARE_DELETE; only immutable reads are performed.
-    let mmap = unsafe { Mmap::map(&file) }.ok()?;
-    face_style_from_bytes(&mmap)
+    let mut raw = Vec::with_capacity(len as usize);
+    file.read_to_end(&mut raw).ok()?;
+    drop(file);
+    face_style_from_bytes(&raw)
 }
 
 /// Outcome of matching a requested weight/italic against a family's files.
@@ -489,6 +497,7 @@ fn first_strong_is_rtl(text: &str) -> bool {
 }
 
 fn load_system_fallback_fonts() -> Vec<FontationsFont> {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut out = Vec::new();
     #[cfg(windows)]
     {
@@ -870,7 +879,10 @@ impl Worker {
         if let Some((_, old_len)) = self.fonts.pop(path) {
             self.fonts_bytes = self.fonts_bytes.saturating_sub(old_len);
         }
-        while self.fonts.len() >= self.fonts.cap().get() && !self.fonts.is_empty() {
+        while (self.fonts.len() >= self.fonts.cap().get()
+            || self.fonts_bytes.saturating_add(byte_len) > FONT_CACHE_MAX_BYTES)
+            && !self.fonts.is_empty()
+        {
             if let Some((_, (_, evicted_len))) = self.fonts.pop_lru() {
                 self.fonts_bytes = self.fonts_bytes.saturating_sub(evicted_len);
             } else {

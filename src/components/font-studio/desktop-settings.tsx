@@ -71,8 +71,20 @@ import { docsCancelToastAction } from "@/lib/fonts/docs-cancel-toast-action";
 import { exportLibraryBackup, importLibraryBackup } from "@/lib/fonts/backup";
 import { formatBytes } from "@/lib/fonts/hash";
 import { useFontStore } from "@/lib/fonts/store";
+import { APP_VERSION } from "@/version";
 import { toast } from "sonner";
 import { useUiDensity, type UiDensity } from "@/lib/ui-density";
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
 
 export function DesktopSettings() {
   const prefs = useFontStore((s) => s.desktopPrefs);
@@ -101,6 +113,53 @@ export function DesktopSettings() {
   const [verifyReport, setVerifyReport] = useState<GoogleIntegrityReport | null>(null);
   const [purgingNonGoogle, setPurgingNonGoogle] = useState(false);
   const [purgePreview, setPurgePreview] = useState<PurgeNonGoogleResult | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateResult, setUpdateResult] = useState<{
+    status: "up-to-date" | "available" | "error";
+    latestVersion?: string;
+    url?: string;
+    message: string;
+  } | null>(null);
+
+  const handleCheckUpdates = useCallback(async () => {
+    setCheckingUpdates(true);
+    try {
+      const res = await fetch("https://api.github.com/repos/eect13/fonths/releases/latest", {
+        headers: { Accept: "application/vnd.github+json" },
+      });
+      if (!res.ok) throw new Error(`GitHub returned ${res.status}`);
+      const data = (await res.json()) as { tag_name?: string; html_url?: string };
+      const tag = String(data.tag_name ?? "").trim();
+      const latest = tag.replace(/^v/i, "");
+      if (!latest) throw new Error("Missing release tag");
+      const rawUrl = String(data.html_url ?? "");
+      const safeUrl = rawUrl.startsWith("https://github.com/eect13/fonths/")
+        ? rawUrl
+        : "https://github.com/eect13/fonths/releases/latest";
+      if (compareSemver(latest, APP_VERSION) > 0) {
+        setUpdateResult({
+          status: "available",
+          latestVersion: latest,
+          url: safeUrl,
+          message: `Update available: v${latest} (current ${APP_VERSION})`,
+        });
+      } else {
+        setUpdateResult({
+          status: "up-to-date",
+          latestVersion: latest,
+          url: safeUrl,
+          message: `Up to date (${APP_VERSION})`,
+        });
+      }
+    } catch {
+      setUpdateResult({
+        status: "error",
+        message: "Could not reach GitHub Releases to check for updates.",
+      });
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, []);
 
   const {
     closeToTray,
@@ -1113,6 +1172,46 @@ export function DesktopSettings() {
                   Running with Administrator privileges (Windows UIPI blocks drag-and-drop from non-elevated Explorer windows — use Add fonts or Watched Folders).
                 </p>
               ) : null}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+                <div className="text-xs text-muted-foreground" data-testid="settings-update-status">
+                  {updateResult ? (
+                    updateResult.status === "available" && updateResult.url ? (
+                      <a
+                        href={updateResult.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-emerald-500 underline underline-offset-2"
+                      >
+                        {updateResult.message}
+                      </a>
+                    ) : (
+                      <span
+                        className={
+                          updateResult.status === "up-to-date"
+                            ? "text-emerald-500"
+                            : "text-amber-500"
+                        }
+                      >
+                        {updateResult.message}
+                      </span>
+                    )
+                  ) : (
+                    <span>Current version: {APP_VERSION}</span>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-[11px]"
+                  disabled={checkingUpdates}
+                  data-testid="settings-check-updates-btn"
+                  onClick={() => void handleCheckUpdates()}
+                >
+                  <RefreshCw className={`size-3 mr-1 ${checkingUpdates ? "animate-spin" : ""}`} />
+                  {checkingUpdates ? "Checking…" : "Check for updates"}
+                </Button>
+              </div>
             </div>
           </TabsContent>
         </Tabs>
