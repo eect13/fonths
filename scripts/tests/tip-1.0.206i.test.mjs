@@ -110,11 +110,11 @@ test("P1 RUNTIME: catalog remaining === activateQueueIds.length on fixture", () 
   const queue = activateQueueIds(ids, state);
   const remaining = catalogMenuRemaining(fonts, state);
   assert.equal(remaining, queue.length);
-  assert.deepEqual(queue.sort(), ["g:nunito", "g:ok"].sort());
-  // Filter path (Google-only style)
+  assert.deepEqual(queue.sort(), ["g:gidugu", "g:nunito", "g:ok"].sort());
+  // Filter path (Google-only style): Gidugu is queued under try-Add-first unless already Settled
   const onlyOk = catalogMenuRemaining(fonts, state, (f) => f.id === "g:ok" || f.id === "g:gidugu");
   assert.equal(onlyOk, activateQueueIds(["g:ok", "g:gidugu"], state).length);
-  assert.equal(onlyOk, 1);
+  assert.equal(onlyOk, 2);
 });
 
 test("P1 pendingDeactivate aligned — not counted as remaining", () => {
@@ -142,12 +142,15 @@ test("docs mark 206i; session restore prefer landed 206l (not soft-deferred)", (
 
 test("no reopen: Live=Add>0 / Gidugu-hard / Soft Retry / modal wave0 / Google↔FS / finish toast", () => {
   assert.match(activateRs, /KNOWN_GDI_SESSION_INCAPABLE/);
-  const hard = activateRs.slice(
-    activateRs.indexOf("const KNOWN_GDI_SESSION_INCAPABLE"),
-    activateRs.indexOf("const KNOWN_GDI_SESSION_INCAPABLE") + 500,
-  );
-  assert.match(hard, /Gidugu/);
-  assert.doesNotMatch(hard, /Noto Color Emoji|Noto Emoji/);
+  const hardStart = activateRs.indexOf("const KNOWN_GDI_SESSION_INCAPABLE");
+  const hardEnd = activateRs.indexOf("fn known_gdi_incapable_entry", hardStart);
+  assert.match(activateRs.slice(hardStart, hardEnd), /=\s*&\[\];/);
+  const softStart = activateRs.indexOf("const SOFT_GDI_TRY_ADD_FIRST");
+  const softEnd = activateRs.indexOf("fn soft_gdi_try_add_entry", softStart);
+  const soft = activateRs.slice(softStart, softEnd);
+  assert.match(soft, /Gidugu/);
+  assert.match(soft, /Noto Color Emoji/);
+  assert.match(soft, /Noto Emoji/);
   assert.match(activateRs, /\.settled-add-zero/);
   assert.match(activateToggle, /splitPreferRemainder/);
   assert.match(confirmDlg, /Abort/);

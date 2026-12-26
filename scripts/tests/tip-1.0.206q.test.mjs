@@ -166,10 +166,9 @@ test("5. Hard-GDI SoT shared — activate-queue uses gdi-incapable (no lone gidu
   assert.doesNotMatch(activateQueueSrc, /===\s*["']gidugu["']/);
   assert.doesNotMatch(activateQueueSrc, /function isHardGdiIncapable/);
   // Runtime parity: SoT is Gidugu only; soft emoji not hard
-  assert.equal(KNOWN_GDI_SESSION_INCAPABLE.length, 1);
-  assert.equal(KNOWN_GDI_SESSION_INCAPABLE[0].family, "Gidugu");
-  assert.equal(isKnownGdiSessionIncapable("Gidugu"), true);
-  assert.equal(isKnownGdiSessionIncapable("gidugu"), true);
+  assert.equal(KNOWN_GDI_SESSION_INCAPABLE.length, 0);
+  assert.equal(isKnownGdiSessionIncapable("Gidugu"), false);
+  assert.equal(isKnownGdiSessionIncapable("gidugu"), false);
   assert.equal(isKnownGdiSessionIncapable("Noto Color Emoji"), false);
   assert.equal(isKnownGdiSessionIncapable("Noto Emoji"), false);
   // Queue filter uses SoT — Gidugu skipped, soft emoji not hard-skipped by family alone
@@ -185,16 +184,20 @@ test("5. Hard-GDI SoT shared — activate-queue uses gdi-incapable (no lone gidu
       { id: "n1", family: "Nunito", source: "google" },
     ],
   };
-  assert.deepEqual(activateQueueIds(["g1", "e1", "n1"], state), ["e1", "n1"]);
+  assert.deepEqual(activateQueueIds(["g1", "e1", "n1"], state), ["g1", "e1", "n1"]);
 });
 
 test("standing locks: Live=Add>0 / Gidugu-hard / soft emoji / no parallel Add / Google↔FS", () => {
   assert.match(activateRs, /KNOWN_GDI_SESSION_INCAPABLE/);
   const hardStart = activateRs.indexOf("const KNOWN_GDI_SESSION_INCAPABLE");
-  assert.ok(hardStart >= 0);
-  const hard = activateRs.slice(hardStart, hardStart + 500);
-  assert.match(hard, /Gidugu/);
-  assert.doesNotMatch(hard, /Noto Color Emoji|Noto Emoji/);
+  const hardEnd = activateRs.indexOf("fn known_gdi_incapable_entry", hardStart);
+  assert.match(activateRs.slice(hardStart, hardEnd), /=\s*&\[\];/);
+  const softStart = activateRs.indexOf("const SOFT_GDI_TRY_ADD_FIRST");
+  const softEnd = activateRs.indexOf("fn soft_gdi_try_add_entry", softStart);
+  const soft = activateRs.slice(softStart, softEnd);
+  assert.match(soft, /Gidugu/);
+  assert.match(soft, /Noto Color Emoji/);
+  assert.match(soft, /Noto Emoji/);
   assert.match(gdiMirror, /SOFT_GDI_TRY_ADD_FIRST/);
   assert.match(activateRs, /\.settled-add-zero/);
   assert.doesNotMatch(activateToggle, /Worker|Atomics|parallelAdd|FR_PRIVATE/);

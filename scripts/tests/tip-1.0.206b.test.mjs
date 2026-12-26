@@ -47,13 +47,12 @@ test("activateSet + setActivatedMany skip isKnownGdiSessionIncapable", () => {
   assert.match(many, /isKnownGdiSessionIncapable/);
 });
 
-test("applyDiskStatusHonesty re-merges allowlist seed", () => {
-  assert.match(store, /KNOWN_GDI_SESSION_INCAPABLE/);
+test("applyDiskStatusHonesty tracks real Scan rows without blind hard-seeds", () => {
   const start = store.indexOf("applyDiskStatusHonesty: (rows) =>");
   assert.ok(start >= 0, "implementation applyDiskStatusHonesty");
   const body = store.slice(start, start + 1100);
-  assert.match(body, /for \(const e of KNOWN_GDI_SESSION_INCAPABLE\)/);
-  assert.match(body, /settledNames\.push\(e\.family\)/);
+  assert.match(body, /if \(row\.settled\) settledNames\.push/);
+  assert.doesNotMatch(body, /for \(const e of KNOWN_GDI_SESSION_INCAPABLE\)/);
 });
 
 test("mirror hard allowlist Gidugu; soft emoji separate; Rust boot seed kept", () => {

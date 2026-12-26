@@ -1551,7 +1551,7 @@ fn register_intact_family_pass(
         let fast_dir = fast_resume
             && dir_is_complete(&dir)
             && !gfsource::dir_is_web_build(&dir)
-            && !family_known_gdi_session_incapable(family);
+            && !family_may_settle_add_zero(family);
         let mut files = Vec::new();
         walk_font_files(&dir, &mut files);
         sort_faces_var_first(&mut files);
@@ -1587,7 +1587,7 @@ fn register_intact_family_pass(
                     }
                     // Allow compat-outline sidecars for soft emoji families (Noto Emoji / Noto Color Emoji)
                     // when their VF returned Add=0 so Windows GDI can load the compatible outline face live.
-                    if is_compat_sidecar_filename(name) && !family_soft_try_add_then_settle(family) {
+                    if is_compat_sidecar_filename(name) && !is_emoji_session_family(family) {
                         continue;
                     }
                 }
@@ -1660,6 +1660,9 @@ fn soft_emoji_full_face_ok(dir: &Path, family: &str) -> bool {
     if !family_soft_try_add_then_settle(family) {
         return true;
     }
+    if family.trim().eq_ignore_ascii_case("gidugu") {
+        return dir_has_intact(dir) && !dir_has_undersized_google_static(dir, family);
+    }
     let mut files = Vec::new();
     walk_font_files(dir, &mut files);
     // Soft emoji (color + outline): never settle a latin/CSS stub as "works".
@@ -1671,6 +1674,9 @@ fn soft_emoji_full_face_ok(dir: &Path, family: &str) -> bool {
 fn stamp_soft_settle_dir_after_add_zero(dir: &Path, family: &str) {
     if !family_soft_try_add_then_settle(family) {
         return;
+    }
+    if family_may_have_undersized_google_statics(family) {
+        let _ = purge_known_incapable_fontsource_remnants(dir, family);
     }
     if !dir_has_intact(dir) {
         return;
@@ -2851,15 +2857,11 @@ struct KnownGdiIncapableEntry {
     subsets: &'static [&'static str],
 }
 
-/// Hard allowlist only: true Add=0 class (Gidugu). Seed Settled + early-skip + Activate All skip.
-/// Soft emoji (`SOFT_GDI_TRY_ADD_FIRST`) try Add first; Settled only after Add=0 — never hard-skip.
-const KNOWN_GDI_SESSION_INCAPABLE: &[KnownGdiIncapableEntry] = &[
-    KnownGdiIncapableEntry {
-        family: "Gidugu",
-        fs_slug: Some("gidugu"),
-        subsets: &["telugu", "latin"],
-    },
-];
+/// Hard allowlist: intentionally empty — no font is permanently blind-skipped before
+/// calling `AddFontResourceExW`. Known Add=0 families (`Gidugu`, `Noto Color Emoji`,
+/// `Noto Emoji`) live in `SOFT_GDI_TRY_ADD_FIRST` so they try Add first and only settle
+/// calmly with `.settled-add-zero` provenance once `AddFontResourceExW == 0`.
+const KNOWN_GDI_SESSION_INCAPABLE: &[KnownGdiIncapableEntry] = &[];
 
 fn known_gdi_incapable_entry(family: &str) -> Option<&'static KnownGdiIncapableEntry> {
     let key = family.trim();
@@ -2875,9 +2877,15 @@ fn family_known_gdi_session_incapable(family: &str) -> bool {
     known_gdi_incapable_entry(family).is_some()
 }
 
-/// Soft emoji allowlist — try Add first; Settled only after Add=0.
-/// Mirror of TS `SOFT_GDI_TRY_ADD_FIRST` (same shape as hard table). Tip tests assert parity.
+/// Try-Add-first allowlist — every family tries `AddFontResourceExW` first and settles
+/// calmly with `.settled-add-zero` provenance only after `Add == 0` (never permanently pre-skipped).
+/// Mirror of TS `SOFT_GDI_TRY_ADD_FIRST` (exact same names + order).
 const SOFT_GDI_TRY_ADD_FIRST: &[KnownGdiIncapableEntry] = &[
+    KnownGdiIncapableEntry {
+        family: "Gidugu",
+        fs_slug: Some("gidugu"),
+        subsets: &["telugu", "latin"],
+    },
     KnownGdiIncapableEntry {
         family: "Noto Color Emoji",
         fs_slug: Some("noto-color-emoji"),
@@ -2912,7 +2920,7 @@ fn family_may_settle_add_zero(family: &str) -> bool {
 
 #[cfg_attr(not(test), allow(dead_code))]
 fn fontsource_gdi_offer_slug(family: &str) -> String {
-    match known_gdi_incapable_entry(family) {
+    match known_gdi_incapable_entry(family).or_else(|| soft_gdi_try_add_entry(family)) {
         Some(e) => e
             .fs_slug
             .map(|s| s.to_string())
@@ -2925,6 +2933,7 @@ const DEFAULT_FONTSOURCE_GDI_SUBSETS: &[&str] = &["latin"];
 
 fn fontsource_gdi_offer_subsets(family: &str) -> &'static [&'static str] {
     known_gdi_incapable_entry(family)
+        .or_else(|| soft_gdi_try_add_entry(family))
         .map(|e| e.subsets)
         .unwrap_or(DEFAULT_FONTSOURCE_GDI_SUBSETS)
 }
@@ -5436,8 +5445,7 @@ fn family_may_have_tiny_cjk_statics(family: &str) -> bool {
 /// Non-CJK official Google families known to land latin-subset / undersized remnants
 /// (Gidugu ~38KB vs full ~461KB). Allowlist only — never expand to all Google.
 fn family_may_have_undersized_google_statics(family: &str) -> bool {
-    // Same allowlist as Settled / early-skip (not a second Gidugu hardcode).
-    family_known_gdi_session_incapable(family)
+    family.trim().eq_ignore_ascii_case("gidugu")
 }
 
 /// Intact SFNT but tiny → almost certainly a latin-subset / undersized remnant.
@@ -5569,7 +5577,7 @@ fn dir_has_undersized_google_static(dir: &Path, family: &str) -> bool {
     if !is_official_google_family(family) {
         return false;
     }
-    if family_soft_try_add_then_settle(family) && soft_emoji_full_face_ok(dir, family) {
+    if is_emoji_session_family(family) && soft_emoji_full_face_ok(dir, family) {
         return false;
     }
     let slug = slug_family(family);
@@ -5958,8 +5966,9 @@ fn install_compat_pack(client: &reqwest::blocking::Client, root: &Path, family: 
 }
 
 fn is_emoji_session_family(family: &str) -> bool {
-    // Single source with `SOFT_GDI_TRY_ADD_FIRST` (mirrored in TS).
-    soft_gdi_try_add_entry(family).is_some()
+    // Emoji subset of `SOFT_GDI_TRY_ADD_FIRST` — never misclassify non-emoji faces like Gidugu.
+    soft_gdi_try_add_entry(family)
+        .is_some_and(|e| e.family.to_ascii_lowercase().contains("emoji"))
 }
 
 /// Noto Color Emoji only — multi-MB upstream color TTF; never Google CSS latin stubs.
@@ -6595,7 +6604,9 @@ fn fontsource_face_filename(slug: &str, subset: &str, weight: u16, style: &str) 
 /// legacy `try_fontsource_gdi_offer` (subset label "latin" → google-shaped dest). Keeps
 /// full-size Google TTFs so early-skip / Settled can succeed.
 fn purge_known_incapable_fontsource_remnants(dir: &Path, family: &str) -> usize {
-    if !family_known_gdi_session_incapable(family) {
+    if !family_known_gdi_session_incapable(family)
+        && !family_may_have_undersized_google_statics(family)
+    {
         return 0;
     }
     let slug = slug_family(family);
@@ -6847,12 +6858,39 @@ fn family_settled_add_zero_marker(dir: &Path) -> PathBuf {
     dir.join(".settled-add-zero")
 }
 
+fn dir_font_fingerprint(dir: &Path) -> String {
+    let mut files = Vec::new();
+    walk_font_files(dir, &mut files);
+    let mut count = 0usize;
+    let mut total_bytes = 0u64;
+    for p in files {
+        if let Ok(m) = fs::metadata(&p) {
+            count += 1;
+            total_bytes = total_bytes.saturating_add(m.len());
+        }
+    }
+    format!("{count}:{total_bytes}")
+}
+
 fn dir_has_settled_add_zero_provenance(dir: &Path) -> bool {
-    family_settled_add_zero_marker(dir).is_file()
+    let Ok(body) = fs::read_to_string(family_settled_add_zero_marker(dir)) else {
+        return false;
+    };
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Legacy bare "1" marker: still honored if dir has intact files.
+    if trimmed == "1" {
+        return dir_has_intact(dir);
+    }
+    // Fingerprint marker ("count:bytes"): automatically invalidates if Google CDN ships an updated font file.
+    trimmed == dir_font_fingerprint(dir)
 }
 
 fn stamp_settled_add_zero_provenance(dir: &Path) {
-    let _ = fs::write(family_settled_add_zero_marker(dir), b"1");
+    let fp = dir_font_fingerprint(dir);
+    write_marker_if_changed(&family_settled_add_zero_marker(dir), &fp);
 }
 
 fn clear_settled_add_zero_provenance(dir: &Path) {
@@ -7247,7 +7285,7 @@ fn family_dir_is_ready_with_mode(dir: &Path, family: &str, fast_resume: bool) ->
     if (fast_resume || scan_index_cached_dir_ready(dir))
         && dir_is_complete(dir)
         && !gfsource::dir_is_web_build(dir)
-        && !family_known_gdi_session_incapable(family)
+        && !family_may_settle_add_zero(family)
     {
         return dir_has_font_file_fast(dir);
     }

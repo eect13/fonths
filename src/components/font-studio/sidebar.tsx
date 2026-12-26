@@ -240,15 +240,20 @@ export function Sidebar({
   const settledFamilies = useFontStore((s) => s.settledFamilies);
   const diskFamilySet = useFontStore((s) => s.diskFamilySet);
   const sessionSettledSet = useFontStore((s) => s.sessionSettledSet);
-  const settledCount = useMemo(
-    () => visibleSettledFamilies(settledFamilies, diskFamilySet, sessionSettledSet).length,
+  const query = useFontStore((s) => s.query);
+  const setQuery = useFontStore((s) => s.setQuery);
+  const settledList = useMemo(
+    () => visibleSettledFamilies(settledFamilies, diskFamilySet, sessionSettledSet),
     [settledFamilies, diskFamilySet, sessionSettledSet],
   );
+  const settledCount = settledList.length;
+  const settledSummary = settledList.length
+    ? `Settled (${settledList.length}): ${settledList.slice(0, 8).join(", ")}${settledList.length > 8 ? ` +${settledList.length - 8} more` : ""} — click to filter`
+    : "No settled (Add=0) families";
   const diskCount = useFontStore((s) => s.diskFamilies.length);
   const favorites = useFontStore((s) => s.favorites);
   const collections = useFontStore((s) => s.collections);
   const customTags = useFontStore((s) => s.customTags);
-  const query = useFontStore((s) => s.query);
   const deferredQuery = useDeferredValue(query);
   const [styleOpen, setStyleOpen] = useState(true);
   const [licenseOpen, setLicenseOpen] = useState(false);
@@ -364,8 +369,25 @@ export function Sidebar({
               menu={<ActivatedDeactivateMenuItem />}
             />
             <p className="px-2.5 pb-1 text-[10px] tabular-nums text-muted-foreground">
-              Live {counts.activated.toLocaleString()} · Settled {settledCount.toLocaleString()} · Google{" "}
-              {counts.gfonts.toLocaleString()} · Disk {diskCount.toLocaleString()}
+              Live {counts.activated.toLocaleString()} ·{" "}
+              {settledCount > 0 ? (
+                <button
+                  type="button"
+                  data-testid="sidebar-settled-btn"
+                  title={settledSummary}
+                  className="underline decoration-dotted underline-offset-2 hover:text-foreground"
+                  onClick={() => {
+                    setScope("all");
+                    setFacet("");
+                    setQuery("status:settled");
+                  }}
+                >
+                  Settled {settledCount.toLocaleString()}
+                </button>
+              ) : (
+                <span>Settled 0</span>
+              )}{" "}
+              · Google {counts.gfonts.toLocaleString()} · Disk {diskCount.toLocaleString()}
             </p>
             <SidebarRow
               active={scope === "favorites"}

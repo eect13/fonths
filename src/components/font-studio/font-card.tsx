@@ -26,6 +26,7 @@ import { arabicPreviewLines } from "@/lib/fonts/arabic-preview";
 import { ArabicPreviewText } from "./arabic-preview-text";
 import { noteFamilyVisible } from "@/lib/fonts/visible-families";
 import { isKnownGdiSessionIncapable, isSoftGdiTryAddFirst } from "@/lib/fonts/gdi-incapable";
+import { isFamilyVisiblySettled } from "@/lib/fonts/settled-visibility";
 import { softSettledRetryAlreadyTried, useFontStore } from "@/lib/fonts/store";
 import { useLiveAxes } from "@/lib/fonts/live-axes";
 import type { FontRecord, PreviewSettings } from "@/lib/fonts/types";
@@ -296,7 +297,9 @@ export const FontCard = memo(function FontCard({
   const activated = useFontStore((s) => s.activatedSet.has(font.id));
   const famKey = font.family.trim().toLowerCase();
   const onDisk = useFontStore((s) => font.source === "google" && s.diskFamilySet.has(famKey));
-  const settledInStore = useFontStore((s) => s.settledFamilySet.has(famKey));
+  const settledInStore = useFontStore((s) =>
+    isFamilyVisiblySettled(font.family, s.settledFamilySet, s.diskFamilySet, s.sessionSettledSet),
+  );
   const hardIncapable = isKnownGdiSessionIncapable(font.family);
   const settled = settledInStore && !activated;
   const softSettled = settled && isSoftGdiTryAddFirst(font.family);

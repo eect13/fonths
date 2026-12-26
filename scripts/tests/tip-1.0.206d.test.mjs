@@ -61,9 +61,8 @@ test("P1 applyDiskStatusHonesty seeds soft Settled from Scan rows only", () => {
   assert.ok(start >= 0);
   const body = store.slice(start, start + 1200);
   assert.match(body, /if \(row\.settled\) settledNames\.push/);
-  assert.match(body, /for \(const e of KNOWN_GDI_SESSION_INCAPABLE\)/);
+  assert.doesNotMatch(body, /for \(const e of KNOWN_GDI_SESSION_INCAPABLE\)/);
   assert.doesNotMatch(body, /SOFT_GDI_TRY_ADD_FIRST/);
-  assert.match(body, /Soft emoji Settled comes from Scan rows/);
 });
 
 test("P1 soft allowlist TS↔Rust exact parity (not string-presence only)", () => {
@@ -78,9 +77,9 @@ test("P1 soft allowlist TS↔Rust exact parity (not string-presence only)", () =
     "const SOFT_GDI_TRY_ADD_FIRST: &[KnownGdiIncapableEntry]",
     "fn soft_gdi_try_add_entry",
   );
-  assert.deepEqual(tsSoft, ["Noto Color Emoji", "Noto Emoji"]);
+  assert.deepEqual(tsSoft, ["Gidugu", "Noto Color Emoji", "Noto Emoji"]);
   assert.deepEqual(rsSoft, tsSoft);
-  assert.deepEqual(rsSoft, ["Noto Color Emoji", "Noto Emoji"]);
+  assert.deepEqual(rsSoft, ["Gidugu", "Noto Color Emoji", "Noto Emoji"]);
 
   const tsHard = tableFamilies(
     gdiMirror,
@@ -92,7 +91,7 @@ test("P1 soft allowlist TS↔Rust exact parity (not string-presence only)", () =
     "const KNOWN_GDI_SESSION_INCAPABLE: &[KnownGdiIncapableEntry]",
     "fn known_gdi_incapable_entry",
   );
-  assert.deepEqual(tsHard, ["Gidugu"]);
+  assert.deepEqual(tsHard, []);
   assert.deepEqual(rsHard, tsHard);
 
   assert.match(activateRs, /fn is_emoji_session_family/);

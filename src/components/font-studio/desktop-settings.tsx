@@ -70,7 +70,7 @@ import {
 import { docsCancelToastAction } from "@/lib/fonts/docs-cancel-toast-action";
 import { exportLibraryBackup, importLibraryBackup } from "@/lib/fonts/backup";
 import { formatBytes } from "@/lib/fonts/hash";
-import { useFontStore } from "@/lib/fonts/store";
+import { useFontStore, visibleSettledFamilies } from "@/lib/fonts/store";
 import { APP_VERSION } from "@/version";
 import { toast } from "sonner";
 import { useUiDensity, type UiDensity } from "@/lib/ui-density";
@@ -93,6 +93,10 @@ export function DesktopSettings() {
   const googleCount = useFontStore((s) => s.googleFonts.length);
   const uploadCount = useFontStore((s) => s.localFonts.length);
   const diskCount = useFontStore((s) => s.diskFamilies.length);
+  const settledFamilies = useFontStore((s) => s.settledFamilies);
+  const diskFamilySet = useFontStore((s) => s.diskFamilySet);
+  const sessionSettledSet = useFontStore((s) => s.sessionSettledSet);
+  const visibleSettled = visibleSettledFamilies(settledFamilies, diskFamilySet, sessionSettledSet);
   const offlineWatchIds = useFontStore((s) => s.offlineWatchIds);
   const diskHealth = useFontStore((s) => s.diskHealth);
   const { density, setDensity } = useUiDensity();
@@ -1107,6 +1111,20 @@ export function DesktopSettings() {
                   <span className="font-mono text-foreground">
                     {diagnostics?.startupTaskStatus ?? (prefs.startWithWindows ? "enabled" : "none")}
                   </span>
+                </div>
+                <div className="col-span-2 sm:col-span-3" data-testid="diagnostics-settled-row">
+                  Settled (Add=0):{" "}
+                  <span className="font-mono text-foreground tabular-nums">
+                    {visibleSettled.length.toLocaleString()}
+                  </span>
+                  {visibleSettled.length > 0 ? (
+                    <span className="ml-1.5 text-muted-foreground">
+                      ({visibleSettled.slice(0, 6).join(", ")}
+                      {visibleSettled.length > 6 ? ` +${visibleSettled.length - 6} more` : ""})
+                    </span>
+                  ) : (
+                    <span className="ml-1.5 text-muted-foreground">(none)</span>
+                  )}
                 </div>
                 <div className="col-span-2 sm:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-0.5">
                   <div>

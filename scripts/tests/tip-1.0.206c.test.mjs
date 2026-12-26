@@ -24,11 +24,11 @@ test("206c keeps ProductVersion 1.0.206 (amend-style like 206b)", () => {
   assert.match(version, /APP_VERSION\s*=\s*"\d+\.\d+\.\d+"/);
 });
 
-test("hard allowlist is Gidugu only — emoji NOT hard-skipped", () => {
+test("unified try-Add-first: hard allowlist empty, Gidugu + emoji in SOFT_GDI_TRY_ADD_FIRST", () => {
   assert.match(gdiMirror, /family:\s*"Gidugu"/);
   assert.doesNotMatch(
     gdiMirror.slice(gdiMirror.indexOf("KNOWN_GDI_SESSION_INCAPABLE"), gdiMirror.indexOf("SOFT_GDI_TRY_ADD_FIRST")),
-    /Noto Color Emoji|Noto Emoji/,
+    /Gidugu|Noto Color Emoji|Noto Emoji/,
   );
   assert.match(gdiMirror, /SOFT_GDI_TRY_ADD_FIRST/);
   assert.match(gdiMirror, /Noto Color Emoji/);
@@ -36,9 +36,15 @@ test("hard allowlist is Gidugu only — emoji NOT hard-skipped", () => {
   assert.match(gdiMirror, /isSoftGdiTryAddFirst/);
 
   const tableStart = activateRs.indexOf("const KNOWN_GDI_SESSION_INCAPABLE");
-  const table = activateRs.slice(tableStart, tableStart + 500);
-  assert.match(table, /Gidugu/);
-  assert.doesNotMatch(table, /Noto Color Emoji|Noto Emoji/);
+  const tableEnd = activateRs.indexOf("fn known_gdi_incapable_entry", tableStart);
+  const table = activateRs.slice(tableStart, tableEnd);
+  assert.match(table, /=\s*&\[\];/);
+  const softStart = activateRs.indexOf("const SOFT_GDI_TRY_ADD_FIRST");
+  const softEnd = activateRs.indexOf("fn soft_gdi_try_add_entry", softStart);
+  const softTable = activateRs.slice(softStart, softEnd);
+  assert.match(softTable, /Gidugu/);
+  assert.match(softTable, /Noto Color Emoji/);
+  assert.match(softTable, /Noto Emoji/);
   assert.match(activateRs, /fn family_soft_try_add_then_settle/);
   assert.match(activateRs, /fn family_may_settle_add_zero/);
   assert.match(activateRs, /fn stamp_settle_after_add_zero/);

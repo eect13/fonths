@@ -538,3 +538,48 @@ test("Typographer & graphic designer audit contracts hold (Tiers A, B, C)", () =
   assert.match(gridSrc, /data-testid="system-search-hint"/);
   assert.match(gridSrc, /e\.key\.toLowerCase\(\)\s*===\s*"a"/);
 });
+
+test("Gidugu try-Add-first and unified Settled telemetry contracts hold", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const gdiTs = readFileSync(resolve(here, "../../src/lib/fonts/gdi-incapable.ts"), "utf8");
+  const modRs = readFileSync(resolve(here, "../../src-tauri/src/activate/mod.rs"), "utf8");
+  const cdnRs = readFileSync(resolve(here, "../../src-tauri/src/activate/cdn_sync.rs"), "utf8");
+  const settledTs = readFileSync(resolve(here, "../../src/lib/fonts/settled-visibility.ts"), "utf8");
+  const metricsTs = readFileSync(resolve(here, "../../src/lib/fonts/metrics.ts"), "utf8");
+  const storeTs = readFileSync(resolve(here, "../../src/lib/fonts/store.ts"), "utf8");
+  const osActivateTs = readFileSync(resolve(here, "../../src/lib/fonts/os-activate.ts"), "utf8");
+  const cardTsx = readFileSync(resolve(here, "../../src/components/font-studio/font-card.tsx"), "utf8");
+  const inspectorTsx = readFileSync(resolve(here, "../../src/components/font-studio/font-inspector.tsx"), "utf8");
+  const sidebarTsx = readFileSync(resolve(here, "../../src/components/font-studio/sidebar.tsx"), "utf8");
+  const settingsTsx = readFileSync(resolve(here, "../../src/components/font-studio/desktop-settings.tsx"), "utf8");
+
+  // 1. Unified try-Add-first: hard table empty in TS + Rust; Gidugu + emoji in soft table
+  assert.match(gdiTs, /KNOWN_GDI_SESSION_INCAPABLE[^=]*=\s*\[\];/);
+  assert.match(modRs, /const KNOWN_GDI_SESSION_INCAPABLE:\s*&\[KnownGdiIncapableEntry\]\s*=\s*&\[\];/);
+  assert.match(gdiTs, /SOFT_GDI_TRY_ADD_FIRST[\s\S]*?"Gidugu"[\s\S]*?"Noto Color Emoji"[\s\S]*?"Noto Emoji"/);
+  assert.match(modRs, /const SOFT_GDI_TRY_ADD_FIRST[\s\S]*?"Gidugu"[\s\S]*?"Noto Color Emoji"[\s\S]*?"Noto Emoji"/);
+  // is_emoji_session_family must stay emoji-only (never misclassify Gidugu)
+  const emojiFn = modRs.slice(modRs.indexOf("fn is_emoji_session_family"), modRs.indexOf("fn is_emoji_session_family") + 320);
+  assert.match(emojiFn, /contains\("emoji"\)/);
+  // Fingerprint provenance in mod.rs + cdn_sync.rs
+  assert.match(modRs, /fn dir_font_fingerprint/);
+  assert.match(modRs, /write_marker_if_changed\(&family_settled_add_zero_marker\(dir\), &fp\)/);
+  assert.match(cdnRs, /dir_has_settled_add_zero_provenance/);
+
+  // 2. Unified visibility + cleanup across UI surfaces
+  assert.match(settledTs, /export function isFamilyVisiblySettled/);
+  assert.match(cardTsx, /isFamilyVisiblySettled\(/);
+  assert.match(inspectorTsx, /isFamilyVisiblySettled\(/);
+  assert.match(inspectorTsx, /data-testid="inspector-settled-badge"/);
+  assert.match(sidebarTsx, /visibleSettledFamilies\(/);
+  assert.match(sidebarTsx, /data-testid="sidebar-settled-btn"/);
+  assert.match(settingsTsx, /data-testid="diagnostics-settled-row"/);
+
+  // 3. Empty Documents\Fonths clears stale state; deletes drop settled names; status:settled search wired
+  assert.doesNotMatch(osActivateTs, /if\s*\(!rows\.length\)\s*return\s+rows;/);
+  assert.match(osActivateTs, /removeSettledFamilies\(/);
+  assert.match(storeTs, /removeSettledFamilies:/);
+  assert.match(storeTs, /setSettledFamilyProvider\(/);
+  assert.match(metricsTs, /export function setSettledFamilyProvider/);
+  assert.match(metricsTs, /"settled"/);
+});

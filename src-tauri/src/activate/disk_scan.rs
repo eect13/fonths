@@ -568,7 +568,9 @@ pub fn scan_disk_families_blocking(app: AppHandle) -> Result<Vec<DiskFamily>, St
         migrate_download_source_stamp(dir);
         upgrade_legacy_cbdt_color_emoji_dir(dir, &name);
         // 1.0.188: purge FS remnants before Scan honesty / undersized flag.
-        if family_known_gdi_session_incapable(&name) {
+        if family_known_gdi_session_incapable(&name)
+            || family_may_have_undersized_google_statics(&name)
+        {
             let _ = purge_known_incapable_fontsource_remnants(dir, &name);
         }
         let mut files = Vec::new();

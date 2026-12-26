@@ -853,7 +853,11 @@ pub fn drain_download_queue(
             } else {
                 register_intact_family_detailed(&app, &family)
             };
-            if n == 0 && !repair_files_only(&family) && family_soft_try_add_then_settle(&family) {
+            if n == 0
+                && !repair_files_only(&family)
+                && family_soft_try_add_then_settle(&family)
+                && family.to_ascii_lowercase().contains("emoji")
+            {
                 clear_session_gdi_refused(&family);
                 let slug = slug_family(&family);
                 for dir in family_locations(&app, &family) {
@@ -1764,7 +1768,9 @@ pub fn repair_incomplete_families_blocking(
         for_family_dirs(&app, |dir| {
             if let Some(name) = dir.file_name().and_then(|s| s.to_str()) {
                 heal_clear_sans_expected_plan(dir, name);
-                if family_known_gdi_session_incapable(name) {
+                if family_known_gdi_session_incapable(name)
+                    || family_may_have_undersized_google_statics(name)
+                {
                     let _ = purge_known_incapable_fontsource_remnants(dir, name);
                 }
             }
@@ -1801,7 +1807,9 @@ pub fn repair_incomplete_families_blocking(
     } else {
         let active_before = load_session_families(&app);
         for family in families {
-            if family_known_gdi_session_incapable(&family) {
+            if family_known_gdi_session_incapable(&family)
+                || family_may_have_undersized_google_statics(&family)
+            {
                 for dir in family_locations(&app, &family) {
                     let _ = purge_known_incapable_fontsource_remnants(&dir, &family);
                 }

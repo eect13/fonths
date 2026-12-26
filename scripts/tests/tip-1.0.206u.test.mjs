@@ -225,9 +225,8 @@ test("tip-install provenance: write-tip-sha.mjs + before-build stamp", () => {
 });
 
 test("standing locks: Live=Add>0 / Settled / Gidugu-hard / soft emoji / no parallel Add / no Off-at-spawn", () => {
-  assert.equal(KNOWN_GDI_SESSION_INCAPABLE.length, 1);
-  assert.equal(KNOWN_GDI_SESSION_INCAPABLE[0].family, "Gidugu");
-  assert.equal(isKnownGdiSessionIncapable("Gidugu"), true);
+  assert.equal(KNOWN_GDI_SESSION_INCAPABLE.length, 0);
+  assert.equal(isKnownGdiSessionIncapable("Gidugu"), false);
   assert.match(gdiMirror, /SOFT_GDI_TRY_ADD_FIRST/);
   assert.doesNotMatch(activateToggle, /Worker|Atomics|parallelAdd|FR_PRIVATE/);
   assert.doesNotMatch(activateQueueSrc, /FR_PRIVATE/);
@@ -251,5 +250,5 @@ test("standing locks: Live=Add>0 / Settled / Gidugu-hard / soft emoji / no paral
       { id: "n1", family: "Nunito", source: "google" },
     ],
   };
-  assert.deepEqual(activateQueueIds(["g1", "e1", "n1"], state), ["e1", "n1"]);
+  assert.deepEqual(activateQueueIds(["g1", "e1", "n1"], state), ["g1", "e1", "n1"]);
 });

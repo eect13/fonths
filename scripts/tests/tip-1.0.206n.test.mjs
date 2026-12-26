@@ -110,10 +110,14 @@ test("chrome honesty: confirm + Activate toast keep full prefer categories", () 
 test("standing locks: Live=Add>0 / Gidugu-hard / no parallel Add / Google↔FS / Cancel wasRemove", () => {
   assert.match(activateRs, /KNOWN_GDI_SESSION_INCAPABLE/);
   const hardStart = activateRs.indexOf("const KNOWN_GDI_SESSION_INCAPABLE");
-  assert.ok(hardStart >= 0);
-  const hard = activateRs.slice(hardStart, hardStart + 500);
-  assert.match(hard, /Gidugu/);
-  assert.doesNotMatch(hard, /Noto Color Emoji|Noto Emoji/);
+  const hardEnd = activateRs.indexOf("fn known_gdi_incapable_entry", hardStart);
+  assert.match(activateRs.slice(hardStart, hardEnd), /=\s*&\[\];/);
+  const softStart = activateRs.indexOf("const SOFT_GDI_TRY_ADD_FIRST");
+  const softEnd = activateRs.indexOf("fn soft_gdi_try_add_entry", softStart);
+  const soft = activateRs.slice(softStart, softEnd);
+  assert.match(soft, /Gidugu/);
+  assert.match(soft, /Noto Color Emoji/);
+  assert.match(soft, /Noto Emoji/);
   assert.match(activateRs, /\.settled-add-zero/);
   assert.match(activateToggle, /splitPreferRemainder|preferBuckets/);
   assert.doesNotMatch(activateToggle, /Worker|Atomics|parallelAdd|FR_PRIVATE/);

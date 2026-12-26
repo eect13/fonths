@@ -196,3 +196,22 @@ test("Library toolbar Sort, Case Transform, Ctrl-click multi-select and layered 
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test("Clean load (Disk 0) shows Settled 0 and no phantom Settled badge on Gidugu", async () => {
+  const { context, page, errors } = await openApp();
+  const sidebarText = await page.locator("aside").first().innerText();
+  assert.match(sidebarText, /Settled\s+0/, "Sidebar should show Settled 0 on clean Disk 0 load");
+  const search = page.getByPlaceholder(/Search name or SuperSearch/i).first();
+  await search.fill("Gidugu");
+  await page.waitForTimeout(400);
+  const giduguCard = page.locator("article.fm-font-card").filter({ hasText: "Gidugu" }).first();
+  await giduguCard.waitFor({ state: "visible", timeout: 10_000 });
+  const cardText = await giduguCard.innerText();
+  assert.doesNotMatch(cardText, /\bSettled\b/, "Gidugu must not show phantom Settled badge when not on disk");
+  await giduguCard.locator("p.fm-spec").click();
+  const inspector = page.locator("aside.fm-inspector");
+  await inspector.waitFor({ state: "visible", timeout: 5_000 });
+  assert.equal(await inspector.locator('[data-testid="inspector-settled-badge"]').count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});

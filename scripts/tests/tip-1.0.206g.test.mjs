@@ -93,12 +93,15 @@ test("no reopen: provenance / Repair / modal / wave0 / Gidugu-hard / Retry clear
   assert.match(confirmDlg, /Activate all/);
   assert.match(confirmDlg, /Abort/);
   assert.match(activateToggle, /splitPreferRemainder/);
-  const hard = activateRs.slice(
-    activateRs.indexOf("const KNOWN_GDI_SESSION_INCAPABLE"),
-    activateRs.indexOf("const KNOWN_GDI_SESSION_INCAPABLE") + 500,
-  );
-  assert.match(hard, /Gidugu/);
-  assert.doesNotMatch(hard, /Noto Color Emoji|Noto Emoji/);
+  const hardStart = activateRs.indexOf("const KNOWN_GDI_SESSION_INCAPABLE");
+  const hardEnd = activateRs.indexOf("fn known_gdi_incapable_entry", hardStart);
+  assert.match(activateRs.slice(hardStart, hardEnd), /=\s*&\[\];/);
+  const softStart = activateRs.indexOf("const SOFT_GDI_TRY_ADD_FIRST");
+  const softEnd = activateRs.indexOf("fn soft_gdi_try_add_entry", softStart);
+  const soft = activateRs.slice(softStart, softEnd);
+  assert.match(soft, /Gidugu/);
+  assert.match(soft, /Noto Color Emoji/);
+  assert.match(soft, /Noto Emoji/);
   const toggleStart = store.indexOf("toggleActivated: (id, opts) =>");
   const body = store.slice(toggleStart, toggleStart + 3200);
   assert.match(body, /await clearSessionGdiRefused/);

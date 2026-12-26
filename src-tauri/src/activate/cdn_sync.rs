@@ -223,7 +223,7 @@ pub fn find_google_families_needing_cdn_update_in(
                 return None;
             }
             if family_known_gdi_session_incapable(&family)
-                || family_settled_add_zero_marker(dir).is_file()
+                || dir_has_settled_add_zero_provenance(dir)
             {
                 return Some(CdnDirStatus::UpToDate);
             }

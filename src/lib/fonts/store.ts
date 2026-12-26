@@ -4,7 +4,7 @@ import { persist, createJSONStorage, type StateStorage } from "zustand/middlewar
 import { createPersistStorage, storageErrorMessage } from "./persist-storage";
 import { GOOGLE_FONTS } from "./catalog";
 import { notifyIfUnusual } from "./color-font";
-import { isKnownGdiSessionIncapable, isSoftGdiTryAddFirst, KNOWN_GDI_SESSION_INCAPABLE } from "./gdi-incapable";
+import { isKnownGdiSessionIncapable, isSoftGdiTryAddFirst } from "./gdi-incapable";
 import { idbDelete, idbPutMany } from "./idb";
 import { evictFamilyPreview, loadFont, setActivatedFamilyProvider, unloadLocalFont } from "./loader";
 import { inferLocalStyle } from "./style-tags";
@@ -51,7 +51,7 @@ import { refineLicense, coerceLicense } from "./license";
 import { fontMime } from "./fs-drop";
 import { coerceDesktopPrefs, DEFAULT_DESKTOP_PREFS, type DesktopPrefs } from "@/lib/desktop/prefs";
 import { isDesktopShellSync } from "@/lib/desktop/open-fonts";
-import { mergeMetrics, setDiskFamilyProvider } from "./metrics";
+import { mergeMetrics, setDiskFamilyProvider, setSettledFamilyProvider } from "./metrics";
 import { computeLocalCutSlot, localSlotsCollide } from "./cut-slot";
 import { fontMetricsFromLayout, lookupWebFontMetadataNative, type IndexedFamilyMeta } from "./native-parse";
 import { snapAxes } from "./axes";
@@ -258,6 +258,7 @@ interface FontState extends PersistedSlice {
   setSettledFamilies: (names: string[]) => void;
   addSettledFamilies: (names: string[]) => void;
   recordSessionSettled: (names: string[]) => void;
+  removeSettledFamilies: (names: string[]) => void;
   setSystemFonts: (fonts: FontRecord[]) => void;
   setSystemBusy: (value: boolean) => void;
   autoHideDuplicates: boolean;
@@ -512,6 +513,11 @@ function withDisk(names: string[]) {
 }
 
 setDiskFamilyProvider(() => useFontStore.getState().diskFamilySet);
+setSettledFamilyProvider(() => {
+  const s = useFontStore.getState();
+  const visible = visibleSettledFamilies(s.settledFamilies, s.diskFamilySet, s.sessionSettledSet);
+  return new Set(visible.map((n) => n.trim().toLowerCase()));
+});
 
 function withSettled(names: string[]) {
   const settledFamilies: string[] = [];
@@ -545,7 +551,8 @@ function withSessionSettled(names: string[]) {
  * Visible/countable Settled families across Sidebar and Toasts:
  * re-exported from settled-visibility.ts so pure Node test runners can import it cleanly.
  */
-export { visibleSettledFamilies } from "./settled-visibility";
+import { visibleSettledFamilies } from "./settled-visibility";
+export { visibleSettledFamilies };
 
 function stripLegacySeedActivation(activated: string[] | undefined, localCount: number): string[] {
   const list = activated ?? [];
@@ -1369,6 +1376,18 @@ export const useFontStore = create<FontState>()(
           if (!names.length) return s;
           return withSessionSettled([...s.sessionSettledFamilies, ...names]);
         }),
+      removeSettledFamilies: (names) =>
+        set((s) => {
+          if (!names.length) return s;
+          const drop = new Set(names.map((n) => n.trim().toLowerCase()).filter(Boolean));
+          if (!drop.size) return s;
+          return {
+            ...withSettled(s.settledFamilies.filter((n) => !drop.has(n.trim().toLowerCase()))),
+            ...withSessionSettled(
+              s.sessionSettledFamilies.filter((n) => !drop.has(n.trim().toLowerCase())),
+            ),
+          };
+        }),
       applyDiskStatusHonesty: (rows) =>
         set((s) => {
           const vf = new Set<string>();
@@ -1385,19 +1404,20 @@ export const useFontStore = create<FontState>()(
             if ((row.corrupt ?? 0) > 0) corrupt += row.corrupt ?? 0;
             if (row.incomplete) incomplete += 1;
           }
-          // Hard allowlist seed across disk honesty replace (Activate All skip).
-          // Soft emoji Settled comes from Scan rows (`settled:true` only with `.settled-add-zero` provenance) —
-          // never always-seed soft (would skip try-Add / cold-boot "Library complete" lie).
-          for (const e of KNOWN_GDI_SESSION_INCAPABLE) settledNames.push(e.family);
-          // Preserve families that genuinely settled via Add=0 earlier in this session unless now live.
+          // Only real on-disk settled rows (with .settled-add-zero provenance) or in-session
+          // Add=0 refusals enter settledFamilies — no blind hard-allowlist seeding.
+          const rowFamKeys = new Set(
+            rows.map((r) => r.name.trim().toLowerCase()).filter(Boolean),
+          );
           const liveFamKeys = new Set<string>();
           for (const id of s.activated) {
             const f = findFont(id, s.localFonts, s.googleFonts);
             if (f) liveFamKeys.add(f.family.trim().toLowerCase());
           }
-          const keptSession = s.sessionSettledFamilies.filter(
-            (n) => !liveFamKeys.has(n.trim().toLowerCase()),
-          );
+          const keptSession = s.sessionSettledFamilies.filter((n) => {
+            const k = n.trim().toLowerCase();
+            return !liveFamKeys.has(k) && (rows.length === 0 ? false : rowFamKeys.has(k));
+          });
           for (const n of keptSession) settledNames.push(n);
           const googleFonts = s.googleFonts.map((font) => {
             const onDiskVf = vf.has(font.family.trim().toLowerCase());
@@ -2606,6 +2626,9 @@ export const useFontStore = create<FontState>()(
           metadataCorrections: {},
           useCorrectedMetadata: true,
           onlyCorrectedMetadata: false,
+          diskHealth: { corrupt: 0, incomplete: 0 },
+          ...withSettled([]),
+          ...withSessionSettled([]),
         });
         const remainingNonLocal = prev.filter(
           (f) => f.source !== "local" && f.source !== "system",

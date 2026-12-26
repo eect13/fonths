@@ -13,18 +13,22 @@ export type KnownGdiIncapableEntry = {
   subsets: readonly string[];
 };
 
-/** Hard allowlist only (Gidugu-class). Keep in sync with Rust `KNOWN_GDI_SESSION_INCAPABLE`. */
-export const KNOWN_GDI_SESSION_INCAPABLE: readonly KnownGdiIncapableEntry[] = [
-  { family: "Gidugu", fsSlug: "gidugu", subsets: ["telugu", "latin"] },
-];
+/**
+ * Hard allowlist: intentionally empty — no font is permanently blind-skipped before
+ * trying `AddFontResourceExW`. Known Add=0 families live in `SOFT_GDI_TRY_ADD_FIRST`
+ * so they try Add first and only settle calmly with `.settled-add-zero` provenance
+ * once `Add == 0` (and automatically re-test when upstream ships updated bytes).
+ * Keep in sync with Rust `KNOWN_GDI_SESSION_INCAPABLE`.
+ */
+export const KNOWN_GDI_SESSION_INCAPABLE: readonly KnownGdiIncapableEntry[] = [];
 
 /**
- * Soft: try Add first; Settled + calm toast only after Add=0 + provenance.
- * Not boot-seeded. Activate All skips via session refuse / provenanced Settled
- * (never bare `.complete`). Soft early-skip only after this-session refuse.
+ * Try-Add-first allowlist: every family calls `AddFontResourceExW` first;
+ * Settled + calm toast only after Add=0 + provenance (never permanently pre-skipped).
  * Keep in sync with Rust `SOFT_GDI_TRY_ADD_FIRST` (same names + order).
  */
 export const SOFT_GDI_TRY_ADD_FIRST: readonly KnownGdiIncapableEntry[] = [
+  { family: "Gidugu", fsSlug: "gidugu", subsets: ["telugu", "latin"] },
   { family: "Noto Color Emoji", fsSlug: "noto-color-emoji", subsets: ["emoji"] },
   { family: "Noto Emoji", fsSlug: "noto-emoji", subsets: ["emoji"] },
 ];

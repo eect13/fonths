@@ -1974,9 +1974,10 @@ mod install_path_tests {
         // Large SFNT without restricted OS/2 — heal not required by size band.
         assert!(!clear_sans_face_needs_intel_heal(&path));
         assert!(is_clear_sans_family("Clear Sans"));
-        assert!(family_known_gdi_session_incapable("Gidugu"));
+        assert!(!family_known_gdi_session_incapable("Gidugu"));
+        assert!(family_soft_try_add_then_settle("Gidugu"));
         assert!(!family_known_gdi_session_incapable("Nunito"));
-        assert!(known_gdi_incapable_entry("gidugu").is_some());
+        assert!(soft_gdi_try_add_entry("gidugu").is_some());
         assert_eq!(fontsource_gdi_offer_slug("Gidugu"), "gidugu");
         assert_eq!(fontsource_gdi_offer_subsets("Gidugu"), &["telugu", "latin"][..]);
         let _ = fs::remove_dir_all(&parent);
@@ -1984,16 +1985,19 @@ mod install_path_tests {
 
     #[test]
     fn known_gdi_incapable_allowlist_is_table_not_single_hardcode() {
-        // 1.0.186: shared table — Gidugu first; append rows for future bad fonts.
-        assert!(!KNOWN_GDI_SESSION_INCAPABLE.is_empty());
+        // Unified try-Add-first: permanent hard-skip table is intentionally empty;
+        // Gidugu, Noto Color Emoji, and Noto Emoji live in SOFT_GDI_TRY_ADD_FIRST.
+        assert!(KNOWN_GDI_SESSION_INCAPABLE.is_empty());
         assert!(
-            KNOWN_GDI_SESSION_INCAPABLE
+            SOFT_GDI_TRY_ADD_FIRST
                 .iter()
                 .any(|e| e.family.eq_ignore_ascii_case("Gidugu")),
-            "Gidugu must remain first-class allowlist entry"
+            "Gidugu must live in SOFT_GDI_TRY_ADD_FIRST (try-Add-first)"
         );
-        assert!(family_known_gdi_session_incapable("GIDUGU"));
+        assert!(family_soft_try_add_then_settle("GIDUGU"));
+        assert!(!family_known_gdi_session_incapable("GIDUGU"));
         assert!(!family_known_gdi_session_incapable("Roboto"));
+        assert!(!is_emoji_session_family("Gidugu"));
         let urls = fontsource_gdi_offer_ttf_urls("Gidugu");
         assert!(urls.iter().any(|u| u.contains("gidugu") && u.contains("telugu")));
         assert!(urls
@@ -2076,18 +2080,22 @@ mod install_path_tests {
 
     #[test]
     fn emoji_allowlist_and_upstream_urls_for_settled_honesty() {
-        // 1.0.206c/d: emoji soft try-Add-first — NOT hard allowlist (Gidugu-only).
-        // Soft table SOFT_GDI_TRY_ADD_FIRST is the single Rust source (TS mirror).
-        assert!(!SOFT_GDI_TRY_ADD_FIRST.is_empty());
-        assert_eq!(SOFT_GDI_TRY_ADD_FIRST.len(), 2);
+        // Unified try-Add-first: SOFT_GDI_TRY_ADD_FIRST holds Gidugu + emoji families.
+        // KNOWN_GDI_SESSION_INCAPABLE is empty; is_emoji_session_family stays emoji-only.
+        assert!(KNOWN_GDI_SESSION_INCAPABLE.is_empty());
+        assert_eq!(SOFT_GDI_TRY_ADD_FIRST.len(), 3);
+        assert!(SOFT_GDI_TRY_ADD_FIRST.iter().any(|e| e.family == "Gidugu"));
         assert!(SOFT_GDI_TRY_ADD_FIRST.iter().any(|e| e.family == "Noto Color Emoji"));
         assert!(SOFT_GDI_TRY_ADD_FIRST.iter().any(|e| e.family == "Noto Emoji"));
+        assert!(!family_known_gdi_session_incapable("Gidugu"));
         assert!(!family_known_gdi_session_incapable("Noto Color Emoji"));
         assert!(!family_known_gdi_session_incapable("Noto Emoji"));
+        assert!(family_soft_try_add_then_settle("Gidugu"));
         assert!(family_soft_try_add_then_settle("Noto Color Emoji"));
+        assert!(family_may_settle_add_zero("Gidugu"));
         assert!(family_may_settle_add_zero("Noto Color Emoji"));
         assert!(family_may_settle_add_zero("Noto Emoji"));
-        assert!(family_known_gdi_session_incapable("Gidugu"));
+        assert!(!is_emoji_session_family("Gidugu"));
         assert!(is_emoji_session_family("Noto Color Emoji"));
         assert!(is_emoji_session_family("noto emoji"));
         assert!(!is_emoji_session_family("Nunito"));
@@ -2173,7 +2181,8 @@ mod install_path_tests {
             format_live_settled_library(2099, 1, 2100),
             "Live 2099 · Settled 1 · Library 2100"
         );
-        assert!(family_known_gdi_session_incapable("Gidugu"));
+        assert!(family_soft_try_add_then_settle("Gidugu"));
+        assert!(family_may_settle_add_zero("Gidugu"));
         assert!(!family_may_claim_session_activated(true, 0));
         assert!(
             family_may_claim_session_activated(true, 1),
@@ -2274,24 +2283,24 @@ mod install_path_tests {
 
     #[test]
     fn known_gdi_incapable_intact_skips_fail_toast() {
-        // 1.0.173: Gidugu intact official TTF ⇒ not failed_names / Couldn't load.
+        // Unified try-Add-first: Gidugu intact official TTF may settle after Add=0 (no fail toast).
         assert!(
             family_toast_exempt_known_gdi_incapable(
-                family_known_gdi_session_incapable("Gidugu"),
+                family_may_settle_add_zero("Gidugu"),
                 true,
             ),
-            "known-incapable + intact must skip fail toast"
+            "settle-eligible + intact must skip fail toast"
         );
         assert!(
             !family_toast_exempt_known_gdi_incapable(
-                family_known_gdi_session_incapable("Gidugu"),
+                family_may_settle_add_zero("Gidugu"),
                 false,
             ),
-            "known-incapable without intact is still a real fail"
+            "settle-eligible without intact is still a real fail"
         );
         assert!(
             !family_toast_exempt_known_gdi_incapable(
-                family_known_gdi_session_incapable("Nunito"),
+                family_may_settle_add_zero("Nunito"),
                 true,
             ),
             "capable families with intact files still use normal fail path"
@@ -2303,19 +2312,19 @@ mod install_path_tests {
 
     #[test]
     fn known_incapable_intact_disk_settled_scan_not_incomplete() {
-        // 1.0.175: known-incapable + intact full-size ⇒ verify/scan treats complete;
+        // Unified try-Add-first: Gidugu + intact full-size + Add=0 provenance ⇒ disk settled;
         // still never session-activated / markLiveActivated.
         assert!(
             family_disk_settled_known_gdi_incapable(
-                family_known_gdi_session_incapable("Gidugu"),
+                family_may_settle_add_zero("Gidugu"),
                 true,
                 false,
             ),
-            "intact full-size Gidugu must be disk settled"
+            "intact full-size Gidugu must be disk settled after Add=0"
         );
         assert!(
             !family_disk_settled_known_gdi_incapable(
-                family_known_gdi_session_incapable("Gidugu"),
+                family_may_settle_add_zero("Gidugu"),
                 true,
                 true,
             ),
@@ -2323,7 +2332,7 @@ mod install_path_tests {
         );
         assert!(
             !family_disk_settled_known_gdi_incapable(
-                family_known_gdi_session_incapable("Nunito"),
+                family_may_settle_add_zero("Nunito"),
                 true,
                 false,
             ),
@@ -2331,14 +2340,14 @@ mod install_path_tests {
         );
         assert!(
             !family_may_claim_session_activated(
-                family_known_gdi_session_incapable("Gidugu"),
+                family_may_settle_add_zero("Gidugu"),
                 0,
             ),
             "Add=0 must not claim Activated"
         );
         assert!(
             family_may_claim_session_activated(
-                family_known_gdi_session_incapable("Gidugu"),
+                family_may_settle_add_zero("Gidugu"),
                 1,
             ),
             "Gidugu Add>0 is live — never from settle alone"
@@ -2353,8 +2362,9 @@ mod install_path_tests {
         fs::write(dir.join("gidugu-400-normal.ttf"), &fake).unwrap();
         write_google_planned(&dir, &["gidugu-400-normal.ttf".into()]);
         assert!(!dir_has_undersized_google_static(&dir, "Gidugu"));
-        stamp_known_incapable_dir_settled(&dir, "Gidugu");
+        stamp_soft_settle_dir_after_add_zero(&dir, "Gidugu");
         assert!(dir_is_complete(&dir), "settle must stamp .complete");
+        assert!(dir_has_settled_add_zero_provenance(&dir), "settle must stamp fingerprint provenance");
         verify_complete_marker(&dir);
         assert!(
             dir_is_complete(&dir),
@@ -2363,7 +2373,7 @@ mod install_path_tests {
         let has_complete = dir_is_complete(&dir);
         let undersized = dir_has_undersized_google_static(&dir, "Gidugu");
         let incomplete = if family_disk_settled_known_gdi_incapable(
-            family_known_gdi_session_incapable("Gidugu"),
+            family_may_settle_add_zero("Gidugu"),
             true,
             undersized,
         ) {
@@ -2404,7 +2414,7 @@ mod install_path_tests {
             RegisterFailKind::AddReturnedZero.label(),
             "AddFontResourceExW returned 0"
         );
-        assert!(family_known_gdi_session_incapable("gidugu"));
+        assert!(family_may_settle_add_zero("gidugu"));
         let msg = format!(
             "Gidugu — files on disk 1/1, .complete=no, GDI live 0 ({}), Windows refused this face (known GDI-incapable for session install)",
             RegisterFailKind::AddReturnedZero.label()
@@ -3775,18 +3785,21 @@ mod c253_tests {
         let mut fake = b"\x00\x01\x00\x00".to_vec();
         fake.resize(460_988, 0); // full-size official face (not undersized)
         fs::write(dir.join("gidugu-400-normal.ttf"), &fake).unwrap();
-        stamp_known_incapable_dir_settled(&dir, "Gidugu");
+        stamp_soft_settle_dir_after_add_zero(&dir, "Gidugu");
         let c = dir.join(".complete");
         let e = dir.join(".expected");
-        assert!(c.is_file() && e.is_file(), "first scan stamps Settled");
+        let s = family_settled_add_zero_marker(&dir);
+        assert!(c.is_file() && e.is_file() && s.is_file(), "first scan stamps Settled + provenance");
         age(&c);
         age(&e);
-        let (c0, e0) = (mtime(&c), mtime(&e));
+        age(&s);
+        let (c0, e0, s0) = (mtime(&c), mtime(&e), mtime(&s));
         for _ in 0..3 {
-            stamp_known_incapable_dir_settled(&dir, "Gidugu");
+            stamp_soft_settle_dir_after_add_zero(&dir, "Gidugu");
         }
         assert_eq!(mtime(&c), c0, ".complete rewritten by an unchanged rescan (watch loop)");
         assert_eq!(mtime(&e), e0, ".expected rewritten by an unchanged rescan (watch loop)");
+        assert_eq!(mtime(&s), s0, ".settled-add-zero rewritten by an unchanged rescan (watch loop)");
         // A real change still writes.
         mark_family_complete(&dir, 2);
         assert_eq!(fs::read_to_string(&c).unwrap(), "2");
@@ -4379,7 +4392,8 @@ mod c263_tests {
         fs::write(gidugu.join("gidugu-400.ttf"), b"not-a-valid-sfnt-header-payload").unwrap();
         fs::write(gidugu.join(".complete"), b"1\n").unwrap();
         assert!(!family_dir_is_ready_with_mode(&gidugu, "Gidugu", true));
-        assert!(family_known_gdi_session_incapable("Gidugu"));
+        assert!(family_soft_try_add_then_settle("Gidugu"));
+        assert!(family_may_settle_add_zero("Gidugu"));
 
         let web_dir = root.join("Lora");
         fs::create_dir_all(&web_dir).unwrap();
@@ -4883,9 +4897,10 @@ mod c263_tests {
         mark_family_complete(&baseline_dir, 2);
         let _ = fs::remove_file(family_cdn_revision_marker(&baseline_dir));
 
-        // Settled / known-incapable Gidugu folder must never flag Incomplete.
+        // Settled Gidugu folder (with matching fingerprint provenance) must never flag Incomplete.
         fs::write(gidugu_dir.join("gidugu-400-normal.ttf"), fig_bytes).unwrap();
-        fs::write(family_settled_add_zero_marker(&gidugu_dir), "0").unwrap();
+        stamp_settled_add_zero_provenance(&gidugu_dir);
+        assert!(dir_has_settled_add_zero_provenance(&gidugu_dir));
 
         fs::write(stale_dir.join("Inter-Variable.ttf"), inter_bytes).unwrap();
         fs::write(stale_dir.join("Inter-Italic-Variable.ttf"), inter_bytes).unwrap();
@@ -4909,6 +4924,11 @@ mod c263_tests {
             fs::read_to_string(family_cdn_revision_marker(&baseline_dir)).unwrap().trim(),
             "2025-05-02",
         );
+        // Changing font bytes must invalidate the fingerprint so upstream fixes re-test automatically.
+        let mut updated_bytes = fig_bytes.to_vec();
+        updated_bytes.extend_from_slice(&[0u8; 64]);
+        fs::write(gidugu_dir.join("gidugu-400-normal.ttf"), &updated_bytes).unwrap();
+        assert!(!dir_has_settled_add_zero_provenance(&gidugu_dir));
         assert!(!bundled_google_revisions().is_empty());
 
         let _ = fs::remove_dir_all(&root);

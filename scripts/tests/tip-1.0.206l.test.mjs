@@ -138,9 +138,8 @@ test("runtime: Activate prefer set includes favorites; Settled/hard never in que
     ],
   };
   const usable = activateQueueIds(["c", "settled-id", "gidugu-id", "ok"], state);
-  assert.deepEqual(usable, ["c", "ok"]);
+  assert.deepEqual(usable, ["c", "gidugu-id", "ok"]);
   assert.ok(!usable.includes("settled-id"));
-  assert.ok(!usable.includes("gidugu-id"));
 });
 
 test("hydrate wires prefer-order with favorites + first-page + visible", () => {
@@ -176,10 +175,14 @@ test("safe throughput docs: prep/skip only — no parallel GDI / FR_PRIVATE / qu
 test("no reopen: 206k stack Cancel/Live/Gidugu/soft/modal/activateQueueIds/Google↔FS", () => {
   assert.match(activateRs, /KNOWN_GDI_SESSION_INCAPABLE/);
   const hardStart = activateRs.indexOf("const KNOWN_GDI_SESSION_INCAPABLE");
-  assert.ok(hardStart >= 0);
-  const hard = activateRs.slice(hardStart, hardStart + 500);
-  assert.match(hard, /Gidugu/);
-  assert.doesNotMatch(hard, /Noto Color Emoji|Noto Emoji/);
+  const hardEnd = activateRs.indexOf("fn known_gdi_incapable_entry", hardStart);
+  assert.match(activateRs.slice(hardStart, hardEnd), /=\s*&\[\];/);
+  const softStart = activateRs.indexOf("const SOFT_GDI_TRY_ADD_FIRST");
+  const softEnd = activateRs.indexOf("fn soft_gdi_try_add_entry", softStart);
+  const soft = activateRs.slice(softStart, softEnd);
+  assert.match(soft, /Gidugu/);
+  assert.match(soft, /Noto Color Emoji/);
+  assert.match(soft, /Noto Emoji/);
   assert.match(activateToggle, /activateQueueIds|splitPreferRemainder/);
   assert.match(confirmDlg, /resolveActivateConfirm\("abort"\)/);
   assert.match(osActivate, /restoreRemoveRemainderLive|beginOwnedJob|beginRemoveBatch/);

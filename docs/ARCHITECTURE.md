@@ -7,7 +7,7 @@ This document details Fonths' internal architecture, status invariants, pure-Rus
 | Status | Meaning | Does NOT Mean |
 | --- | --- | --- |
 | **Library** | The typeface exists in the catalog index or on disk (`Documents\Fonths` or a Watched Folder). | Microsoft Word or Photoshop can see it yet. |
-| **Settled** | Windows GDI refused the typeface for session activation (`Gidugu` hard list, or a soft family where `AddFontResourceExW` returned `0`). | It is activated. |
+| **Settled** | Windows GDI (`AddFontResourceExW`) genuinely returned `0` for an intact on-disk font (tracked via `.settled-add-zero` file-fingerprint provenance for try-Add-first families such as `Gidugu`, `Noto Color Emoji`, and `Noto Emoji`). No font is permanently blind-skipped; if upstream ships updated bytes, Fonths re-tests it automatically. | It is activated, or merely listed on a hard skip list before downloading. |
 | **Live** | `AddFontResourceExW` succeeded (`return > 0`) in this session, or the headless tray daemon holds it live. | The file merely finished downloading or `.complete` exists. |
 
 ---

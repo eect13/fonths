@@ -705,15 +705,15 @@ export async function syncDocumentsVfPolicy(): Promise<SyncDocsResult | null> {
   }
 }
 
-/** Keep library diskFamilies in sync with Documents\Font Manager (incl. Activated/Library). */
+/** Keep library diskFamilies in sync with Documents\Fonths (incl. empty folder cleanup). */
 export async function syncManagedDocumentsRoot(): Promise<DiskFamilyInfo[]> {
   const rows = await scanDiskFamilies();
-  if (!rows.length) return rows;
   const names = rows.map((r) => r.name);
   void import("./store").then(({ useFontStore }) => {
     const store = useFontStore.getState();
     store.setDiskFamilies(names);
     // Variable badge/facet = intact on-disk *-variable-* only (never catalog alone).
+    // Empty `rows` clears stale diskHealth / settledFamilies / sessionSettledFamilies.
     store.applyDiskStatusHonesty(rows);
   });
   void import("./loader").then(({ noteDiskFamilies }) => {
@@ -2444,6 +2444,7 @@ export async function deleteFontFiles(
       s.setActivatedMany([font.id], false);
       const next = s.diskFamilies.filter((n) => n.toLowerCase() !== font.family.toLowerCase());
       s.setDiskFamilies(next);
+      s.removeSettledFamilies([font.family]);
     }
     if (!opts?.silent) {
       const local = font.source === "local";
@@ -2601,6 +2602,7 @@ export async function removeUploadsBatchFromDisk(
     if (nextDisk.length !== s.diskFamilies.length) {
       s.setDiskFamilies(nextDisk);
     }
+    s.removeSettledFamilies(Array.from(clearedFamilyKeys));
   }
 
   if (failed > 0) {

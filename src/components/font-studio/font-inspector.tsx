@@ -38,7 +38,9 @@ import { formatBytes } from "@/lib/fonts/hash";
 import { cssFamilyStack, evictFamilyPreview, loadFont, loadFontWeight, loadItalicFace } from "@/lib/fonts/loader";
 import { sendFontsToPlayground } from "@/lib/fonts/playground-bus";
 import { synthesisForFont } from "@/lib/fonts/synthesis";
-import { findFont, folderTree, collectionIsWatched, tagsFor, useFontStore } from "@/lib/fonts/store";
+import { isFamilyVisiblySettled } from "@/lib/fonts/settled-visibility";
+import { isKnownGdiSessionIncapable, isSoftGdiTryAddFirst } from "@/lib/fonts/gdi-incapable";
+import { findFont, folderTree, collectionIsWatched, softSettledRetryAlreadyTried, tagsFor, useFontStore } from "@/lib/fonts/store";
 import { useLiveAxes } from "@/lib/fonts/live-axes";
 import { fontLicense } from "@/lib/fonts/license";
 import { contrastLabel, formatXh, metricsFor, queryHasToken, toggleSearchToken, widthClassLabel } from "@/lib/fonts/metrics";
@@ -125,6 +127,8 @@ export function FontInspector() {
   const googleFonts = useFontStore((s) => s.googleFonts);
   const systemFonts = useFontStore((s) => s.systemFonts);
   const diskFamilySet = useFontStore((s) => s.diskFamilySet);
+  const settledFamilySet = useFontStore((s) => s.settledFamilySet);
+  const sessionSettledSet = useFontStore((s) => s.sessionSettledSet);
   const setInspectorOpen = useFontStore((s) => s.setInspectorOpen);
   const selectFont = useFontStore((s) => s.selectFont);
   const collections = useFontStore((s) => s.collections);
@@ -178,6 +182,12 @@ export function FontInspector() {
   previewItalicRef.current = Boolean(preview.italic);
   const activeFontId = font?.id;
   const diskHasFamily = font ? diskFamilySet.has(font.family.trim().toLowerCase()) : false;
+  const isSettled = font
+    ? !isOn && isFamilyVisiblySettled(font.family, settledFamilySet, diskFamilySet, sessionSettledSet)
+    : false;
+  const softSettled = isSettled && font ? isSoftGdiTryAddFirst(font.family) : false;
+  const hardSettled = isSettled && font ? isKnownGdiSessionIncapable(font.family) : false;
+  const softRetryUsed = softSettled && font ? softSettledRetryAlreadyTried(font.family) : false;
 
   useEffect(() => {
     setNoteDraft(correction?.note ?? "");
@@ -675,6 +685,20 @@ export function FontInspector() {
                     VF
                   </Badge>
                 ) : null}
+                {isSettled ? (
+                  <Badge
+                    variant="outline"
+                    data-testid="inspector-settled-badge"
+                    className="shrink-0 border-muted-foreground/40 px-1.5 text-[10px] text-muted-foreground"
+                    title={
+                      softRetryUsed
+                        ? "Settled after AddFontResourceExW returned 0 — Retry already used this process"
+                        : "On disk · Windows AddFontResourceExW returned 0 (not Activated)"
+                    }
+                  >
+                    Settled
+                  </Badge>
+                ) : null}
                 {italicOnly ? (
                   <Badge variant="outline" className="shrink-0 text-[10px]">
                     Italic
@@ -1034,16 +1058,28 @@ export function FontInspector() {
                     label={
                       isOn
                         ? "Deactivate: unload from Word/Adobe. Files stay on disk."
-                        : "Activate: register so other apps can use it immediately."
+                        : isSettled
+                          ? hardSettled || softRetryUsed
+                            ? "On disk · Windows AddFontResourceExW returned 0 (not Activated)."
+                            : "On disk · Windows AddFontResourceExW returned 0. Click to retry Add once this session."
+                          : "Activate: register so other apps can use it immediately."
                     }
                   >
                     <Button
                       size="sm"
+                      data-testid="inspector-activate-btn"
                       variant={isOn ? "default" : "outline"}
+                      disabled={isSettled && (hardSettled || softRetryUsed)}
                       onClick={() => toggleActivated(font.id)}
                     >
                       <Power />
-                      {isOn ? "Deactivate" : "Activate"}
+                      {isOn
+                        ? "Deactivate"
+                        : isSettled
+                          ? hardSettled || softRetryUsed
+                            ? "Settled (Add=0)"
+                            : "Retry Add"
+                          : "Activate"}
                     </Button>
                   </HelpTip>
                   <HelpTip label={isFav ? "Remove from favorites" : "Keep this face in Favorites"}>

@@ -28,7 +28,7 @@ export type SearchClause =
       maxExclusive?: boolean;
       negated?: boolean;
     }
-  | { kind: "flag"; flag: "variable" | "italic"; negated?: boolean }
+  | { kind: "flag"; flag: "variable" | "italic" | "settled"; negated?: boolean }
   | { kind: "tag"; value: string; values?: string[]; negated?: boolean }
   | { kind: "license"; value: string; values?: string[]; negated?: boolean }
   | { kind: "name"; value: string; negated?: boolean }
@@ -58,6 +58,13 @@ let diskFamilyProvider: () => ReadonlySet<string> = () => EMPTY_DISK_SET;
 
 export function setDiskFamilyProvider(provider: () => ReadonlySet<string>) {
   diskFamilyProvider = provider;
+}
+
+const EMPTY_SETTLED_SET: ReadonlySet<string> = new Set();
+let settledFamilyProvider: () => ReadonlySet<string> = () => EMPTY_SETTLED_SET;
+
+export function setSettledFamilyProvider(provider: () => ReadonlySet<string>) {
+  settledFamilyProvider = provider;
 }
 
 const WDTH_STOPS = [50, 62.5, 75, 87.5, 100, 112.5, 125, 150, 200];
@@ -500,6 +507,20 @@ export function parseSearchQuery(query: string): SearchClause[] {
       out.push({ kind: "script", values, ...negProp });
       continue;
     }
+    if (key === "status" || key === "is") {
+      if (val === "settled") {
+        out.push({ kind: "flag", flag: "settled", ...negProp });
+        continue;
+      }
+      if (val === "variable" || val === "var" || val === "vf") {
+        out.push({ kind: "flag", flag: "variable", ...negProp });
+        continue;
+      }
+      if (val === "italic" || val === "ital") {
+        out.push({ kind: "flag", flag: "italic", ...negProp });
+        continue;
+      }
+    }
     if (key === "variable") {
       if (val === "1" || val === "true" || val === "yes") {
         out.push({ kind: "flag", flag: "variable", ...negProp });
@@ -703,6 +724,9 @@ function matchClause(
         (font.axes ?? []).some((a) => a.tag.toLowerCase() === clause.tag)
       );
     case "flag":
+      if (clause.flag === "settled") {
+        return settledFamilyProvider().has(font.family.trim().toLowerCase());
+      }
       return clause.flag === "variable" ? isVariableFamily(font) : Boolean(font.italic);
     case "range": {
       if (clause.field === "xh") {

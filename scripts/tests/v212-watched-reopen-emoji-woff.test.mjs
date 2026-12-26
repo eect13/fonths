@@ -50,8 +50,9 @@ test("v2.12.0 local/watched multi-cut registration, local retry, reopen adoption
   assert.match(osActivate, /localToRetry/);
   assert.match(osActivate, /googleCapped/);
 
-  // 3. Sidebar Settled readout and Settled card badge use unified visibleSettledFamilies helper + store settled state
-  assert.match(sidebar, /const settledCount = useMemo\(\s*\(\) => visibleSettledFamilies\(settledFamilies, diskFamilySet, sessionSettledSet\)\.length,/);
+  // 3. Sidebar Settled readout and Settled card badge use unified visibleSettledFamilies / isFamilyVisiblySettled helpers
+  assert.match(sidebar, /const settledList = useMemo\(\s*\(\) => visibleSettledFamilies\(settledFamilies, diskFamilySet, sessionSettledSet\),/);
+  assert.match(sidebar, /const settledCount = settledList\.length;/);
   assert.match(card, /const settled = settledInStore && !activated;/);
 
   // 4. Card drag grip sits in top-left header corner without overlapping middle specimen text
@@ -135,18 +136,18 @@ test("v2.12.1 multi-format duplicate detection (Prefer TTF vs Prefer OTF vs Keep
     "C:\\Fonts\\Arial-Bold.otf",
   ]);
 
-  // 2. Sidebar counts line always renders Live · Settled · Google · Disk
+  // 2. Sidebar counts line always renders Live · Settled · Google · Disk (Settled clickable when > 0)
   const sidebar = readLocal("src/components/font-studio/sidebar.tsx");
-  assert.match(
-    sidebar,
-    /Live \{counts\.activated\.toLocaleString\(\)\} · Settled \{settledCount\.toLocaleString\(\)\} · Google/,
-  );
+  assert.match(sidebar, /Live \{counts\.activated\.toLocaleString\(\)\}/);
+  assert.match(sidebar, /data-testid="sidebar-settled-btn"/);
+  assert.match(sidebar, /Settled \{settledCount\.toLocaleString\(\)\}/);
+  assert.match(sidebar, /Google \{counts\.gfonts\.toLocaleString\(\)\}/);
 
   // 3. Emoji fast-path auto-heals legacy folders with install_compat_pack before settling
   const downloadsRs = readLocal("src-tauri/src/activate/downloads.rs");
   assert.match(
     downloadsRs,
-    /if n == 0 && !repair_files_only\(&family\) && family_soft_try_add_then_settle\(&family\)[\s\S]*?install_compat_pack/,
+    /if n == 0\s*&& !repair_files_only\(&family\)\s*&& family_soft_try_add_then_settle\(&family\)\s*&& family\.to_ascii_lowercase\(\)\.contains\("emoji"\)[\s\S]*?install_compat_pack/,
   );
 
   // 4. Dialog exposes Duplicate formats section & 3-way Prefer TTF / Prefer OTF / Keep all controls
@@ -255,7 +256,7 @@ test("v2.12.3 normalized format dedupe, per-family WOFF2 fallback, rescan dedupe
   assert.match(dlg, /hasFormatConflicts \|\| isWatch/);
   assert.ok(gc.revisions && Object.keys(gc.revisions).length >= 1900);
   assert.match(cdnSyncRs, /fn bundled_google_revisions/);
-  assert.match(cdnSyncRs, /family_settled_add_zero_marker/);
+  assert.match(cdnSyncRs, /dir_has_settled_add_zero_provenance/);
   assert.match(cdnSyncRs, /mark_cdn_refresh_pending/);
   assert.equal(existsSync(join(root, "docs/ARCHITECTURE-2.0.0.md")), false);
 
