@@ -1,4 +1,4 @@
-import { Gauge, PowerOff, Sparkles, X } from "lucide-react";
+import { BookmarkCheck, Gauge, PowerOff, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -68,7 +68,7 @@ export function ActiveSetGuard() {
             });
           }}
         >
-          <Sparkles className="size-3" />
+          <BookmarkCheck className="size-3" />
           Keep Uploads &amp; Favorites ({keepCount.toLocaleString()})
         </Button>
         <Button

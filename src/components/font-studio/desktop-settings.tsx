@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Settings,
   ShieldCheck,
-  Sparkles,
   Trash2,
   Upload,
   Zap,
@@ -941,7 +940,7 @@ export function DesktopSettings() {
             <div className="fm-settings-stack fm-settings-row rounded-md bg-secondary" data-testid="font-cache-hygiene-card">
               <div className="min-w-0">
                 <p className="text-sm font-medium flex items-center gap-1.5">
-                  <Sparkles className="size-3.5" />
+                  <ShieldCheck className="size-3.5" />
                   Font Cache Hygiene
                 </p>
                 <p className="text-xs text-muted-foreground">{activeCacheScopeHint}</p>

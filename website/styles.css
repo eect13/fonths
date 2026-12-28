@@ -389,14 +389,6 @@ html[data-theme="light"] .theme-icon-moon {
   margin-bottom: 1.15rem;
 }
 
-.live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 0 3px var(--success-soft);
-}
-
 .hero h1 {
   margin: 0 0 1.05rem;
   font-size: clamp(2.2rem, 4vw, 3.4rem);
@@ -435,6 +427,12 @@ html[data-theme="light"] .theme-icon-moon {
   margin: 0;
   padding-top: 1.2rem;
   border-top: 1px solid var(--border);
+}
+
+.metric-item {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
 
 .metric-item dt {
@@ -580,16 +578,10 @@ html[data-theme="light"] .theme-icon-moon {
   color: var(--text-muted);
 }
 
-.live-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
+.specimen-note {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
-  padding: 0.14rem 0.48rem;
-  border-radius: 6px;
-  background: var(--success-soft);
-  color: var(--success);
+  font-size: 0.72rem;
+  color: var(--text-muted);
 }
 
 .app-frame {
@@ -617,19 +609,6 @@ html[data-theme="light"] .theme-icon-moon {
   display: inline-flex;
   align-items: center;
   gap: 0.65rem;
-}
-
-.frame-dots {
-  display: inline-flex;
-  gap: 5px;
-}
-
-.frame-dots i {
-  display: block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--border-strong);
 }
 
 .expand-btn {
@@ -736,31 +715,26 @@ html[data-theme="light"] .theme-icon-moon {
 .pillar-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.9rem;
+  gap: 0.65rem;
+  margin-bottom: 0.55rem;
 }
 
 .icon-tile {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border-radius: var(--radius-sm);
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   color: var(--primary);
 }
 
-.pillar-tag {
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  color: var(--text-muted);
-}
-
 .pillar-card h3 {
-  margin: 0 0 0.45rem;
-  font-size: 1.02rem;
+  margin: 0;
+  font-size: 0.98rem;
   letter-spacing: -0.01em;
 }
 
@@ -918,12 +892,14 @@ html[data-theme="light"] .theme-icon-moon {
 
 .check-inline {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.45rem;
 }
 
 .check-inline .lucide {
   color: var(--success);
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 /* Downloads */
@@ -1186,10 +1162,6 @@ html[data-theme="light"] .theme-icon-moon {
   .eyebrow {
     font-size: 0.68rem;
     padding: 0.24rem 0.6rem;
-  }
-
-  .eyebrow .live-dot {
-    flex-shrink: 0;
   }
 
   .table-scroll-hint {

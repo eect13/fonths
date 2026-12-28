@@ -2,37 +2,37 @@ const THEME_KEY = "fonths-site-theme";
 
 const TOUR_ITEMS = {
   library: {
-    title: "Library — Virtualized Specimen Grid, Multi-Select & Keyboard Nav",
+    title: "Library: Virtualized Specimen Grid, Multi-Select & Keyboard Nav",
     desc: "Instant preview rendering with bounded concurrency, Ctrl/Shift multi-select batch actions, keyboard navigation, SuperSearch filters, and honest Live vs. Settled badges.",
     src: "assets/screenshots/library.png",
     alt: "Fonths Library view showing font cards and instant activation controls",
   },
   inspector: {
-    title: "Sticky Inspector — Honest Variable Controls, Download-Only & 1-Click Compare",
+    title: "Sticky Inspector: Honest Variable Controls, Download-Only & 1-Click Compare",
     desc: "Live variable weight sliders before download, italic-aware Weights, pure-Rust HarfRust OpenType toggles, Download-only offline staging, and 1-click Compare in Playground or Google Fonts lookup.",
     src: "assets/screenshots/inspector.png",
     alt: "Fonths Sticky Inspector showing variable weight controls and OpenType features",
   },
   playground: {
-    title: "Editorial Playground — Italic, Measure, Scale Waterfall & Copy <link>",
+    title: "Editorial Playground: Italic, Measure, Scale Waterfall & Copy <link>",
     desc: "Compare headings and body fonts side-by-side with Italic toggles, Case Transform, 45ch/65ch/Full measure, H1–Caption Scale waterfall, clean CSS export, and Google Fonts <link> copy.",
     src: "assets/screenshots/playground.png",
     alt: "Fonths Playground editorial pairing workspace",
   },
   "smart-import": {
-    title: "Smart Import & Watched Folders — Variable / Static Checklists",
+    title: "Smart Import & Watched Folders: Variable / Static Checklists",
     desc: "Link folders in place with lossless WOFF/WOFF2 SFNT unpacking and full family/cut preservation.",
     src: "assets/screenshots/smart-import.png",
     alt: "Fonths Smart Import checklist dialog",
   },
   duplicates: {
-    title: "Duplicates Finder — SHA-256 Exact-Byte & System Overlap Audit",
+    title: "Duplicates Finder: SHA-256 Exact-Byte & System Overlap Audit",
     desc: "Parallel rayon hashing identifies byte-identical files and System > Google Fonts > Local naming collisions safely.",
     src: "assets/screenshots/duplicates.png",
     alt: "Fonths Duplicate Finder view",
   },
   settings: {
-    title: "4-Tab Settings — General, Library & Sync, Cache Hygiene & Diagnostics",
+    title: "4-Tab Settings: General, Library & Sync, Cache Hygiene & Diagnostics",
     desc: "Clean tabbed settings with HKCU session telemetry, 1-click incomplete-family Repair, Windows Font Cache Service controls, and 3-tier verified cleanup across Fonths, Adobe, and Microsoft caches.",
     src: "assets/screenshots/settings.png",
     alt: "Fonths 4-tab Settings dialog",

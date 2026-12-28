@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, ChevronDown, ChevronUp, Columns2, Copy, Globe, Italic, Lock, RotateCcw, Shuffle, Sparkles, Square, Undo2, Unlock, X, ZoomIn } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, ChevronUp, Columns2, Copy, Globe, Italic, Lock, RotateCcw, Shuffle, Square, Undo2, Unlock, X, ZoomIn } from "lucide-react";
 import { toast } from "sonner";
 import { copyText } from "@/lib/copy-text";
 import { Badge } from "@/components/ui/badge";
@@ -1093,7 +1093,7 @@ export function Playground() {
             }
             onClick={suggestCompanion}
           >
-            <Sparkles className="size-3" />
+            <Shuffle className="size-3" />
             Suggest pair
           </Button>
           <Button

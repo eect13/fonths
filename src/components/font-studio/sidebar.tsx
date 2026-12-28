@@ -34,11 +34,12 @@ import {
   Radio,
   RectangleHorizontal,
   RefreshCw,
+  Search,
   Shapes,
   Sigma,
   Signature,
   Smile,
-  Sparkles,
+  Heading,
   Square,
   Tag,
   Terminal,
@@ -73,7 +74,7 @@ import { cn } from "@/lib/utils";
 const CATEGORY_ICON: Record<FontCategory, typeof Type> = {
   sans: Type,
   serif: BookOpen,
-  display: Sparkles,
+  display: Heading,
   handwriting: PenTool,
   mono: Code2,
   icons: Shapes,
@@ -466,7 +467,7 @@ export function Sidebar({
                   onClick={() => openMetadataLookupPreview({ title: "Lookup all local metadata" })}
                   className="flex h-7 w-full items-center justify-center gap-1.5 rounded bg-secondary px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
                 >
-                  <Sparkles className="size-3 shrink-0" />
+                  <Search className="size-3 shrink-0" />
                   <span>Lookup all local</span>
                 </button>
                 <label

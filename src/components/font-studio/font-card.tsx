@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Code2, Copy, Download, Eye, EyeOff, FolderOpen, Globe, GripVertical, HardDrive, Heart, Italic, Layers, Power, Sparkles, SplitSquareHorizontal, Trash2 } from "lucide-react";
+import { Check, Code2, Copy, Download, Eye, EyeOff, FileSearch, FolderOpen, Globe, GripVertical, HardDrive, Heart, Italic, Layers, Power, SplitSquareHorizontal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -920,7 +920,7 @@ export const FontCard = memo(function FontCard({
         {
           kind: "item",
           label: "Lookup metadata",
-          icon: <Sparkles className="size-3.5" />,
+          icon: <FileSearch className="size-3.5" />,
           onSelect: () => {
             const res = useFontStore.getState().lookupFontMetadataOne(font.id);
             if (res.changed) {

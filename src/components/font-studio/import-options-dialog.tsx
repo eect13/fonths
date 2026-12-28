@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, CircleHelp, FolderSearch, Layers, Search, Sparkles, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleHelp, FolderInput, FolderSearch, Layers, Search, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "./help-tip";
 import { METADATA_LOOKUP_GUIDE_TIP } from "@/lib/fonts/metadata-lookup";
@@ -280,7 +280,7 @@ export function ImportOptionsDialog() {
       <DialogContent className="max-w-lg" data-testid="import-options-dialog">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="size-4 text-primary" />
+            <FolderInput className="size-4 text-primary" />
             {isWatch ? "Watch folder import rules" : "Import local fonts"}
           </DialogTitle>
           <DialogDescription>

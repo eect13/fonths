@@ -12,7 +12,7 @@ import {
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles,
+  FileSearch,
   SplitSquareHorizontal,
   X,
 } from "lucide-react";
@@ -796,7 +796,7 @@ export function LibraryGrid() {
             })
           }
         >
-          <Sparkles className="size-3.5" />
+          <FileSearch className="size-3.5" />
           Lookup metadata
         </Button>
       </div>
@@ -825,7 +825,7 @@ export function LibraryGrid() {
                 })
               }
             >
-              <Sparkles className="size-3.5" />
+              <FileSearch className="size-3.5" />
               Lookup metadata
             </Button>
           ) : null}

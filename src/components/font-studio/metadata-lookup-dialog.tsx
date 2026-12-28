@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CircleHelp, ExternalLink, Globe, Search, Sparkles } from "lucide-react";
+import { AlertTriangle, CircleHelp, ExternalLink, Globe, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -184,7 +184,7 @@ export function MetadataLookupDialog() {
       <DialogContent className="max-w-2xl" data-testid="metadata-lookup-dialog">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="size-4 text-primary" />
+            <Search className="size-4 text-primary" />
             <span>{req?.title ?? "Metadata lookup preview"}</span>
             <HelpTip label={METADATA_LOOKUP_GUIDE_TIP} side="bottom" wide>
               <button

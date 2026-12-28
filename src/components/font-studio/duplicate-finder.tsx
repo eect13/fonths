@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { Copy, Eye, EyeOff, Folder, Power, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { Copy, Eye, EyeOff, Folder, Power, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -586,7 +586,7 @@ export function DuplicateFinder() {
               disabled={redundantLocals.items.length === 0}
               onClick={() => setBulkConfirmOpen(true)}
             >
-              <Sparkles className="size-3.5" />
+              <Trash2 className="size-3.5" />
               Clean redundant copies ({redundantLocals.items.length.toLocaleString()})
             </Button>
           </div>

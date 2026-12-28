@@ -13,7 +13,7 @@ import {
   Heart,
   Power,
   RotateCcw,
-  Sparkles,
+  FileSearch,
   SplitSquareHorizontal,
   Trash2,
   X,
@@ -1620,7 +1620,7 @@ export function FontInspector() {
                         }
                       }}
                     >
-                      <Sparkles className="size-3" />
+                      <FileSearch className="size-3" />
                       Lookup metadata
                     </Button>
                     <Button
