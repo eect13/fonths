@@ -134,6 +134,56 @@ function initSpecimenControls() {
   }
 }
 
+function initLivePreview() {
+  const stage = document.getElementById("live-preview-stage");
+  const cover = document.getElementById("live-preview-cover");
+  const launchBtn = document.getElementById("launch-live-preview-btn");
+  const routeButtons = Array.from(document.querySelectorAll("[data-preview-route]"));
+  if (!stage || !cover || !launchBtn) return;
+
+  let iframe = null;
+  let currentRoute = "#/";
+
+  const setActiveRoute = (route) => {
+    currentRoute = route;
+    for (const btn of routeButtons) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-preview-route") === route);
+    }
+  };
+
+  const ensureLoaded = (route) => {
+    if (route) setActiveRoute(route);
+    if (!iframe) {
+      iframe = document.createElement("iframe");
+      iframe.id = "live-preview-iframe";
+      iframe.className = "live-preview-iframe";
+      iframe.title = "Fonths 2.12.6 Interactive Web Preview";
+      iframe.loading = "lazy";
+      iframe.src = `./app/${currentRoute}`;
+      cover.hidden = true;
+      stage.appendChild(iframe);
+    } else if (route) {
+      try {
+        if (iframe.contentWindow) {
+          iframe.contentWindow.location.hash = route;
+        } else {
+          iframe.src = `./app/${route}`;
+        }
+      } catch {
+        iframe.src = `./app/${route}`;
+      }
+    }
+  };
+
+  launchBtn.addEventListener("click", () => ensureLoaded(currentRoute));
+  for (const btn of routeButtons) {
+    btn.addEventListener("click", () => {
+      const route = btn.getAttribute("data-preview-route") || "#/";
+      ensureLoaded(route);
+    });
+  }
+}
+
 function initTourTabs() {
   const tabs = Array.from(document.querySelectorAll(".tour-tab"));
   const titleEl = document.getElementById("tour-caption-title");
@@ -151,6 +201,7 @@ function initTourTabs() {
       const active = t.getAttribute("data-tour") === key;
       t.classList.toggle("is-active", active);
       t.setAttribute("aria-selected", String(active));
+      t.tabIndex = active ? 0 : -1;
     }
     titleEl.textContent = item.title;
     descEl.textContent = item.desc;
@@ -163,6 +214,10 @@ function initTourTabs() {
     }
   };
 
+  for (const t of tabs) {
+    t.tabIndex = t.getAttribute("aria-selected") === "true" ? 0 : -1;
+  }
+
   tabs.forEach((tab, index) => {
     tab.addEventListener("click", () => {
       const key = tab.getAttribute("data-tour");
@@ -170,10 +225,19 @@ function initTourTabs() {
     });
 
     tab.addEventListener("keydown", (event) => {
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      let nextIdx = -1;
+      if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+        nextIdx = (index + 1) % tabs.length;
+      } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+        nextIdx = (index - 1 + tabs.length) % tabs.length;
+      } else if (event.key === "Home") {
+        nextIdx = 0;
+      } else if (event.key === "End") {
+        nextIdx = tabs.length - 1;
+      }
+      if (nextIdx < 0) return;
       event.preventDefault();
-      const delta = event.key === "ArrowDown" ? 1 : -1;
-      const next = tabs[(index + delta + tabs.length) % tabs.length];
+      const next = tabs[nextIdx];
       next.focus();
       const key = next.getAttribute("data-tour");
       if (key) select(key);
@@ -186,25 +250,13 @@ function initLightbox() {
   const closeBtn = document.getElementById("lightbox-close");
   const titleEl = document.getElementById("lightbox-title");
   const imgEl = document.getElementById("lightbox-image");
-  if (!modal || !closeBtn || !titleEl || !(imgEl instanceof HTMLImageElement)) return;
+  if (!(modal instanceof HTMLDialogElement) || !closeBtn || !titleEl || !(imgEl instanceof HTMLImageElement)) return;
 
-  let lastTrigger = null;
-
-  const close = () => {
-    if (modal.hidden) return;
-    modal.hidden = true;
-    document.body.style.overflow = "";
-    if (lastTrigger instanceof HTMLElement) lastTrigger.focus();
-  };
-
-  const open = (src, title, trigger) => {
-    lastTrigger = trigger;
+  const open = (src, title) => {
     imgEl.src = src;
     imgEl.alt = title;
     titleEl.textContent = title;
-    modal.hidden = false;
-    document.body.style.overflow = "hidden";
-    closeBtn.focus();
+    if (!modal.open) modal.showModal();
   };
 
   document.addEventListener("click", (event) => {
@@ -212,16 +264,25 @@ function initLightbox() {
     if (!target) return;
     const src = target.getAttribute("data-lightbox-src");
     const title = target.getAttribute("data-lightbox-title") || "Fonths Screenshot";
-    if (src) open(src, title, target);
+    if (src) open(src, title);
   });
 
-  closeBtn.addEventListener("click", close);
-  modal.addEventListener("click", (event) => {
-    if (event.target === modal) close();
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") close();
-  });
+  closeBtn.addEventListener("click", () => modal.close());
+
+  // Fallback for browsers without <dialog closedby="any"> (e.g. Safari)
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const outside = (e) => {
+      const r = modal.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    modal.addEventListener("pointerdown", (e) => {
+      pressedOutside = outside(e);
+    });
+    modal.addEventListener("pointerup", (e) => {
+      if (pressedOutside && outside(e)) modal.close();
+    });
+  }
 }
 
 function initCopyCli() {
@@ -272,7 +333,7 @@ function initMobileNav() {
 
 function initScrollSpy() {
   const links = Array.from(document.querySelectorAll('.nav-links a[href^="#"], .mobile-nav a[href^="#"]'));
-  const sectionIds = ["features", "tour", "compare", "download", "faq"];
+  const sectionIds = ["preview", "features", "tour", "compare", "download", "faq"];
   const sections = sectionIds
     .map((id) => document.getElementById(id))
     .filter((el) => el instanceof HTMLElement);
@@ -301,6 +362,7 @@ function initScrollSpy() {
 
 initThemeToggle();
 initSpecimenControls();
+initLivePreview();
 initTourTabs();
 initLightbox();
 initCopyCli();

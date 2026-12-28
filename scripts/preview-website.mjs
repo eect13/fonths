@@ -9,7 +9,8 @@ import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const WEBSITE_DIR = join(ROOT, "website");
+const PAGES_DIR = join(ROOT, "dist", "pages");
+const WEBSITE_DIR = existsSync(join(PAGES_DIR, "index.html")) ? PAGES_DIR : join(ROOT, "website");
 const PORT = Number(process.env.PORT || 4173);
 const HOST = "127.0.0.1";
 
@@ -17,10 +18,14 @@ const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".webp": "image/webp",
+  ".woff2": "font/woff2",
+  ".wasm": "application/wasm",
+  ".txt": "text/plain; charset=utf-8",
   ".json": "application/json; charset=utf-8",
 };
 
