@@ -254,7 +254,7 @@ export function AppShell({ children: _children }: { children: ReactNode }) {
             </div>
           </div>
 
-          <div className="hidden min-w-0 items-center gap-0.5 sm:flex">
+          <div className="col-span-2 flex min-w-0 items-center justify-end gap-0.5 sm:col-span-1">
             <nav className="mr-1.5 hidden items-center gap-0.5 lg:flex">
               {NAV.map((item) => (
                 <Link
@@ -281,19 +281,15 @@ export function AppShell({ children: _children }: { children: ReactNode }) {
             <NotificationCenter />
             <DesktopSettings />
             <HelpTip label="Export CSS for activated fonts">
-              <Button size="sm" variant="secondary" className="h-8 px-2.5" onClick={() => setCssOpen(true)}>
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label="Export CSS"
+                className="h-8 px-2 sm:px-2.5"
+                onClick={() => setCssOpen(true)}
+              >
                 <Code2 />
-                CSS
-              </Button>
-            </HelpTip>
-          </div>
-          <div className="col-span-2 flex items-center justify-end gap-0.5 sm:hidden">
-            <ThemeToggle />
-            <NotificationCenter />
-            <DesktopSettings />
-            <HelpTip label="Export CSS">
-              <Button size="icon-sm" variant="secondary" aria-label="Export CSS" onClick={() => setCssOpen(true)}>
-                <Code2 />
+                <span className="hidden sm:inline">CSS</span>
               </Button>
             </HelpTip>
           </div>

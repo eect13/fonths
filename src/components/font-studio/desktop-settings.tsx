@@ -1116,14 +1116,14 @@ export function DesktopSettings() {
                   Settled (Add=0):{" "}
                   <span className="font-mono text-foreground tabular-nums">
                     {visibleSettled.length.toLocaleString()}
-                  </span>
+                  </span>{" "}
                   {visibleSettled.length > 0 ? (
-                    <span className="ml-1.5 text-muted-foreground">
+                    <span className="text-muted-foreground">
                       ({visibleSettled.slice(0, 6).join(", ")}
                       {visibleSettled.length > 6 ? ` +${visibleSettled.length - 6} more` : ""})
                     </span>
                   ) : (
-                    <span className="ml-1.5 text-muted-foreground">(none)</span>
+                    <span className="text-muted-foreground">(none)</span>
                   )}
                 </div>
                 <div className="col-span-2 sm:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-0.5">
