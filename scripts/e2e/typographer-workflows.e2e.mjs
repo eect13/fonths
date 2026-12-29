@@ -197,10 +197,16 @@ test("Library toolbar Sort, Case Transform, Ctrl-click multi-select and layered 
   await context.close();
 });
 
-test("Clean load (Disk 0) shows Settled 0 and no phantom Settled badge on Gidugu", async () => {
+test("Clean load (Disk 0) hides Skipped-by-Windows row and shows no phantom Settled badge on Gidugu", async () => {
   const { context, page, errors } = await openApp();
-  const sidebarText = await page.locator("aside").first().innerText();
-  assert.match(sidebarText, /Settled\s+0/, "Sidebar should show Settled 0 on clean Disk 0 load");
+  assert.equal(
+    await page.locator('[data-testid="sidebar-settled-btn"]').count(),
+    0,
+    "Sidebar must hide Skipped-by-Windows row when Settled is 0",
+  );
+  const activatedTitle = await page.locator('aside button[aria-label="Activated"]').first().getAttribute("title");
+  assert.match(activatedTitle ?? "", /Settled 0/, "Activated tooltip should report Settled 0 on clean Disk 0 load");
+  assert.match(activatedTitle ?? "", /On disk 0/, "Activated tooltip should report On disk 0 on clean Disk 0 load");
   const search = page.getByPlaceholder(/Search name or SuperSearch/i).first();
   await search.fill("Gidugu");
   await page.waitForTimeout(400);

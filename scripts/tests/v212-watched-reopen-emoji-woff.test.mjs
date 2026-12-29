@@ -136,12 +136,13 @@ test("v2.12.1 multi-format duplicate detection (Prefer TTF vs Prefer OTF vs Keep
     "C:\\Fonts\\Arial-Bold.otf",
   ]);
 
-  // 2. Sidebar counts line always renders Live · Settled · Google · Disk (Settled clickable when > 0)
+  // 2. Sidebar keeps full counts in Activated tooltip and shows conditional Skipped-by-Windows button when > 0
   const sidebar = readLocal("src/components/font-studio/sidebar.tsx");
-  assert.match(sidebar, /Live \{counts\.activated\.toLocaleString\(\)\}/);
-  assert.match(sidebar, /data-testid="sidebar-settled-btn"/);
-  assert.match(sidebar, /Settled \{settledCount\.toLocaleString\(\)\}/);
-  assert.match(sidebar, /Google \{counts\.gfonts\.toLocaleString\(\)\}/);
+  assert.doesNotMatch(sidebar, /Live \{counts\.activated\.toLocaleString\(\)\}/);
+  assert.match(sidebar, /Live \$\{counts\.activated\.toLocaleString\(\)\}/);
+  assert.match(sidebar, /Google \$\{counts\.gfonts\.toLocaleString\(\)\}/);
+  assert.match(sidebar, /On disk \$\{diskCount\.toLocaleString\(\)\}/);
+  assert.match(sidebar, /\{settledCount > 0 \? \(\s*<button[\s\S]*?data-testid="sidebar-settled-btn"/);
 
   // 3. Emoji fast-path auto-heals legacy folders with install_compat_pack before settling
   const downloadsRs = readLocal("src-tauri/src/activate/downloads.rs");

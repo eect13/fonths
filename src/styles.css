@@ -45,9 +45,8 @@
   --width-inspector: 22rem;
 }
 
-/* UI density (1.0.206p/q/r) — Comfortable default; Compact tightens primary + secondary
-   chrome (library/sidebar/toolbar/inspector + download bar + shell header +
-   dialogs/sheets + empty panes + Desktop Settings). */
+/* UI density — Comfortable default; Compact tightens primary and secondary chrome
+   (library, sidebar, toolbar, inspector, download bar, shell header, dialogs, sheets, settings). */
 :root,
 :root[data-ui-density="comfortable"] {
   --fm-lib-gap: 0.5rem;

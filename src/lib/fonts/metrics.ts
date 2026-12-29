@@ -50,7 +50,6 @@ export const SEARCH_PRESETS: { id: string; label: string; token: string; hint: s
   { id: "opsz-display", label: "Display opsz", token: "opsz:36-144", hint: "Display optical size", group: "opsz" },
   { id: "variable", label: "Variable", token: "variable", hint: "Catalog VF or on-disk fvar" },
   { id: "italic", label: "Italic", token: "italic", hint: "Italic faces" },
-  { id: "on-disk", label: "On disk", token: "source:disk", hint: "Downloaded locally & offline-ready" },
 ];
 
 const EMPTY_DISK_SET: ReadonlySet<string> = new Set();

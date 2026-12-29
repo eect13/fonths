@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Code2, Copy, Download, Eye, EyeOff, FileSearch, FolderOpen, Globe, GripVertical, HardDrive, Heart, Italic, Layers, Power, SplitSquareHorizontal, Trash2 } from "lucide-react";
+import { Check, Code2, Copy, Download, Eye, EyeOff, FileSearch, FolderOpen, Globe, GripVertical, Heart, Italic, Layers, Power, SplitSquareHorizontal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -712,8 +712,7 @@ export const FontCard = memo(function FontCard({
       </Badge>
     ) : null;
 
-  // Card 36: Chromium draws OpenType-SVG glyphs as plain outlines — say so on the
-  // card with the existing outline Badge, not a new look.
+  // Chromium draws OpenType-SVG glyphs as plain outlines; note that on the card.
   const svgHint =
     font.colorKind === "svg" ? (
       <Badge
@@ -746,16 +745,8 @@ export const FontCard = memo(function FontCard({
         {cutCount} cuts
       </Badge>
     ) : null;
-  const onDiskBadge =
-    onDisk && !activated ? (
-      <span
-        data-testid="card-on-disk-icon"
-        title="Downloaded on disk — offline ready"
-        className="inline-flex shrink-0 items-center text-muted-foreground/80"
-      >
-        <HardDrive className="size-3" />
-      </span>
-    ) : null;
+  const IDLE_REVEAL =
+    "opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100";
 
   const specimen = (
     <FitSpecimen
@@ -949,6 +940,39 @@ export const FontCard = memo(function FontCard({
     openContextMenu(e.clientX, e.clientY, items);
   }
 
+  const cardMetaBar = (
+    <div
+      className={cn(
+        "fm-card-meta flex w-full min-w-0 shrink-0 items-center gap-1.5 px-3",
+        layout === "list" ? "border-b pr-20" : "border-t",
+        metaTone,
+      )}
+    >
+      <span className="min-w-0 truncate text-sm font-medium">{fontDisplayName(font)}</span>
+      {italicBtn}
+      <span className="ml-auto flex min-w-0 items-center gap-1.5">
+        {fitBadge}
+        {cutBadge}
+        {vfBadge}
+        {colorBadge}
+        {iconsBadge}
+        {scriptBadge}
+        {settled ? (
+          <Badge
+            variant="outline"
+            className="border-muted-foreground/40 text-muted-foreground"
+            title={settledBadgeTitle}
+          >
+            Settled
+          </Badge>
+        ) : font.source === "local" ? (
+          <Badge variant="outline">Local</Badge>
+        ) : null}
+        {svgHint}
+      </span>
+    </div>
+  );
+
   return (
     <>
       <article
@@ -1008,61 +1032,13 @@ export const FontCard = memo(function FontCard({
 
       {layout === "list" ? (
         <>
-          <div className={cn("fm-card-meta flex w-full min-w-0 shrink-0 items-center gap-1.5 border-b px-3 pr-20", metaTone)}>
-            <span className="min-w-0 truncate text-sm font-medium">{fontDisplayName(font)}</span>
-            {italicBtn}
-            <span className="ml-auto flex min-w-0 items-center gap-1.5">
-              {fitBadge}
-              {onDiskBadge}
-              {cutBadge}
-              {vfBadge}
-              {colorBadge}
-              {iconsBadge}
-              {scriptBadge}
-              {settled ? (
-                <Badge
-                  variant="outline"
-                  className="border-muted-foreground/40 text-muted-foreground"
-                  title={settledBadgeTitle}
-                >
-                  Settled
-                </Badge>
-              ) : font.source === "local" ? (
-                <Badge variant="outline">Local</Badge>
-              ) : null}
-              {svgHint}
-            </span>
-          </div>
+          {cardMetaBar}
           {specimenPane}
         </>
       ) : (
         <>
           {specimenPane}
-          <div className={cn("fm-card-meta flex w-full min-w-0 shrink-0 items-center gap-1.5 border-t px-3", metaTone)}>
-            <span className="min-w-0 truncate text-sm font-medium">{fontDisplayName(font)}</span>
-            {italicBtn}
-            <span className="ml-auto flex min-w-0 items-center gap-1.5">
-              {fitBadge}
-              {onDiskBadge}
-              {cutBadge}
-              {vfBadge}
-              {colorBadge}
-              {iconsBadge}
-              {scriptBadge}
-              {settled ? (
-                <Badge
-                  variant="outline"
-                  className="border-muted-foreground/40 text-muted-foreground"
-                  title={settledBadgeTitle}
-                >
-                  Settled
-                </Badge>
-              ) : font.source === "local" ? (
-                <Badge variant="outline">Local</Badge>
-              ) : null}
-              {svgHint}
-            </span>
-          </div>
+          {cardMetaBar}
         </>
       )}
 
@@ -1078,7 +1054,7 @@ export const FontCard = memo(function FontCard({
           }}
           className={cn(
             "flex size-8 items-center justify-center rounded-full bg-background/80 text-foreground backdrop-blur-sm",
-            favorite && "text-destructive",
+            favorite ? "text-destructive" : IDLE_REVEAL,
           )}
         >
           <Heart className={cn("size-3.5", favorite && "fill-current")} />
@@ -1086,7 +1062,10 @@ export const FontCard = memo(function FontCard({
         {font.source === "system" ? (
           <span
             title="System font — already installed. Read-only."
-            className="flex size-8 items-center justify-center rounded-full bg-background/80 text-[10px] font-medium uppercase tracking-wide text-muted-foreground backdrop-blur-sm"
+            className={cn(
+              "flex size-8 items-center justify-center rounded-full bg-background/80 text-[10px] font-medium uppercase tracking-wide text-muted-foreground backdrop-blur-sm",
+              IDLE_REVEAL,
+            )}
           >
             OS
           </span>
@@ -1119,6 +1098,7 @@ export const FontCard = memo(function FontCard({
           }}
           className={cn(
             "flex size-8 items-center justify-center rounded-full bg-background/80 text-foreground backdrop-blur-sm",
+            !activated && !pending && !pendingOff && !settled && IDLE_REVEAL,
             activated && !pendingOff && "bg-primary text-primary-foreground",
             pending && !activated && "animate-pulse bg-primary/40 text-primary-foreground",
             pendingOff && activated && "animate-pulse bg-primary/60 text-primary-foreground",

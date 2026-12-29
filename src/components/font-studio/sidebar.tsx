@@ -369,27 +369,22 @@ export function Sidebar({
               }}
               menu={<ActivatedDeactivateMenuItem />}
             />
-            <p className="px-2.5 pb-1 text-[10px] tabular-nums text-muted-foreground">
-              Live {counts.activated.toLocaleString()} ·{" "}
-              {settledCount > 0 ? (
-                <button
-                  type="button"
-                  data-testid="sidebar-settled-btn"
-                  title={settledSummary}
-                  className="underline decoration-dotted underline-offset-2 hover:text-foreground"
-                  onClick={() => {
-                    setScope("all");
-                    setFacet("");
-                    setQuery("status:settled");
-                  }}
-                >
-                  Settled {settledCount.toLocaleString()}
-                </button>
-              ) : (
-                <span>Settled 0</span>
-              )}{" "}
-              · Google {counts.gfonts.toLocaleString()} · Disk {diskCount.toLocaleString()}
-            </p>
+            {settledCount > 0 ? (
+              <button
+                type="button"
+                data-testid="sidebar-settled-btn"
+                title={settledSummary}
+                className="mb-0.5 flex w-full items-center justify-between rounded-md px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
+                onClick={() => {
+                  setScope("all");
+                  setFacet("");
+                  setQuery("status:settled");
+                }}
+              >
+                <span>Skipped by Windows</span>
+                <span className="tabular-nums">{settledCount.toLocaleString()}</span>
+              </button>
+            ) : null}
             <SidebarRow
               active={scope === "favorites"}
               onClick={() => go("favorites")}
@@ -603,7 +598,12 @@ export function Sidebar({
               </div>
               {tagsOpen || facet.startsWith("tag:") ? (
                 <div className="flex flex-wrap gap-1 px-1.5 pb-8">
-                  {TAG_ORDER.filter((tag) => (counts.tags.get(tag) ?? 0) > 0).map((tag) => (
+                  {[
+                    ...TAG_ORDER.filter((tag) => (counts.tags.get(tag) ?? 0) > 0),
+                    ...Array.from(counts.tags.keys())
+                      .filter((tag) => !(TAG_ORDER as readonly string[]).includes(tag))
+                      .sort((a, b) => a.localeCompare(b)),
+                  ].map((tag) => (
                     <button
                       key={tag}
                       type="button"
@@ -620,26 +620,6 @@ export function Sidebar({
                       <span className="tabular-nums opacity-70">{counts.tags.get(tag)}</span>
                     </button>
                   ))}
-                  {Array.from(counts.tags.keys())
-                    .filter((tag) => !(TAG_ORDER as readonly string[]).includes(tag))
-                    .sort((a, b) => a.localeCompare(b))
-                    .map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() => goFacet(`tag:${tag}`)}
-                        className={cn(
-                          "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition-colors duration-150",
-                          facet === `tag:${tag}`
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-secondary text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {renderTagIcon(tag)}
-                        {tag}
-                        <span className="tabular-nums opacity-70">{counts.tags.get(tag)}</span>
-                      </button>
-                    ))}
                 </div>
               ) : null}
             </section>

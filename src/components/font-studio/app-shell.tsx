@@ -66,7 +66,7 @@ const NAV = [
 export function AppShell({ children: _children }: { children: ReactNode }) {
   useHydrateFonts();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  // 1.0.206y: shrink a11y tree during docs sync (library cards stay out of UIA Descendants).
+  // Shrink the a11y tree during docs sync so library cards stay out of UIA descendants.
   const job = useSyncExternalStore(subscribeDownloadJob, getDownloadJob, getDownloadJob);
   const hideLibraryA11y = shouldHideLibraryFromA11yDuringDocsJob({
     docsOwns: isDocsVfSyncJob(),
@@ -75,7 +75,6 @@ export function AppShell({ children: _children }: { children: ReactNode }) {
   const query = useFontStore((s) => s.query);
   const setQuery = useFontStore((s) => s.setQuery);
   const searchRef = useRef<HTMLInputElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
   const [mobileNav, setMobileNav] = useState(false);
   const [collectionOpen, setCollectionOpen] = useState(false);
@@ -131,7 +130,7 @@ export function AppShell({ children: _children }: { children: ReactNode }) {
   return (
     <TooltipProvider delayDuration={220}>
       <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
-        {/* 1.0.206ab: inert header during docs Cancel so FindFirst ≤300ms (Cancel is in shell-chrome below). */}
+        {/* Keep header inert during docs sync so Cancel stays fast to find in shell-chrome below. */}
         <header
           className="fm-shell-header grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1 gap-y-1 border-b border-border px-1 py-1 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:px-0 sm:py-0 md:grid-cols-[17rem_minmax(0,1fr)_auto]"
           inert={hideLibraryA11y || undefined}
@@ -294,16 +293,14 @@ export function AppShell({ children: _children }: { children: ReactNode }) {
             </HelpTip>
           </div>
         </header>
-        {/* 1.0.206z: shell chrome (header already above + DownloadBar) stays outside library inert.
-            data-fm-shell-chrome marks the Cancel host region for tip/structure asserts. */}
-        {/* 1.0.206af: no role/aria-label on chrome host — WV2 FromPoint was landing on
-            the region (empty/wrong Name) instead of Cancel Documents refresh. */}
+        {/* Shell chrome (header above + DownloadBar) stays outside the inert library container.
+            data-fm-shell-chrome marks the Cancel host region; omit role/aria-label so hit-testing
+            lands directly on the Cancel button. */}
         <div data-fm-shell-chrome="" className="shrink-0">
           <DownloadBar />
         </div>
 
-        {/* 1.0.206y/aa/ab: inert library (+ header/nav) during docs sync so FindFirst Cancel ≤300ms.
-            Never aria-hidden on large siblings (GetClickablePoint hang). Cancel stays in shell-chrome. */}
+        {/* Keep library inert during docs sync so Cancel remains responsive in accessibility queries. */}
         <div
           data-fm-library-inert=""
           className="relative flex min-h-0 flex-1 overflow-hidden"
@@ -372,7 +369,6 @@ export function AppShell({ children: _children }: { children: ReactNode }) {
         {inputsReady && (
           <>
             <input
-              ref={fileRef}
               data-testid="font-file-input"
               type="file"
               accept=".ttf,.otf,.woff,.woff2,.ttc,.otc"

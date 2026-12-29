@@ -484,14 +484,6 @@ export function PreviewToolbar() {
                   );
                 })}
               </div>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>Sort</DropdownMenuLabel>
-              {SORTS.map((id) => (
-                <DropdownMenuItem key={id} onSelect={() => setPreview({ sort: id })}>
-                  <span className="flex-1">{SORT_LABEL[id]}</span>
-                  {sort === id && <Check className="size-3.5" />}
-                </DropdownMenuItem>
-              ))}
             </DropdownMenuContent>
           </DropdownMenu>
           <HelpTip label="Grid view">

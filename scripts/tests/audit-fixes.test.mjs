@@ -524,14 +524,20 @@ test("Typographer & graphic designer audit contracts hold (Tiers A, B, C)", () =
   assert.match(glyphMapSrc, /data-testid="glyphs-download-banner"/);
   assert.match(glyphMapSrc, /data-testid="glyph-guides-toggle"/);
 
-  // Tier C1 + C2: Download-only, Google specimen link, on-disk icon & source:disk, fit badge, batch upgrades, Ctrl+A, system hint
+  // Tier C1 + C2: Download-only, Google specimen link, clean card hover actions, no "On disk" preset pill, Filters popover, fit badge, batch upgrades, Ctrl+A, system hint
+  const chipsSrc = readFileSync(resolve(here, "../../src/components/font-studio/search-chips.tsx"), "utf8");
   assert.match(osActivateSrc, /export async function downloadGoogleFamilyOnly/);
   assert.match(inspectorSrc, /data-testid="inspector-download-only-btn"/);
   assert.match(inspectorSrc, /data-testid="inspector-google-specimen-link"/);
   assert.match(cardSrc, /data-testid="card-fit-badge"/);
-  assert.match(cardSrc, /data-testid="card-on-disk-icon"/);
+  assert.doesNotMatch(cardSrc, /data-testid="card-on-disk-icon"/);
+  assert.match(cardSrc, /group-hover:opacity-100/);
   assert.match(cardSrc, /data-testid="card-cut-count"/);
-  assert.match(metricsSrc, /token:\s*"source:disk"/);
+  assert.match(metricsSrc, /if\s*\(v\s*===\s*"disk"\)/);
+  assert.doesNotMatch(metricsSrc, /id:\s*"on-disk"/);
+  assert.match(chipsSrc, /data-testid="search-filters-btn"/);
+  assert.match(chipsSrc, /n\s*<\s*total/);
+  assert.equal((toolbarSrc.match(/<DropdownMenuLabel>Sort<\/DropdownMenuLabel>/g) ?? []).length, 1);
   assert.match(gridSrc, /data-testid="batch-deactivate-btn"/);
   assert.match(gridSrc, /data-testid="batch-remove-collection-btn"/);
   assert.match(gridSrc, /data-testid="batch-new-collection-input"/);
